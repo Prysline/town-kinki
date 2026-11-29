@@ -1,0 +1,21 @@
+name: V19 independent retail fixed differential (validation only)
+on:
+  push:
+    branches: [validation/v19-retail-fixed-diff-20261130]
+jobs:
+  retail-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse HEAD^)" = "4711a677a09c4b88ec9ce1e780490a42a2ecc99a"
+          test "$(git rev-parse 4711a677a09c4b88ec9ce1e780490a42a2ecc99a^{tree})" = "8e961de19ef0a799dccb43f5b78a1a7266db235c"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/v13-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v13-retail-ui-diff.mjs "$RUNNER_TEMP/v13-base" "$GITHUB_WORKSPACE"
