@@ -672,11 +672,11 @@ async function handle(req, res) {
         }
       });
     }
-    if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview","/api/enterprise/resale"].includes(path)){
+    if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
       const visitor=getUser(req);
       if(!visitor)throw new HttpError(401,"請先登入");
       if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
-      try{return sendJson(res,200,enterpriseRead({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:visitor.id,path,params:url.searchParams,resaleRules,now:gameNow()}));}
+      try{return sendJson(res,200,enterpriseRead({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:visitor.id,path,params:url.searchParams,resaleRules,now:gameNow(),today:calendarDay(gameNow(),GAME_TIMEZONE)}));}
       catch(error){throw new HttpError(400,error.message);}
     }
     if (req.method === "GET" && path === "/api/house/visit") {
@@ -1309,7 +1309,7 @@ async function handle(req, res) {
       return sendJson(res,200,{ ...snapshot(user),loanResult:result });
     }
 
-    if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action","/api/enterprise/resale"].includes(path)){
+    if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
       const now=gameNow();let result;
       try{result=enterpriseWrite({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:user.id,path,data,now,today:calendarDay(now,GAME_TIMEZONE),resaleRules});}
       catch(error){throw new HttpError(400,error.message);}
