@@ -331,10 +331,27 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       "g.price>0&&g.price<=Math.min(10000,s.character.money)&&g.details?.usage!=='gift');"+
       "return goods.find(g=>g.details?.usage==='supported')?.sku||goods[0]?.sku||null;})()");
     assert.ok(sku,"瀏覽器測試需至少一件可負擔的真實百貨商品");
+    // M1：同一真實貨架透過拆出的百貨 renderer 搜尋，原 SKU 與結帳接線不變。
+    const skuSelector='#retail-items input[type="radio"][value='+JSON.stringify(sku)+']';
+    const productLabel=await evaluate(chrome,"document.querySelector("+JSON.stringify(skuSelector)+")?.closest('label')?.textContent?.trim()");
+    assert.ok(productLabel,"真實貨架提供繁中商品顯示名稱");
+    await fill(chrome,"#retail-search",productLabel);
+    assert.equal(await evaluate(chrome,"Boolean(document.querySelector("+JSON.stringify(skuSelector)+"))"),true);
+    await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-items .shop-product-row').length"),0);
+    assert.match(await evaluate(chrome,"document.querySelector('#retail-items').textContent"),/目前沒有符合條件的上架商品/);
+    await fill(chrome,"#retail-search","");
+    assert.equal(await evaluate(chrome,"Boolean(document.querySelector("+JSON.stringify(skuSelector)+"))"),true);
     await click(chrome,'#retail-items input[type="radio"][value='+JSON.stringify(sku)+']');
     await until(chrome,"!document.querySelector('#retail-items .shop-checkout button')?.disabled","可購買商品");
     await click(chrome,"#retail-items .shop-checkout button");
     await until(chrome,"document.querySelector('#retail-purchases li')!==null","百貨真實入帳收據");
+    const retailReceipt=await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent");
+    assert.match(retailReceipt,/百貨一/);
+    assert.ok(retailReceipt.includes(productLabel),"真實交易收據應顯示所購商品");
+    await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+    assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+    await fill(chrome,"#retail-search","");
     await click(chrome,"#profile-tab-inventory");
     assert.equal(await evaluate(chrome,"document.querySelector('#inventory-panel')?.hidden"),false);
     assert.ok((await evaluate(chrome,"document.querySelectorAll('#legacy-inventory-list .inventory-item').length"))>0,
@@ -350,6 +367,12 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       assert.ok((await evaluate(chrome,"document.querySelector('#bank-available-balance')?.textContent?.length"))>0);
       assert.match(await evaluate(chrome,"document.querySelector('#bank-tax-status')?.textContent"),/歷史累計未繳 50,000 元/,
         width+"px 銀行應持續呈現歷史欠稅");
+      await click(chrome,"#facility-tab-shops");
+      assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+      await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-items .shop-product-row').length"),0);
+      assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+      await fill(chrome,"#retail-search","");
     }
     await viewport(chrome,1440,900);
     await click(chrome,"#logout");
