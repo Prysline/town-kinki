@@ -78,16 +78,19 @@ test("靜態首頁及場景說明無日文假名，地圖代碼仍由原始符�
 
 test("住宅商店分類和四處付款信用卡名稱只翻玩家顯示，不改業務識別",()=>{
   const app=read("../public/app.js");
+  const playerStoreView=read("../public/modules/player-store-view.js");
   for(const expected of [
     '"住宅商店「"+shop.title+"」｜"+displayRetailItemCategory(shop.category)',
-    'opt.textContent="有效信用卡："+displayRetailItemName(card.name);',
+    'opt.textContent="有效信用卡："+displayRetailItemName(card.name);'
+  ])assert.ok(playerStoreView.includes(expected),expected);
+  for(const expected of [
     'option.textContent="信用卡："+displayRetailItemName(card.name);payment.append(option);',
     'new Option(displayRetailItemName(card.name)+"（普通存款扣款）","credit:"+card.sourceLine)',
     '["credit:"+c.sourceLine,displayRetailItemName(c.name)+"（銀行付款）"]'
   ])assert.ok(app.includes(expected),expected);
   assert.equal(displayRetailItemName("クレジットカード"),"信用卡");
   assert.equal(displayRetailItemName("ゴールドクレジットカード"),"黃金信用卡");
-  assert.ok(app.includes('opt.value="card:"+card.sourceLine'));
+  assert.ok(playerStoreView.includes('opt.value="card:"+card.sourceLine'));
   assert.ok(app.includes('option.value="card:"+card.sourceLine'));
   // 共用付款選單仍以原始來源行號結帳，但不得因現金不足自動改刷卡。
   assert.ok(app.includes('sourceLine:Number(value.slice(7))'));
