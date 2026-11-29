@@ -1,0 +1,28 @@
+name: V17 enterprise regression and board (validation only)
+on:
+  push:
+    branches: [validation/v17-enterprise-regression-board-20261129]
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node web/scripts/v14-enterprise-chrome.mjs .
+  http:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 74dfc93a067f8f2cdc11f6799ffcca6fe7a32164^{tree})" = "fb727c01b128e716b3852bab808b7c8f48179986"
+          node --test web/tests/v15-enterprise-http-tax.test.mjs web/tests/v16-enterprise-actor-daily-http.test.mjs web/tests/v17-enterprise-board-http.test.mjs

@@ -1,0 +1,223 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {STAT_KEYS,parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
+import {initHousingTables,buildHouse,parseHouseCatalog,sellHouse} from "../src/housing.mjs";
+import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs";
+import {initBankTables,setBankActorDailyHook,settleBankInterest,settleBankInterestInTransaction} from "../src/banking.mjs";
+import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
+import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction} from "../src/enterprise-store.mjs";
+const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
+const rules=parseEnterpriseRules(src("command.pl"),src("unei_2.pl"),src("kaishiya.pl"),src("original_house.cgi"));
+const catalog=parseHouseCatalog(src("town_ini.cgi"),src("command.pl")),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
+const stats=Object.fromEntries(STAT_KEYS.map(k=>[k,10000])),today="2026-11-28",now=1795852800000;
+function setup(){
+ const db=new DatabaseSync(":memory:");
+ db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT);CREATE TABLE characters(id INTEGER PRIMARY KEY,user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,name TEXT,town_id INTEGER,money INTEGER,bank INTEGER,stats_json TEXT);INSERT INTO users VALUES(1,'a'),(2,'b'),(3,'c');");
+ for(const id of [1,2,3])db.prepare("INSERT INTO characters VALUES(?,?,?,3,200000000,200000000,?)").run(id,id,"居民"+id,JSON.stringify(stats));
+ initTownMapTable(db);initHousingTables(db);initBankTables(db);initEnterpriseTables(db);
+ storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+ buildHouse(db,catalog,1,{row:0,column:0},{image:"house/kamakura.gif",interiorRank:3,payment:"cash"},now);
+ return db;
+}
+const build=(db,kind,column,requestId)=>buildExtraEnterprise(db,rules,catalog,1,{kind,image:"house/kamakura.gif",row:0,column,payment:"cash",requestId,now,today});
+test("HS-03 SQLite extra buildings: original quote, one per type, map, replay, retained company data on sale",()=>{
+ const db=setup();try{
+ const op=build(db,"operation",1,"build_operation");assert.equal(op.quote.total,7000000);
+ assert.equal(readTownMap(db,3).tiles[1],"webhouse_"+op.houseId+"=空地");
+ assert.equal(build(db,"operation",1,"build_operation").replayed,true);
+ assert.throws(()=>build(db,"operation",2,"build_duplicate"),/種類/);
+ const co=build(db,"corporation",2,"build_corporation");assert.equal(co.quote.total,16000000);
+ assert.equal(enterpriseOverview(db,rules,jobs,1,co.houseId).employeeLimit,3);
+ assert.equal(enterpriseOverview(db,rules,jobs,2,co.houseId).canTrain,false);
+ sellHouse(db,catalog,1,op.houseId,now+1);
+ assert.equal(readTownMap(db,3).tiles[1],"空地");
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM enterprise_employees WHERE kind='operation'").get().n,1);
+ const rebuilt=build(db,"operation",1,"rebuild_operation");assert.notEqual(rebuilt.houseId,op.houseId);
+ assert.equal(enterpriseOverview(db,rules,jobs,1,rebuilt.houseId).employees.length,1);
+ }finally{db.close();}
+});
+test("HS-04 SQLite fee A, owner authorization, receipt replay and fault atomicity",()=>{
+ const db=setup();try{
+ const h=build(db,"operation",1,"build_operation");
+ const args={houseId:h.houseId,action:"train",indices:[0],stat:"kokugo",amount:10,payment:"cash",requestId:"train_once",now,today};
+ assert.throws(()=>mutateEnterprise(db,rules,jobs,2,args),/權限/);
+ const c=()=>db.prepare("SELECT money,bank,stats_json FROM characters WHERE user_id=1").get();
+ const before=c();db.exec("CREATE TRIGGER reject_receipt BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(()=>mutateEnterprise(db,rules,jobs,1,args),/fault/);assert.deepEqual(c(),before);
+ db.exec("DROP TRIGGER reject_receipt");
+ assert.equal(mutateEnterprise(db,rules,jobs,1,args).cost,20000);assert.equal(c().money,before.money-20000);
+ assert.equal(mutateEnterprise(db,rules,jobs,1,args).replayed,true);assert.equal(c().money,before.money-20000);
+ assert.equal(JSON.parse(c().stats_json).kokugo,9990);
+ assert.throws(()=>mutateEnterprise(db,rules,jobs,1,{...args,requestId:"train_again"}),/間隔/);
+ }finally{db.close();}
+});
+test("HS-04 SQLite income B owner and officers, atomic receipt and no second same-day payment",()=>{
+ const db=setup();try{
+ build(db,"operation",1,"build_operation");build(db,"corporation",2,"build_corporation");
+ const update=db.prepare("UPDATE enterprise_employees SET data_json=? WHERE owner_user_id=1 AND kind=?");
+ for(const [kind,job] of [["operation","A"],["corporation","B"]]){const row=JSON.parse(db.prepare("SELECT data_json FROM enterprise_employees WHERE kind=?").get(kind).data_json);update.run(JSON.stringify({...row,job,score:0}),kind);}
+ db.prepare("INSERT INTO enterprise_officers VALUES(1,2,?)").run(now);
+ const j=[{originalName:"A",salary:4000},{originalName:"B",salary:8000}];
+ const balances=()=>db.prepare("SELECT bank FROM characters ORDER BY user_id").all().map(x=>x.bank);
+ db.prepare("INSERT INTO bank_accounts(user_id,term_balance,last_interest_day) VALUES(2,0,?)").run("2026-11-27");
+ db.prepare("INSERT INTO bank_tax_state(user_id,assessment_base,snapshot_day) VALUES(2,3000000,?)").run("2026-11-27");
+ const before=balances(),run=()=>{db.exec("BEGIN IMMEDIATE");try{const r=settleEnterpriseIncomeInTransaction(db,j,1,today,now);db.exec("COMMIT");return r;}catch(e){db.exec("ROLLBACK");throw e;}};
+ db.exec("CREATE TRIGGER reject_income BEFORE INSERT ON enterprise_income_days BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(run,/fault/);assert.deepEqual(balances(),before);
+ db.exec("DROP TRIGGER reject_income");
+ assert.equal(run().ownerTotal,30000);assert.deepEqual(balances(),[before[0]+30000,before[1]+20000,before[2]]);
+ assert.equal(run().replayed,true);assert.deepEqual(balances(),[before[0]+30000,before[1]+20000,before[2]]);
+ assert.equal(db.prepare("SELECT snapshot_day FROM bank_tax_state WHERE user_id=2").get().snapshot_day,"2026-11-27");
+ }finally{db.close();}
+});
+
+test("HS-04 original visit projects job; company officer permission and all employee education",()=>{
+ const db=setup();try{
+ const h=build(db,"corporation",1,"build_corporation");
+ const common={houseId:h.houseId,now,today};
+ assert.equal(enterpriseOverview(db,rules,jobs,2,h.houseId).employees[0].job,"");
+ mutateEnterprise(db,rules,jobs,2,{...common,action:"open",requestId:"visit_original"});
+ assert.ok(enterpriseOverview(db,rules,jobs,2,h.houseId).employees[0].job);
+ mutateEnterprise(db,rules,jobs,1,{...common,action:"hire",requestId:"hire_employee"});
+ db.prepare("INSERT INTO enterprise_officers VALUES(1,2,?)").run(now);
+ const args={...common,action:"train-all",stat:"kokugo",amount:10,payment:"cash",requestId:"train_all_staff"};
+ const before=db.prepare("SELECT money FROM characters WHERE user_id=2").get().money;
+ assert.equal(mutateEnterprise(db,rules,jobs,2,args).cost,40000);
+ assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,before-40000);
+ assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).employees.filter(e=>e.stats.kokugo===1).length,2);
+ }finally{db.close();}
+});
+
+test("HS-03 approved remodel A: cash quote, unchanged, explicit same image, owner, replay and rollback",()=>{
+ const db=setup();try{
+ const h=build(db,"operation",1,"build_operation");
+ const args={houseId:h.houseId,image:"house/kamakura.gif",requestId:"remodel_once",now,today};
+ const cash=()=>db.prepare("SELECT money FROM characters WHERE user_id=1").get().money;
+ const house=()=>db.prepare("SELECT * FROM houses WHERE id=?").get(h.houseId);
+ const events=()=>db.prepare("SELECT COUNT(*) n FROM house_remodel_events").get().n;
+ const before=cash(),old=house(),map=readTownMap(db,3).tiles;
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,2,args),/擁有/);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,houseId:1}),/追加建物/);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,image:"invalid"}),/外觀/);
+ assert.equal(remodelExtraEnterprise(db,rules,catalog,1,{...args,image:"",requestId:"remodel_unchanged"}).quote.total,0);
+ assert.equal(cash(),before);assert.equal(events(),0);
+ db.prepare("UPDATE characters SET money=999999 WHERE user_id=1").run();
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,args),/現金不足/);
+ assert.equal(cash(),999999);assert.equal(events(),0);
+ db.prepare("UPDATE characters SET money=1000000 WHERE user_id=1").run();
+ db.exec("CREATE TRIGGER reject_remodel_receipt BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,args),/fault/);
+ assert.equal(cash(),1000000);assert.deepEqual(house(),old);assert.equal(events(),0);
+ db.exec("DROP TRIGGER reject_remodel_receipt");
+ const result=remodelExtraEnterprise(db,rules,catalog,1,args);
+ assert.equal(result.quote.appearanceWan,100);assert.equal(result.quote.total,1000000);assert.equal(cash(),0);
+ assert.equal(events(),1);assert.deepEqual(house(),old);assert.deepEqual(readTownMap(db,3).tiles,map);
+ assert.equal(remodelExtraEnterprise(db,rules,catalog,1,args).replayed,true);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,image:""}),/識別碼衝突/);
+ assert.equal(cash(),0);assert.equal(events(),1);
+ }finally{db.close();}
+});
+
+test("HS-04 active bank daily hook: source order, no passive recipient payout, skipped days once, rollback and replay",()=>{
+ const db=setup();try{
+ const j=[{originalName:"A",salary:4000},{originalName:"B",salary:8000}];
+ setBankActorDailyHook(db,(id,day,time)=>settleEnterpriseAccessInTransaction(db,j,id,day,time));
+ const previous="2026-11-25";
+ settleBankInterest(db,1,previous,now-3*86400000);
+ settleBankInterest(db,2,previous,now-3*86400000);
+ build(db,"operation",1,"build_operation");
+ build(db,"corporation",2,"build_corporation");
+ // Controlled preparation of previously stored employee jobs; the actual daily path is shared.
+ for(const [kind,job] of [["operation","A"],["corporation","B"]]){
+  const row=JSON.parse(db.prepare("SELECT data_json FROM enterprise_employees WHERE kind=?").get(kind).data_json);
+  db.prepare("UPDATE enterprise_employees SET data_json=? WHERE kind=?").run(JSON.stringify({...row,job,score:0}),kind);
+ }
+ db.prepare("INSERT INTO enterprise_officers VALUES(1,2,?)").run(now);
+ db.prepare("UPDATE enterprise_access_days SET last_access_day=?").run(previous);
+ db.prepare("UPDATE bank_accounts SET last_interest_day=?").run(previous);
+ db.prepare("UPDATE characters SET bank=1000000").run();
+ const amounts=()=>db.prepare("SELECT bank FROM characters ORDER BY user_id").all().map(r=>r.bank);
+ const access=()=>db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=1").get().last_access_day;
+ // A passive financial recipient may settle interest but must not mark a town visit.
+ db.exec("BEGIN IMMEDIATE");settleBankInterestInTransaction(db,2,today,now);db.exec("COMMIT");
+ assert.deepEqual(amounts(),[1000000,1005000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,previous);
+ db.exec("CREATE TRIGGER reject_daily_access BEFORE UPDATE ON enterprise_access_days BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(()=>settleBankInterest(db,1,today,now),/fault/);
+ assert.deepEqual(amounts(),[1000000,1005000,1000000]);assert.equal(access(),previous);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM enterprise_income_days").get().n,0);
+ assert.equal(db.prepare("SELECT last_interest_day FROM bank_accounts WHERE user_id=1").get().last_interest_day,previous);
+ db.exec("DROP TRIGGER reject_daily_access");
+ settleBankInterest(db,1,today,now);
+ assert.deepEqual(amounts(),[1035000,1025000,1000000]);assert.equal(access(),today);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM enterprise_income_days").get().n,1);
+ const actions=db.prepare("SELECT action FROM bank_ledger WHERE user_id=1 ORDER BY id").all().map(r=>r.action);
+ assert.deepEqual(actions.slice(-3),["普通存款利息","運營公司收入","股份有限公司收入"]);
+ settleBankInterest(db,1,today,now);assert.deepEqual(amounts(),[1035000,1025000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,previous);
+ settleBankInterest(db,2,today,now);
+ assert.deepEqual(amounts(),[1035000,1025000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,today);
+ const town=src("town_maker.cgi"),login=town.slice(town.indexOf("sub login_view {"));
+ assert.match(login,/if \(\$access_time ne "\$date"\)\{[\s\S]*?&kodomo_siokuri;\s*&unei_siokuri2;\s*&unei_siokuri3;/);
+ }finally{db.close();}
+});
+
+test("HS-04 original company board rules: membership, privacy, owner actions, retention and receipt rollback",()=>{
+ const db=setup();try{
+  const h=build(db,"corporation",1,"build_corporation_board");
+  let serial=0;
+  const run=(id,data)=>mutateEnterprise(db,rules,jobs,id,{houseId:h.houseId,requestId:"company_board_"+(++serial),now:now+serial,today,...data});
+  const view=id=>enterpriseOverview(db,rules,jobs,id,h.houseId);
+  assert.equal(view(2).board.member,null);
+  assert.throws(()=>run(2,{action:"board-post",board:"member",body:"private"}),/權限/);
+  const request=run(2,{action:"board-post",board:"public",body:"申請",status:"join",requestId:"board_join_02"});
+  assert.equal(run(2,{action:"board-post",board:"public",body:"申請",status:"join",requestId:"board_join_02"}).replayed,true);
+  assert.equal(view(1).board.public.length,1);assert.equal(view(1).board.unread,true);
+  assert.throws(()=>run(3,{action:"board-approve",board:"public",seq:request.seq}),/屋主/);
+  db.exec("CREATE TRIGGER board_fault BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>run(1,{action:"board-approve",board:"public",seq:request.seq}),/fault/);
+  assert.equal(view(2).canTrain,false);assert.equal(view(1).board.public[0].status,"join");
+  db.exec("DROP TRIGGER board_fault");
+  run(1,{action:"board-approve",board:"public",seq:request.seq});
+  assert.equal(view(2).canTrain,true);assert.equal(view(2).employeeLimit,6);assert.equal(view(1).board.public[0].status,"accepted");
+  assert.throws(()=>run(1,{action:"board-approve",board:"public",seq:request.seq}),/申請/);
+  for(let i=0;i<5;i++)run(1,{action:"hire"});
+  assert.equal(view(1).employees.length,6);
+  run(2,{action:"board-post",board:"member",body:"會員訊息"});
+  assert.equal(view(3).board.member,null);assert.equal(view(1).board.member[0].body,"會員訊息");
+  const leave=run(2,{action:"board-post",board:"member",body:"退會",status:"leave"});
+  run(1,{action:"board-approve",board:"member",seq:leave.seq});
+  assert.equal(view(2).canTrain,false);assert.equal(view(1).employeeLimit,3);assert.equal(view(1).employees.length,6);
+  const again=run(2,{action:"board-post",board:"public",body:"再次加入",status:"join"});
+  run(1,{action:"board-approve",board:"public",seq:again.seq});
+  run(1,{action:"board-dismiss",targetId:2,body:"公告"});
+  assert.equal(view(1).board.public[0].status,"dismissed");assert.equal(view(2).canTrain,false);
+  assert.throws(()=>run(2,{action:"board-delete",board:"public",seq:again.seq}),/屋主/);
+  for(let i=0;i<31;i++)run(3,{action:"board-post",board:"public",body:"留言"+i});
+  const latest=view(1).board.public;assert.equal(latest.length,30);
+  run(1,{action:"board-delete",board:"public",seq:latest[0].seq});
+  assert.equal(view(1).board.public.length,29);
+  assert.throws(()=>run(3,{action:"board-post",board:"public",body:"字".repeat(501)}),/長度/);
+  run(3,{action:"board-post",board:"public",body:"a".repeat(1000)});
+  assert.equal(view(1).board.public[0].body.length,1000);
+  run(1,{action:"board-open"});assert.equal(view(1).board.unread,false);
+ }finally{db.close();}
+});
+test("HS-04 original configured ten officer cap is enforced on approval",()=>{
+ const db=setup();try{
+  const h=build(db,"corporation",1,"build_corp_cap");
+  for(let id=4;id<=11;id++){
+   db.prepare("INSERT INTO users VALUES(?,?)").run(id,"extra"+id);
+   db.prepare("INSERT INTO characters VALUES(?,?,?,3,200000000,200000000,?)").run(id,id,"居民"+id,JSON.stringify(stats));
+  }
+  for(let id=2;id<=10;id++)db.prepare("INSERT INTO enterprise_officers VALUES(?,?,?)").run(1,id,now+id);
+  const args={houseId:h.houseId,now,today};
+  const request=mutateEnterprise(db,rules,jobs,11,{...args,action:"board-post",board:"public",body:"申請",status:"join",requestId:"cap_request"});
+  assert.throws(()=>mutateEnterprise(db,rules,jobs,1,{...args,action:"board-approve",board:"public",seq:request.seq,requestId:"cap_approve"}),/上限/);
+  assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).officerIds.length,10);
+  assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).employeeLimit,30);
+ }finally{db.close();}
+});
