@@ -77,6 +77,9 @@ export function initWholesaleTables(db){
   const cols=new Set(db.prepare("PRAGMA table_info(player_shop_stock)").all().map(x=>x.name));
   if(!cols.has("sale_price"))
     db.exec("ALTER TABLE player_shop_stock ADD COLUMN sale_price INTEGER");
+  // Original manufactured products need not obey wholesale purchase limits.
+  db.exec("CREATE TABLE IF NOT EXISTS player_manufactured_stock(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,house_id INTEGER REFERENCES player_shops(house_id) ON DELETE SET NULL,sku TEXT PRIMARY KEY,category TEXT NOT NULL,name TEXT NOT NULL,unit_price INTEGER NOT NULL CHECK(unit_price>=0),quantity INTEGER NOT NULL CHECK(quantity>0),raw_fields_json TEXT NOT NULL,updated_at INTEGER NOT NULL,sale_price INTEGER);");
+  db.exec("CREATE VIEW IF NOT EXISTS player_shop_all_stock AS SELECT house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at,sale_price,0 AS manufactured FROM player_shop_stock UNION ALL SELECT house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at,sale_price,1 AS manufactured FROM player_manufactured_stock WHERE house_id IS NOT NULL;");
 }
 export function defaultStorePrice(basePrice,shopCategory){
   if(!Number.isSafeInteger(basePrice)||basePrice<=0)throw new Error("商店進貨原價不正確");

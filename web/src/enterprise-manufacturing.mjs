@@ -32,11 +32,13 @@ export function quoteManufacturing(materials,input={},assets){
  const calories=field(input.calorieTenths,nat(materials.foodTenths),999990);
  // The original explicit zero food branch uses maxsyoku in whole calories.
  const foodFactor=calories.value?calories.factor:
-  input.calorieTenths===0?Math.floor(materials.foodTenths/10):0;
+  input.calorieTenths===0?materials.foodTenths/10:0;
  let multiplier=1000;
  for(const n of [...Object.values(factors),foodFactor])if(n&&multiplier>=n)multiplier=n;
  if(multiplier===1000)multiplier=1;
- const maximum=nat(nat(materials.durabilityBase)*multiplier);
+ const maxTenths=nat(nat(materials.durabilityBase)*Math.round(multiplier*10));
+ if(maxTenths%10)throw Error("原版分數耐久上限尚無安全整數契約");
+ const maximum=nat(maxTenths/10);
  if(!maximum)throw Error("無有效員工耐久上限");
  const requestedStock=nat(input.stock??0),requestedDurability=nat(input.durability??0);
  let stock,durability;
@@ -48,4 +50,18 @@ export function quoteManufacturing(materials,input={},assets){
  const price=Math.min(nat(input.price??0)||nat(maximum*1000),assets);
  return {stats:values,calories:calories.value/10,calorieTenths:calories.value,factors,foodFactor,multiplier,maximum,stock,durability,price,
   intervalMinutes:nat(input.intervalMinutes??0)||10,bodyCost:nat(input.bodyCost??0),brainCost:nat(input.brainCost??0)};
+}
+
+// Original seizou: one numbered 33-field product with category from omise_ini.
+export function manufacturingFields(quote,{category,name,comment,sequence,now}){
+ nat(sequence);nat(now);
+ const fields=Array(33).fill("");
+ fields[0]=category;fields[1]=name+" "+sequence;
+ const indices=[2,3,4,5,6,7,8,10,11,12,13,14,15,16,18,19,20];
+ STAT_KEYS.forEach((k,i)=>{fields[indices[i]]=String(quote.stats[k]);});
+ fields[9]="無";fields[17]=String(quote.price);fields[21]=String(quote.durability);
+ fields[22]="回";fields[23]=String(quote.intervalMinutes);fields[24]=String(quote.stock);
+ fields[25]=String(quote.calories);fields[26]="";fields[27]=String(quote.bodyCost);
+ fields[28]=String(quote.brainCost);fields[29]=comment;fields[30]=String(Math.floor(now/1000));
+ return fields;
 }

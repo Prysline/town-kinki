@@ -10,7 +10,8 @@ import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
 import {parseResaleRules} from "../src/enterprise-resale-source.mjs";
 import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
-import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale} from "../src/enterprise-store.mjs";
+import {initWholesaleTables} from "../src/wholesale.mjs";
+import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale,manufacturingOverview,previewManufacturing,produceManufacturing} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const rules=parseEnterpriseRules(src("command.pl"),src("unei_2.pl"),src("kaishiya.pl"),src("original_house.cgi"));
 const catalog=parseHouseCatalog(src("town_ini.cgi"),src("command.pl")),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
@@ -258,5 +259,38 @@ test("HS-03 resale transaction: whole item moves, private storage, single cash p
   assert.equal(run(1,{action:"buy",listingId:stored.listingId,requestId:"resale_retrieve"}).cashDebit,0);
   assert.equal(cash(1),before);assert.equal(bank(1),ownerBank);
   assert.equal(resaleOverview(db,rr,1,h.houseId,now).items.length,0);
+ }finally{db.close();}
+});
+
+test("HS-04 production persistence: source stock above 100, daily, receipt, rollback and no invented fee",()=>{
+ const db=setup();try{
+  initWholesaleTables(db);
+  const h=build(db,"corporation",1,"build_corp_make");
+  db.prepare("INSERT INTO player_shops VALUES(1,1,'書籍','製造商店',?)").run(now);
+  const row=JSON.parse(db.prepare("SELECT data_json FROM enterprise_employees WHERE kind='corporation'").get().data_json);
+  row.stats.kokugo=20000;row.foodTenths=1000;
+  db.prepare("UPDATE enterprise_employees SET data_json=? WHERE kind='corporation'").run(JSON.stringify(row));
+  const v=manufacturingOverview(db,1,h.houseId,today);
+  assert.equal(v.materials.stats.kokugo,2000);assert.equal(v.canProduce,true);
+  assert.throws(()=>manufacturingOverview(db,2,h.houseId,today),/屋主/);
+  const input={name:"原創 書",comment:"產品",stats:{kokugo:10},calorieTenths:5,stock:150,durability:1,price:10};
+  const p=previewManufacturing(db,1,h.houseId,input,today);
+  assert.equal(p.quote.maximum,200);assert.equal(p.quote.stock,150);
+  const args={houseId:h.houseId,input,signature:p.signature,requestId:"manufacture_one",now,today};
+  const before=db.prepare("SELECT money,bank FROM characters WHERE user_id=1").get();
+  db.exec("CREATE TRIGGER make_fault BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>produceManufacturing(db,1,args),/fault/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM player_manufactured_stock").get().n,0);
+  db.exec("DROP TRIGGER make_fault");
+  const result=produceManufacturing(db,1,args);
+  assert.equal(result.productName,"原創書 1");
+  assert.equal(db.prepare("SELECT quantity FROM player_shop_all_stock").get().quantity,150);
+  const f=JSON.parse(db.prepare("SELECT raw_fields_json FROM player_manufactured_stock").get().raw_fields_json);
+  assert.equal(f[25],"0.5");
+  assert.deepEqual(db.prepare("SELECT money,bank FROM characters WHERE user_id=1").get(),before);
+  assert.equal(produceManufacturing(db,1,args).replayed,true);
+  assert.throws(()=>produceManufacturing(db,1,{...args,requestId:"manufacture_again"}),/本日/);
+  assert.equal(manufacturingOverview(db,1,h.houseId,today).canProduce,false);
+  assert.equal(manufacturingOverview(db,1,h.houseId,"2026-11-29").nextSequence,2);
  }finally{db.close();}
 });

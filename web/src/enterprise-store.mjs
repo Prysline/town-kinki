@@ -1,5 +1,7 @@
 // Enterprise persistence. Called by authenticated adapters; all monetary writes use
 // BEGIN IMMEDIATE and actual account/card state. No legacy player import.
+import {createHash} from "node:crypto";
+import {manufacturingMaterials,quoteManufacturing,manufacturingFields} from "./enterprise-manufacturing.mjs";
 import {readTownMap,storeTownMap} from "./town-storage.mjs";
 import {RESIDENTIAL_LOTS} from "./housing.mjs";
 import {heldInventoryRows,inventoryLife,inventorySlotUsage} from "./inventory-life.mjs";
@@ -18,6 +20,7 @@ export function initEnterpriseTables(db){
  "CREATE TABLE IF NOT EXISTS enterprise_board_posts(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,board TEXT NOT NULL CHECK(board IN ('public','member')),seq INTEGER NOT NULL,author_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,author_name TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('','join','leave','accepted','dismissed')),created_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,board,seq));",
  "CREATE TABLE IF NOT EXISTS enterprise_resale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,raw_fields_json TEXT NOT NULL,storage INTEGER NOT NULL CHECK(storage IN (0,1)),listed_at INTEGER NOT NULL,last_used_at_ms INTEGER NOT NULL,origin TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('active','transferred')));",
  "CREATE INDEX IF NOT EXISTS enterprise_resale_owner_idx ON enterprise_resale_items(owner_user_id,status,id);",
+ "CREATE TABLE IF NOT EXISTS enterprise_manufacturing_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,sequence INTEGER NOT NULL,product_name TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day),UNIQUE(owner_user_id,sequence));",
  "CREATE TABLE IF NOT EXISTS enterprise_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);",
  "CREATE TABLE IF NOT EXISTS enterprise_income_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day));",
  "CREATE TABLE IF NOT EXISTS enterprise_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));"
@@ -330,5 +333,50 @@ export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listing
   if(db.prepare("UPDATE enterprise_resale_items SET status='transferred' WHERE id=? AND status='active'").run(listingId).changes!==1)throw Error("商品已被領取");
   refreshBankTaxSnapshot(db,userId,today);
   return {listingId,itemId:Number(result.lastInsertRowid),sourceLine:line,...quote};
+ }));
+}
+
+function manufacturingContext(db,userId,houseId){
+ const {h,owner,c}=visit(db,userId,houseId);
+ if(h.kind!=="corporation"||owner!==userId)throw Error("只有股份有限公司屋主可製造");
+ const shop=db.prepare("SELECT s.* FROM player_shops s JOIN houses h ON h.id=s.house_id LEFT JOIN enterprise_buildings e ON e.house_id=h.id WHERE s.owner_user_id=? AND h.owner_user_id=? AND e.house_id IS NULL").get(owner,owner);
+ if(!shop)throw Error("請先設定本人一般住宅的商店種類");
+ const prev=db.prepare("SELECT * FROM enterprise_manufacturing_days WHERE owner_user_id=? ORDER BY sequence DESC LIMIT 1").get(owner);
+ return {shop,prev,c,materials:manufacturingMaterials(employees(db,owner,"corporation"))};
+}
+export function manufacturingOverview(db,userId,houseId,today){
+ const {shop,prev,c,materials}=manufacturingContext(db,userId,houseId);
+ return {houseId,shopHouseId:shop.house_id,category:shop.category,materials,assets:assets(db,c),
+  nextSequence:safe((prev?.sequence??0)+1),lastDay:prev?.day??null,canProduce:!prev||prev.day<today,
+  defaultName:prev?.product_name??c.name+"の商品"};
+}
+function productText(value,fallback){
+ const s=value===undefined||value===null||value===""?fallback:value;
+ if(typeof s!=="string"||Array.from(s).length>100||/[\u0000-\u001F\u007F<>]/u.test(s))throw Error("製造名稱或備註格式不正確");
+ return s;
+}
+export function previewManufacturing(db,userId,houseId,input,today){
+ const v=manufacturingOverview(db,userId,houseId,today);
+ if(!input||typeof input!=="object"||Array.isArray(input))throw Error("製造資料格式不正確");
+ const quote=quoteManufacturing(v.materials,input,v.assets);
+ const name=productText(input.name,v.defaultName).replaceAll(" ","");
+ if(!name)throw Error("製造品名不可空白");
+ const comment=productText(input.comment,"【備考】");
+ const result={houseId,shopHouseId:v.shopHouseId,category:v.category,name,comment,sequence:v.nextSequence,quote,canProduce:v.canProduce};
+ const signature=createHash("sha256").update(JSON.stringify(result)).digest("hex");
+ return {...result,signature};
+}
+export function produceManufacturing(db,userId,{houseId,input,signature,requestId,now,today}){
+ return tx(db,()=>receipt(db,userId,requestId,["manufacture",houseId,input,signature],()=>{
+  settleActorBankInterestInTransaction(db,userId,today,now);
+  const p=previewManufacturing(db,userId,houseId,input,today);
+  if(!p.canProduce)throw Error("本日已完成生產");
+  if(p.signature!==signature)throw Error("製造報價已改變，請重新確認");
+  const fields=manufacturingFields(p.quote,{category:p.category,name:p.name,comment:p.comment,sequence:p.sequence,now});
+  const sku="manufactured-"+userId+"-"+p.sequence;
+  db.prepare("INSERT INTO player_manufactured_stock(owner_user_id,house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").run(userId,p.shopHouseId,sku,p.category,fields[1],p.quote.price,p.quote.stock,JSON.stringify(fields),now);
+  const result={...p,sku,productName:fields[1]};
+  db.prepare("INSERT INTO enterprise_manufacturing_days VALUES(?,?,?,?,?)").run(userId,today,p.sequence,p.name+"（独自製品）",JSON.stringify(result));
+  return result;
  }));
 }
