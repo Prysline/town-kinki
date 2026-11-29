@@ -241,8 +241,8 @@ async function viewport(cdp,width,height){
 
 const root=resolve(process.argv[2]);WEB_ROOT=join(root,"web");
 const git=(...args)=>{const r=spawnSync("git",args,{cwd:root,encoding:"utf8"});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
-assert.equal(git("rev-parse","74dfc93a067f8f2cdc11f6799ffcca6fe7a32164^{tree}"),"fb727c01b128e716b3852bab808b7c8f48179986");
-assert.deepEqual(git("diff","--name-only","74dfc93a067f8f2cdc11f6799ffcca6fe7a32164","HEAD").split("\n").filter(Boolean).sort(),[".github/workflows/v17-enterprise-regression-board.yml","web/docs/validation/V17-ENTERPRISE-REGRESSION-BOARD.md","web/scripts/v14-enterprise-chrome.mjs","web/tests/v15-enterprise-http-tax.test.mjs","web/tests/v16-enterprise-actor-daily-http.test.mjs","web/tests/v17-enterprise-board-http.test.mjs"]);
+assert.equal(git("rev-parse","e12e3314a32967b513b9b4494246f04b96c05693^{tree}"),"d8829181bbb59ede6f640a683d53b5d5fa0a7ea5");
+assert.deepEqual(git("diff","--name-only","e12e3314a32967b513b9b4494246f04b96c05693","HEAD").split("\n").filter(Boolean).sort(),[".github/workflows/v18-enterprise-fixed-regression.yml","web/docs/validation/V18-ENTERPRISE-FIXED-REGRESSION.md","web/scripts/v14-enterprise-chrome.mjs","web/tests/v15-enterprise-http-tax.test.mjs","web/tests/v16-enterprise-actor-daily-http.test.mjs","web/tests/v17-enterprise-board-http.test.mjs"]);
 const workspace=mkdtempSync(join(tmpdir(),"town-v14-enterprise-")),dir=join(workspace,"sqlite");
 let web,chrome;
 const state=()=>fetch(web.url+"/api/state").then(r=>r.json());
@@ -292,5 +292,5 @@ try{
  const restored=await state();assert.equal(restored.character.money,remodeled.character.money);assert.equal(restored.houses.length,2);await clickMap(2);
  await until(chrome,"!document.querySelector('#enterprise-visit-panel').hidden&&document.querySelector('#enterprise-visit-body').textContent.includes('員工 2 / 5')","重啟後企業進入");
  view=await get("enterprise/overview?houseId="+company.id);assert.equal(view.employees[0].stats.kokugo,1);assert.equal(view.employees.length,2);
- console.log("V14_ENTERPRISE_CHROME "+JSON.stringify({candidate:"74dfc93a067f8f2cdc11f6799ffcca6fe7a32164",widths:[1440,768,375],home:true,buildCost:7000000,cancel:true,trainCost:20000,employeeGain:1,remodelCost:1000000,hire:true,restart:true,controlled:true,human:false}));
+ console.log("V14_ENTERPRISE_CHROME "+JSON.stringify({candidate:"e12e3314a32967b513b9b4494246f04b96c05693",widths:[1440,768,375],home:true,buildCost:7000000,cancel:true,trainCost:20000,employeeGain:1,remodelCost:1000000,hire:true,restart:true,controlled:true,human:false}));
 }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{recursive:true,force:true,maxRetries:50,retryDelay:200});}
