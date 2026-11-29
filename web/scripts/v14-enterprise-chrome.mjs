@@ -258,7 +258,7 @@ try{
  await until(chrome,"!document.querySelector('#create')?.hidden","建角");await fill(chrome,'#create-form [name="name"]',"V14企業驗證");await click(chrome,"#create-submit");await until(chrome,"!document.querySelector('#game')?.hidden","建角完成");
  // Controlled wealth and map fixture; all subsequent transactions through the real UI.
  const {storeTownMap}=await import("../src/town-storage.mjs");const db=new DatabaseSync(join(dir,"solo.sqlite"));try{db.exec("PRAGMA busy_timeout=5000; UPDATE characters SET town_id=3,money=200000000,bank=0");storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");}finally{db.close();}
- await click(chrome,"#refresh");await until(chrome,"document.querySelector('#money').textContent.includes('200,000,000')&&document.querySelector('#town-map button[aria-label^=\"A1：空地\"]')","受控資金與空地");
+ await click(chrome,"#refresh");await until(chrome,"document.querySelector('#money').textContent.includes('200,000,000')&&document.querySelector('#town-map button[aria-label^=\"A1：住宅用空地\"]')","受控資金與空地");
  await evaluate(chrome,"window.confirm=()=>true");
  await clickMap(1);await select("#house-design","house/kamakura.gif");await select("#house-interior","3");await select("#house-payment","cash");
  assert.equal(await evaluate(chrome,"document.querySelector('#house-submit').disabled"),false);
