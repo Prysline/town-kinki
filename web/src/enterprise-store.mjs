@@ -35,6 +35,13 @@ function assets(db,c){const term=db.prepare("SELECT term_balance FROM bank_accou
  const n=BigInt(c.money)+BigInt(c.bank)+BigInt(term)-BigInt(loan?.daily_payment??0)*BigInt(loan?.remaining_payments??0);
  return safe(Number(n<0n?0n:n));
 }
+export function extraBuildingKind(db,houseId){
+ return db.prepare("SELECT kind FROM enterprise_buildings WHERE house_id=?").get(houseId)?.kind??null;
+}
+export function extraBuildingQuote(db,rules,catalog,userId,{kind,image}){
+ const c=character(db,userId);
+ return quoteExtraBuilding(rules,catalog,{townId:c.town_id,image,kind,existingKinds:ownedKinds(db,userId),assets:assets(db,c),stats:JSON.parse(c.stats_json)});
+}
 export function buildExtraEnterprise(db,rules,catalog,userId,{kind,image,row,column,payment,cardSourceLine=null,requestId,now,today}){
  return tx(db,()=>receipt(db,userId,requestId,["build",kind,image,row,column,payment,cardSourceLine],()=>{
   let c=character(db,userId);
