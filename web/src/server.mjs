@@ -13,6 +13,7 @@ import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, t
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import { trainDestinations, travelByTrain } from "./transport.mjs";
+import { parseResaleRules } from "./enterprise-resale-source.mjs";
 import { parseEnterpriseRules, EXTRA_KINDS } from "./enterprise-source.mjs";
 import { initEnterpriseTables, extraBuildingKind, settleEnterpriseAccessInTransaction } from "./enterprise-store.mjs";
 import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
@@ -156,6 +157,7 @@ const houseCatalog = parseHouseCatalog(
   decodeLegacyText(readFileSync(resolve(REPO_ROOT, "command.pl")))
 );
 const enterpriseRules=parseEnterpriseRules(...["command.pl","unei_2.pl","kaishiya.pl","original_house.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
+const resaleRules=parseResaleRules(...["basic.cgi","mothimonohanbai.cgi","town_ini.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
 const importedTownIds = bootstrapLegacyTownMaps(db, REPO_ROOT);
 
 const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
@@ -670,11 +672,11 @@ async function handle(req, res) {
         }
       });
     }
-    if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview"].includes(path)){
+    if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview","/api/enterprise/resale"].includes(path)){
       const visitor=getUser(req);
       if(!visitor)throw new HttpError(401,"請先登入");
       if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
-      try{return sendJson(res,200,enterpriseRead({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:visitor.id,path,params:url.searchParams}));}
+      try{return sendJson(res,200,enterpriseRead({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:visitor.id,path,params:url.searchParams,resaleRules,now:gameNow()}));}
       catch(error){throw new HttpError(400,error.message);}
     }
     if (req.method === "GET" && path === "/api/house/visit") {
@@ -1307,9 +1309,9 @@ async function handle(req, res) {
       return sendJson(res,200,{ ...snapshot(user),loanResult:result });
     }
 
-    if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action"].includes(path)){
+    if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action","/api/enterprise/resale"].includes(path)){
       const now=gameNow();let result;
-      try{result=enterpriseWrite({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:user.id,path,data,now,today:calendarDay(now,GAME_TIMEZONE)});}
+      try{result=enterpriseWrite({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:user.id,path,data,now,today:calendarDay(now,GAME_TIMEZONE),resaleRules});}
       catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),enterpriseResult:result});
     }

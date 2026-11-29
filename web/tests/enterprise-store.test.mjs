@@ -7,7 +7,10 @@ import {initHousingTables,buildHouse,parseHouseCatalog,sellHouse} from "../src/h
 import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs";
 import {initBankTables,setBankActorDailyHook,settleBankInterest,settleBankInterestInTransaction} from "../src/banking.mjs";
 import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
-import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction} from "../src/enterprise-store.mjs";
+import {parseResaleRules} from "../src/enterprise-resale-source.mjs";
+import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
+import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const rules=parseEnterpriseRules(src("command.pl"),src("unei_2.pl"),src("kaishiya.pl"),src("original_house.cgi"));
 const catalog=parseHouseCatalog(src("town_ini.cgi"),src("command.pl")),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
@@ -219,5 +222,41 @@ test("HS-04 original configured ten officer cap is enforced on approval",()=>{
   assert.throws(()=>mutateEnterprise(db,rules,jobs,1,{...args,action:"board-approve",board:"public",seq:request.seq,requestId:"cap_approve"}),/上限/);
   assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).officerIds.length,10);
   assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).employeeLimit,30);
+ }finally{db.close();}
+});
+
+test("HS-03 resale transaction: whole item moves, private storage, single cash payment, owner retrieval, replay, receipt rollback",()=>{
+ const db=setup();try{
+  initLegacyInventoryTables(db);initLegacyItemUseTables(db);
+  const h=build(db,"resale",1,"build_resale");
+  const rr=parseResaleRules(src("basic.cgi"),src("mothimonohanbai.cgi"),src("town_ini.cgi"));
+  const put=(name,line)=>{
+   const f=Array(33).fill("0");f[0]="書籍";f[1]=name;f[9]="無";f[17]="1000";f[21]="10";f[22]="回";f[23]="10";f[30]=String(Math.floor(now/1000)-60);f[31]="100";
+   return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(1,'__web_store__',?,?,?,?,?,?,?,?,?)").run(line,f[0],f[1],f[9],10,"回",Number(f[30]),0,JSON.stringify(f)).lastInsertRowid);
+  };
+  const first=put("書本",6000001),second=put("倉庫書本",6000002);
+  const cash=id=>db.prepare("SELECT money FROM characters WHERE user_id=?").get(id).money;
+  const bank=id=>db.prepare("SELECT bank FROM characters WHERE user_id=?").get(id).bank;
+  const run=(id,args)=>mutateResale(db,rr,id,{houseId:h.houseId,now,today,...args});
+  assert.equal(resaleOverview(db,rr,1,h.houseId,now).sources.length,2);
+  assert.throws(()=>run(2,{action:"list",itemId:first,requestId:"resale_unauth"}),/屋主/);
+  const listed=run(1,{action:"list",itemId:first,price:2000,requestId:"resale_list_1"});
+  const stored=run(1,{action:"store",itemId:second,requestId:"resale_store_1"});
+  assert.equal(resaleOverview(db,rr,2,h.houseId,now).items.length,1);
+  assert.equal(resaleOverview(db,rr,1,h.houseId,now).items.length,2);
+  assert.throws(()=>run(2,{action:"buy",listingId:stored.listingId,requestId:"resale_denied"}),/找不到/);
+  const b=cash(2),s=bank(1),args={action:"buy",listingId:listed.listingId,requestId:"resale_buy_1"};
+  db.exec("CREATE TRIGGER resale_fault BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>run(2,args),/fault/);assert.equal(cash(2),b);assert.equal(bank(1),s);
+  assert.equal(resaleOverview(db,rr,2,h.houseId,now).items.length,1);
+  db.exec("DROP TRIGGER resale_fault");
+  const bought=run(2,args);assert.equal(bought.cashDebit,2000);assert.equal(cash(2),b-2000);assert.equal(bank(1),s+2000);
+  assert.equal(run(2,args).replayed,true);assert.equal(cash(2),b-2000);
+  assert.equal(db.prepare("SELECT durability FROM legacy_inventory_items WHERE id=?").get(bought.itemId).durability,10);
+  assert.throws(()=>run(3,{...args,requestId:"resale_sold"}),/找不到/);
+  const before=cash(1),ownerBank=bank(1);
+  assert.equal(run(1,{action:"buy",listingId:stored.listingId,requestId:"resale_retrieve"}).cashDebit,0);
+  assert.equal(cash(1),before);assert.equal(bank(1),ownerBank);
+  assert.equal(resaleOverview(db,rr,1,h.houseId,now).items.length,0);
  }finally{db.close();}
 });

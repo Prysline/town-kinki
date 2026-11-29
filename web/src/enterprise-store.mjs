@@ -2,6 +2,8 @@
 // BEGIN IMMEDIATE and actual account/card state. No legacy player import.
 import {readTownMap,storeTownMap} from "./town-storage.mjs";
 import {RESIDENTIAL_LOTS} from "./housing.mjs";
+import {heldInventoryRows,inventoryLife,inventorySlotUsage} from "./inventory-life.mjs";
+import {prepareResaleFields,quoteResalePurchase} from "./enterprise-resale-source.mjs";
 import {settleActorBankInterestInTransaction,recordBankEntry,refreshBankTaxSnapshot} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {quoteExtraBuilding,quoteExtraRemodel,emptyEmployee,employeeCap,projectEmployee,trainEmployees,projectEnterpriseIncome} from "./enterprise-source.mjs";
@@ -14,6 +16,8 @@ export function initEnterpriseTables(db){
  "CREATE TABLE IF NOT EXISTS enterprise_officers(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,officer_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,joined_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,officer_user_id));",
  "CREATE TABLE IF NOT EXISTS enterprise_board_state(owner_user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,public_seq INTEGER NOT NULL DEFAULT 0,member_seq INTEGER NOT NULL DEFAULT 0,last_written_at INTEGER NOT NULL DEFAULT 0,last_read_at INTEGER NOT NULL DEFAULT 0);",
  "CREATE TABLE IF NOT EXISTS enterprise_board_posts(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,board TEXT NOT NULL CHECK(board IN ('public','member')),seq INTEGER NOT NULL,author_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,author_name TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('','join','leave','accepted','dismissed')),created_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,board,seq));",
+ "CREATE TABLE IF NOT EXISTS enterprise_resale_items(id INTEGER PRIMARY KEY AUTOINCREMENT,owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,raw_fields_json TEXT NOT NULL,storage INTEGER NOT NULL CHECK(storage IN (0,1)),listed_at INTEGER NOT NULL,last_used_at_ms INTEGER NOT NULL,origin TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('active','transferred')));",
+ "CREATE INDEX IF NOT EXISTS enterprise_resale_owner_idx ON enterprise_resale_items(owner_user_id,status,id);",
  "CREATE TABLE IF NOT EXISTS enterprise_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);",
  "CREATE TABLE IF NOT EXISTS enterprise_income_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day));",
  "CREATE TABLE IF NOT EXISTS enterprise_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));"
@@ -249,4 +253,82 @@ export function settleEnterpriseAccessInTransaction(db,jobs,userId,today,now){
  const result=settleEnterpriseIncomeInTransaction(db,jobs,userId,today,now);
  db.prepare("UPDATE enterprise_access_days SET last_access_day=? WHERE user_id=?").run(today,userId);
  return result;
+}
+
+// mothimonohanbai.cgi: each listing is a whole individual held item, not wholesale quantity.
+// Imported rows and items whose authority is outside the ordinary inventory are isolated.
+const resaleOrigins=new Set(["__web_retail__","__web_gift__","__web_recycle__","__web_store__","__web_resale__"]);
+function resaleVisit(db,userId,houseId){
+ if(!Number.isSafeInteger(houseId)||houseId<1)throw Error("無效販賣店編號");
+ const c=character(db,userId);
+ const h=db.prepare("SELECT h.* FROM houses h JOIN enterprise_buildings e ON e.house_id=h.id AND e.owner_user_id=h.owner_user_id WHERE h.id=? AND e.kind='resale'").get(houseId);
+ if(!h||c.town_id!==h.town_id)throw Error("找不到本城持有物販賣店");
+ return {h,c,owner:h.owner_user_id};
+}
+function resaleSource(row,now,rules,price=0,storage=false){
+ if(!row||!resaleOrigins.has(row.original_id)||["ギフト","ギフト商品","MB"].includes(row.category)||row.original_name==="健康保険")
+  throw Error("此物品來源或特殊狀態尚未接通販賣");
+ const f=JSON.parse(row.raw_fields_json);
+ if(f[0]!==row.category||f[1]!==row.original_name||f[9]!==row.effect||f[21]!==String(row.durability)||f[22]!==row.durability_unit||Number(f[30])!==row.purchased_at)
+  throw Error("物品持有資料與原版欄位不一致");
+ const result=prepareResaleFields(rules,f,{remaining:inventoryLife(row,now).remaining,nowSeconds:Math.floor(now/1000),price,storage});
+ const last=row.last_used_at_ms??(row.last_used_at??0)*1000;
+ safe(last);
+ result.fields[26]=String(Math.floor(last/1000));
+ return {...result,lastUsedAtMs:last};
+}
+export function resaleOverview(db,rules,userId,houseId,now){
+ const {owner}=resaleVisit(db,userId,houseId),isOwner=userId===owner;
+ const items=db.prepare("SELECT * FROM enterprise_resale_items WHERE owner_user_id=? AND status='active' AND (storage=0 OR ?=1) ORDER BY id DESC").all(owner,isOwner?1:0).map(r=>{
+  const f=JSON.parse(r.raw_fields_json);
+  return {id:r.id,category:f[0],name:f[1],price:Number(f[17]),durability:Number(f[21]),unit:f[22],storage:Boolean(r.storage),fields:f};
+ });
+ const sources=isOwner?heldInventoryRows(db,userId,now).flatMap(r=>{
+  try{const q=resaleSource(r,now,rules);return [{itemId:r.id,name:r.original_name,category:r.category,remaining:Number(q.fields[21]),unit:q.fields[22],price:q.price,referenceValue:q.referenceValue}];}catch{return [];}
+ }):[];
+ return {houseId,owner:isOwner,items,sources,listingLimit:rules.listingLimit};
+}
+export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listingId=null,price=0,payment="cash",cardSourceLine=null,requestId,now,today}){
+ return tx(db,()=>receipt(db,userId,requestId,["resale",houseId,action,itemId,listingId,price,payment,cardSourceLine],()=>{
+  const {owner}=resaleVisit(db,userId,houseId),isOwner=userId===owner;
+  if(["list","store"].includes(action)){
+   if(!isOwner)throw Error("只有販賣店屋主可上架或寄存");
+   if(!Number.isSafeInteger(itemId)||itemId<1)throw Error("無效持有物編號");
+   if(db.prepare("SELECT COUNT(*) n FROM enterprise_resale_items WHERE owner_user_id=? AND status='active'").get(owner).n>=rules.listingLimit)throw Error("販賣及倉庫已達上限");
+   const row=heldInventoryRows(db,userId,now).find(x=>x.id===itemId);
+   const q=resaleSource(row,now,rules,price,action==="store");
+   const put=db.prepare("INSERT INTO enterprise_resale_items(owner_user_id,raw_fields_json,storage,listed_at,last_used_at_ms,origin,status) VALUES(?,?,?,?,?,?,'active')").run(owner,JSON.stringify(q.fields),q.storage?1:0,now,q.lastUsedAtMs,row.original_id);
+   if(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=?").run(userId,itemId).changes!==1)throw Error("物品已不存在");
+   return {listingId:Number(put.lastInsertRowid),price:q.price,storage:q.storage};
+  }
+  if(action!=="buy"||!Number.isSafeInteger(listingId)||listingId<1)throw Error("無效販賣操作");
+  const item=db.prepare("SELECT * FROM enterprise_resale_items WHERE owner_user_id=? AND id=? AND status='active'").get(owner,listingId);
+  if(!item||(!isOwner&&item.storage))throw Error("找不到可購入的販賣商品");
+  const f=JSON.parse(item.raw_fields_json),quote=quoteResalePurchase({price:Number(f[17]),owner:isOwner,storage:Boolean(item.storage),payment});
+  if(inventorySlotUsage(db,userId,now).general.used>=rules.inventoryLimit)throw Error("一般持有物已達上限");
+  settleActorBankInterestInTransaction(db,userId,today,now);
+  if(!isOwner&&payment==="credit")requireClassroomCreditCard(db,userId,cardSourceLine,now);
+  const buyer=character(db,userId),seller=character(db,owner);
+  if(buyer.money<quote.cashDebit||buyer.bank<quote.bankDebit)throw Error("付款餘額不足");
+  const money=safe(buyer.money-quote.cashDebit),bank=safe(buyer.bank-quote.bankDebit),sellerBank=safe(seller.bank+quote.sellerCredit);
+  if(!isOwner){
+   db.prepare("UPDATE characters SET money=?,bank=? WHERE user_id=?").run(money,bank,userId);
+   db.prepare("UPDATE characters SET bank=? WHERE user_id=?").run(sellerBank,owner);
+   if(quote.bankDebit)recordBankEntry(db,userId,"ordinary","持有物販賣店信用付款",quote.bankDebit,0,bank,now);
+   if(quote.sellerCredit)recordBankEntry(db,owner,"ordinary","持有物販賣店收入",0,quote.sellerCredit,sellerBank,now);
+   const acc=db.prepare("SELECT last_interest_day FROM bank_accounts WHERE user_id=?").get(owner);
+   if(acc?.last_interest_day>=today)refreshBankTaxSnapshot(db,owner,today);
+  }
+  // Original retains item fields, including remaining durability and last usage, and resets purchase time.
+  // No merge; the original shop states each item is handled individually.
+  f[30]=String(Math.floor(now/1000));
+  const seq=db.prepare("SELECT seq FROM sqlite_sequence WHERE name='legacy_inventory_items'").get()?.seq??0;
+  const max=db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
+  const line=safe(Math.max(max+1,8000000+seq+1));
+  const result=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(userId,"__web_resale__",line,f[0],f[1],f[9],safe(Number(f[21])),f[22],Number(f[30]),Number(f[26]),JSON.stringify(f));
+  if(item.last_used_at_ms>0)db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,?,?)").run(userId,line,Number(f[21]),item.last_used_at_ms);
+  if(db.prepare("UPDATE enterprise_resale_items SET status='transferred' WHERE id=? AND status='active'").run(listingId).changes!==1)throw Error("商品已被領取");
+  refreshBankTaxSnapshot(db,userId,today);
+  return {listingId,itemId:Number(result.lastInsertRowid),sourceLine:line,...quote};
+ }));
 }
