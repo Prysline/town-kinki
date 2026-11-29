@@ -298,8 +298,8 @@ async function runBrowser(root,workspace){
 const [a,b]=process.argv.slice(2).map(x=>resolve(x));
 const git=(root,...args)=>{const r=spawnSync("git",args,{cwd:root,encoding:"utf8"});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
 assert.equal(git(a,"rev-parse","HEAD"),"c18f56e8df68f3c8998c1ba7733500026e34424b");assert.equal(git(a,"rev-parse","HEAD^{tree}"),"d462bbd51f94066499ff3c1e084d6fa4532ed47e");
-assert.equal(git(b,"rev-parse","91f61925a071688289e66cf6be217c3dbb1ccf04^{tree}"),"a7af76a5b45d4eaef3a08946203e67f275c7e5b5");
-assert.deepEqual(git(b,"diff","--name-only","91f61925a071688289e66cf6be217c3dbb1ccf04","HEAD").split("\n").filter(Boolean).sort(),[".github/workflows/v13-retail-ui-diff.yml","web/docs/validation/V13-RETAIL-UI-DIFF.md","web/scripts/v13-retail-ui-diff.mjs"]);
+assert.equal(git(b,"rev-parse","4711a677a09c4b88ec9ce1e780490a42a2ecc99a^{tree}"),"8e961de19ef0a799dccb43f5b78a1a7266db235c");
+assert.deepEqual(git(b,"diff","--name-only","4711a677a09c4b88ec9ce1e780490a42a2ecc99a","HEAD").split("\n").filter(Boolean).sort(),[".github/workflows/v19-retail-fixed-diff.yml","web/docs/validation/V19-RETAIL-FIXED-DIFF.md","web/scripts/v13-retail-ui-diff.mjs"]);
 const temp=mkdtempSync(join(tmpdir(),"town-v13-ui-diff-"));
 try{
  const aa=await runBrowser(a,join(temp,"base")),bb=await runBrowser(b,join(temp,"candidate"));
