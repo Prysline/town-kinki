@@ -163,9 +163,9 @@ test("HS-04 real HTTP company board: join approval, member privacy, dismissal an
   const run=(cookie,data)=>api(srv.url,"enterprise/action",{houseId:id,...data},cookie);
   assert.equal((await view(b.cookie)).result.board.member,null);
   assert.equal((await run(b.cookie,{action:"board-post",board:"member",body:"private",requestId:"unauth_board_01"})).status,400);
-  const join={action:"board-post",board:"public",body:"加入公司",status:"join",requestId:"join_company_02"};
-  const j=await run(b.cookie,join);assert.equal(j.status,200,JSON.stringify(j.result));
-  assert.equal((await run(b.cookie,join)).result.enterpriseResult.replayed,true);
+  const joinRequest={action:"board-post",board:"public",body:"加入公司",status:"join",requestId:"join_company_02"};
+  const j=await run(b.cookie,joinRequest);assert.equal(j.status,200,JSON.stringify(j.result));
+  assert.equal((await run(b.cookie,joinRequest)).result.enterpriseResult.replayed,true);
   const approve={action:"board-approve",board:"public",seq:j.result.enterpriseResult.seq,requestId:"approve_company_02"};
   assert.equal((await run(b.cookie,{...approve,userId:1})).status,400);
   assert.equal((await run(a.cookie,approve)).status,200);
