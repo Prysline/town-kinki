@@ -4,7 +4,7 @@ import {readTownMap,storeTownMap} from "./town-storage.mjs";
 import {RESIDENTIAL_LOTS} from "./housing.mjs";
 import {settleBankInterestInTransaction,recordBankEntry,refreshBankTaxSnapshot} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
-import {quoteExtraBuilding,emptyEmployee,employeeCap,projectEmployee,trainEmployees,projectEnterpriseIncome} from "./enterprise-source.mjs";
+import {quoteExtraBuilding,quoteExtraRemodel,emptyEmployee,employeeCap,projectEmployee,trainEmployees,projectEnterpriseIncome} from "./enterprise-source.mjs";
 const labels={branch:"分店",operation:"運營公司",corporation:"股份有限公司",resale:"持有物販賣店"};
 const safe=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("企業資產超出安全範圍");return n;};
 export function initEnterpriseTables(db){
@@ -61,6 +61,27 @@ export function buildExtraEnterprise(db,rules,catalog,userId,{kind,image,row,col
   db.prepare("INSERT INTO house_events(user_id,house_id,event_type,town_id,row_num,column_num,house_name,image,amount,created_at) VALUES(?,?,'built',?,?,?,?,?,?,?)").run(userId,id,c.town_id,row,column,name,image,quote.total,now);
   refreshBankTaxSnapshot(db,userId,today);
   return {houseId:id,quote};
+ }));
+}
+// Cash-only additional building remodel; preserve ownership, map, kind and interior.
+export function remodelExtraEnterprise(db,rules,catalog,userId,{houseId,image,requestId,now,today}){
+ return tx(db,()=>receipt(db,userId,requestId,["remodel",houseId,image],()=>{
+  if(!Number.isSafeInteger(houseId)||houseId<1)throw Error("無效房屋編號");
+  const h=db.prepare("SELECT h.* FROM houses h JOIN enterprise_buildings e ON e.house_id=h.id AND e.owner_user_id=h.owner_user_id WHERE h.id=? AND h.owner_user_id=?").get(houseId,userId);
+  if(!h)throw Error("找不到你擁有的追加建物");
+  const quote=quoteExtraRemodel(rules,catalog,{image,currentImage:h.image});
+  const map=readTownMap(db,h.town_id);
+  if(map.tiles[h.row_num*16+h.column_num]!=="webhouse_"+h.id+"="+h.original_plot)throw Error("街區與建物資料不一致");
+  settleBankInterestInTransaction(db,userId,today,now);
+  const c=character(db,userId);
+  if(c.money<quote.total)throw Error("現金不足以支付改裝費");
+  if(image!==""){
+   db.prepare("UPDATE houses SET image=? WHERE id=? AND owner_user_id=?").run(quote.image,houseId,userId);
+   db.prepare("UPDATE characters SET money=? WHERE user_id=?").run(safe(c.money-quote.total),userId);
+   db.prepare("INSERT INTO house_remodel_events(user_id,house_id,town_id,row_num,column_num,old_image,new_image,old_interior_rank,new_interior_rank,amount,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(userId,houseId,h.town_id,h.row_num,h.column_num,h.image,quote.image,h.interior_rank,h.interior_rank,quote.total,now);
+  }
+  refreshBankTaxSnapshot(db,userId,today);
+  return {houseId,quote};
  }));
 }
 function visit(db,userId,houseId){

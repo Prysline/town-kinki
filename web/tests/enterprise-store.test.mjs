@@ -7,7 +7,7 @@ import {initHousingTables,buildHouse,parseHouseCatalog,sellHouse} from "../src/h
 import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs";
 import {initBankTables} from "../src/banking.mjs";
 import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
-import {initEnterpriseTables,buildExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction} from "../src/enterprise-store.mjs";
+import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const rules=parseEnterpriseRules(src("command.pl"),src("unei_2.pl"),src("kaishiya.pl"),src("original_house.cgi"));
 const catalog=parseHouseCatalog(src("town_ini.cgi"),src("command.pl")),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
@@ -87,5 +87,35 @@ test("HS-04 original visit projects job; company officer permission and all empl
  assert.equal(mutateEnterprise(db,rules,jobs,2,args).cost,40000);
  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,before-40000);
  assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).employees.filter(e=>e.stats.kokugo===1).length,2);
+ }finally{db.close();}
+});
+
+test("HS-03 approved remodel A: cash quote, unchanged, explicit same image, owner, replay and rollback",()=>{
+ const db=setup();try{
+ const h=build(db,"operation",1,"build_operation");
+ const args={houseId:h.houseId,image:"house/kamakura.gif",requestId:"remodel_once",now,today};
+ const cash=()=>db.prepare("SELECT money FROM characters WHERE user_id=1").get().money;
+ const house=()=>db.prepare("SELECT * FROM houses WHERE id=?").get(h.houseId);
+ const events=()=>db.prepare("SELECT COUNT(*) n FROM house_remodel_events").get().n;
+ const before=cash(),old=house(),map=readTownMap(db,3).tiles;
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,2,args),/擁有/);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,houseId:1}),/追加建物/);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,image:"invalid"}),/外觀/);
+ assert.equal(remodelExtraEnterprise(db,rules,catalog,1,{...args,image:"",requestId:"remodel_unchanged"}).quote.total,0);
+ assert.equal(cash(),before);assert.equal(events(),0);
+ db.prepare("UPDATE characters SET money=999999 WHERE user_id=1").run();
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,args),/現金不足/);
+ assert.equal(cash(),999999);assert.equal(events(),0);
+ db.prepare("UPDATE characters SET money=1000000 WHERE user_id=1").run();
+ db.exec("CREATE TRIGGER reject_remodel_receipt BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,args),/fault/);
+ assert.equal(cash(),1000000);assert.deepEqual(house(),old);assert.equal(events(),0);
+ db.exec("DROP TRIGGER reject_remodel_receipt");
+ const result=remodelExtraEnterprise(db,rules,catalog,1,args);
+ assert.equal(result.quote.appearanceWan,100);assert.equal(result.quote.total,1000000);assert.equal(cash(),0);
+ assert.equal(events(),1);assert.deepEqual(house(),old);assert.deepEqual(readTownMap(db,3).tiles,map);
+ assert.equal(remodelExtraEnterprise(db,rules,catalog,1,args).replayed,true);
+ assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,image:""}),/識別碼衝突/);
+ assert.equal(cash(),0);assert.equal(events(),1);
  }finally{db.close();}
 });

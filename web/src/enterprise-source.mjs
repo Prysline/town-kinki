@@ -29,6 +29,14 @@ export function quoteExtraBuilding(rules,catalog,{townId,image,kind,existingKind
  const appearanceWan=safe(appearance.priceWan*rules.appearanceMultiplier),extraWan=rules.extraWan[index];
  return {townId,image:appearance.image,kind,landWan,appearanceWan,extraWan,total:safe((landWan+appearanceWan+extraWan)*10000)};
 }
+// original_house.cgi house_change2: selected appearance only, cash; blank means unchanged.
+export function quoteExtraRemodel(rules,catalog,{image,currentImage}){
+ if(image==="")return {image:currentImage,appearanceWan:0,total:0};
+ const appearance=catalog.houses.find(h=>h.id===image&&h.supported);
+ if(!appearance)throw Error("無效建築外觀");
+ const appearanceWan=safe(Math.trunc(appearance.priceWan*rules.appearanceMultiplier));
+ return {image:appearance.image,appearanceWan,total:safe(appearanceWan*10000)};
+}
 export function emptyEmployee(rules){
  return {stats:Object.fromEntries(STAT_KEYS.map(k=>[k,0])),height:rules.height,weight:rules.weight,lastTrained:0,job:"",score:0,foodTenths:0};
 }
