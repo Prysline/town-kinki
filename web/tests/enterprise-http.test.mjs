@@ -233,3 +233,60 @@ test("HS-03 real HTTP resale store: private listing, price authority, whole tran
   assert.equal(retrieved.status,200);assert.equal(retrieved.result.enterpriseResult.cashDebit,0);
  }finally{await srv.stop();}
 });
+
+test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, actual purchase/use and replay across restart",async()=>{
+ let srv=await start("multi");
+ const directory=srv.directory;
+ try{
+  const a=await api(srv.url,"register",{username:"maker_owner",password:"enterprise-pass-123"});
+  const b=await api(srv.url,"register",{username:"maker_guest",password:"enterprise-pass-456"});
+  for(const [account,name] of [[a,"製造甲"],[b,"製造乙"]]){
+   assert.equal(account.status,200);
+   assert.equal((await api(srv.url,"character",{name,gender:"other",stats:defaultStats()},account.cookie)).status,200);
+  }
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=0,stats_json=?").run(JSON.stringify(Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,10000]))));
+  }finally{db.close();}
+  const home=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(home.status,200,JSON.stringify(home.result));const homeId=home.result.houseResult.houseId;
+  assert.equal((await api(srv.url,"house/room/config",{houseId:homeId,slots:[{type:"1",title:"產品商店",url:""}]},a.cookie)).status,200);
+  assert.equal((await api(srv.url,"shop/config",{houseId:homeId,category:"書籍",title:"原創商品"},a.cookie)).status,200);
+  const company=await api(srv.url,"enterprise/build",{kind:"corporation",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"maker_corp_build"},a.cookie);
+  assert.equal(company.status,200,JSON.stringify(company.result));
+  const id=company.result.enterpriseResult.houseId;
+  const seed=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   const owner=seed.prepare("SELECT user_id FROM characters WHERE name=?").get("製造甲").user_id;
+   const row=JSON.parse(seed.prepare("SELECT data_json FROM enterprise_employees WHERE owner_user_id=? AND kind='corporation'").get(owner).data_json);
+   row.stats.kokugo=20000;row.foodTenths=1000;
+   seed.prepare("UPDATE enterprise_employees SET data_json=? WHERE owner_user_id=? AND kind='corporation'").run(JSON.stringify(row),owner);
+  }finally{seed.close();}
+  const get=cookie=>api(srv.url,"enterprise/manufacture?houseId="+id,undefined,cookie);
+  const run=(cookie,data)=>api(srv.url,"enterprise/manufacture",{houseId:id,...data},cookie);
+  assert.equal((await get(b.cookie)).status,400);
+  assert.equal((await get(a.cookie)).result.materials.stats.kokugo,2000);
+  const input={name:"製造 書",stats:{kokugo:10},calorieTenths:5,stock:150,durability:1,price:10};
+  const preview=await run(a.cookie,{action:"preview",input});
+  assert.equal(preview.status,200,JSON.stringify(preview.result));
+  const p=preview.result.enterpriseResult;assert.equal(p.quote.stock,150);
+  const args={action:"produce",input,signature:p.signature,requestId:"maker_produce_01"};
+  assert.equal((await run(b.cookie,args)).status,400);
+  assert.equal((await run(a.cookie,{...args,signature:"bad",requestId:"maker_wrong_quote"})).status,400);
+  const production=await run(a.cookie,args);
+  assert.equal(production.status,200,JSON.stringify(production.result));
+  const sku=production.result.enterpriseResult.sku;
+  assert.equal((await run(a.cookie,{...args,requestId:"maker_same_day"})).status,400);
+  const shop=await api(srv.url,"shop/visit?houseId="+homeId,undefined,b.cookie);
+  assert.equal(shop.status,200,JSON.stringify(shop.result));assert.equal(shop.result.items.find(x=>x.sku===sku).stock,150);
+  const bought=await api(srv.url,"shop/buy",{houseId:homeId,sku,quantity:1,payment:"cash",requestId:"maker_buy_01"},b.cookie);
+  assert.equal(bought.status,200,JSON.stringify(bought.result));assert.equal(bought.result.playerStoreResult.paid,20);
+  const before=bought.result.character.stats.kokugo;
+  const used=await api(srv.url,"inventory/legacy/use",{sourceLine:bought.result.playerStoreResult.sourceLine,requestId:"maker_use_01"},b.cookie);
+  assert.equal(used.status,200,JSON.stringify(used.result));assert.equal(used.result.character.stats.kokugo,before+10);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await run(a.cookie,args)).result.enterpriseResult.replayed,true);
+  assert.equal((await api(srv.url,"shop/visit?houseId="+homeId,undefined,b.cookie)).result.items.find(x=>x.sku===sku).stock,149);
+ }finally{await srv.stop();}
+});

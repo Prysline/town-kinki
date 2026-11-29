@@ -19,3 +19,9 @@ test("HS-03/04 enterprise UI DOM and real API wiring; not a browser test",()=>{
  assert.match(mod,/requestId:id/);
  assert.match(mod,/pending\.get\(key\)/);
 });
+
+test("HS-03/04 resale and manufacture UI use the dedicated runtime endpoints",()=>{
+ const app=src("app.js"),mod=src("modules/enterprise.js");
+ assert.match(app,/\["operation","corporation","resale"\]\.includes\(kind\)/);
+ for(const token of ["enterprise/resale","enterprise/manufacture","action:\"preview\"","action:\"produce\"","makePending"])assert.ok(mod.includes(token));
+});

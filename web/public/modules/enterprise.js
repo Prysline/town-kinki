@@ -12,11 +12,11 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
  const select=entries=>{const n=node("select");for(const [value,label] of entries)n.append(option(value,label));return n;};
  const field=(label,input)=>{const n=node("label",label);n.append(input);return n;};
  const button=label=>{const n=node("button",label);n.type="button";return n;};
- let busy=false,view=null,scope=null;
+ let busy=false,view=null,scope=null,makeView=null,makePending=null;
  const pending=new Map();
  function identity(){const s=getState();return JSON.stringify([s?.mode,s?.user?.username,s?.character?.name]);}
- function checkScope(){const next=identity();if(scope!==next){pending.clear();view=null;scope=next;}}
- function close(){view=null;el("enterprise-visit-panel").hidden=true;}
+ function checkScope(){const next=identity();if(scope!==next){pending.clear();view=null;makeView=null;makePending=null;scope=next;}}
+ function close(){view=null;makeView=null;el("enterprise-visit-panel").hidden=true;}
  function paymentOptions(){
   return [["cash","現金"],...(getState()?.classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,c.name+"（本人信用卡）"])];
  }
@@ -116,6 +116,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    const stats=node("p",Object.entries(e.stats).map(([k,v])=>(statLabels[k]??k)+" "+v).join("、"));body.append(p,stats);
   }
   if(view.board)renderBoard(body);
+  if(view.kind==="corporation"&&view.owner)renderManufacturing(body);
   if(!view.canTrain){body.append(node("p","你沒有企業教育權限。"));return;}
   const indices=select([...view.employees.map((_,i)=>[String(i),"員工 "+(i+1)]),...(view.kind==="corporation"?[["all","全員"]]:[])]);
   const stats=select([...Object.entries(statLabels),...(view.kind==="corporation"?[["food","食材"]]:[])]);
@@ -127,6 +128,84 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    operate({action:indices.value==="all"?"train-all":"train",indices:indices.value==="all"?[]:[Number(indices.value)],stat:stats.value,amount,...paymentData(pay.value)});
   });
   body.append(field("員工",indices),field("教育項目",stats),field("投入量",amounts),field("付款",pay),train);
+ }
+ async function fetchManufacturing(){
+  const actor=identity(),houseId=view?.houseId;
+  const result=await api("enterprise/manufacture?houseId="+encodeURIComponent(houseId));
+  if(identity()!==actor||view?.houseId!==houseId)throw Error("訪問狀態已變更，請重新查詢");
+  makeView=result;
+ }
+ async function openManufacturing(){
+  if(busy||!view)return;
+  busy=true;
+  try{await fetchManufacturing();}
+  catch(e){notify(e.message,true);}finally{busy=false;renderVisit();}
+ }
+ async function finishManufacturing(data){
+  try{
+   const result=await mutate("enterprise/manufacture",data);
+   makePending=null;
+   notify("生產完成："+result.productName+"，庫存 "+result.quote.stock+"，耐久 "+result.quote.durability+"。");
+   await fetchManufacturing();
+  }catch(e){
+   if(e.status>=400&&e.status<500)makePending=null;
+   throw e;
+  }
+ }
+ function renderManufacturing(root){
+  const section=node("section"),title=node("h3","原創商品製造");
+  section.append(title,node("p","依員工能力、食材及人數決定製造上限；每天一次。產品加入本人一般住宅商店。"));
+  const reload=button("查閱製造材料");reload.disabled=busy;reload.addEventListener("click",openManufacturing);section.append(reload);
+  if(makePending&&makePending.houseId===view.houseId){
+   const retry=button("重送未確認的生產請求");retry.disabled=busy;
+   retry.addEventListener("click",async()=>{
+    if(busy)return;busy=true;
+    try{await finishManufacturing(makePending);}
+    catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
+   });section.append(retry);
+  }
+  if(!makeView||makeView.houseId!==view.houseId){root.append(section);return;}
+  const info=makeView;
+  section.append(node("p","商店類別："+info.category+"；員工耐久基數："+info.materials.durabilityBase+"；食材 "+info.materials.foodTenths/10+"；可用資產 "+money(info.assets)));
+  if(!info.canProduce){section.append(node("p","本日已完成生產。"));root.append(section);return;}
+  const name=node("input");name.value=info.defaultName;name.maxLength=100;
+  const comment=node("input");comment.value="【備考】";comment.maxLength=100;
+  const number=(placeholder,step="1")=>{const n=node("input");n.type="number";n.min="0";n.step=step;n.placeholder=String(placeholder);return n;};
+  section.append(field("品名",name),field("備註",comment));
+  const statInputs={};
+  for(const [key,label] of Object.entries(statLabels)){
+   const n=number(Math.min(info.materials.stats[key]??0,500));statInputs[key]=n;section.append(field(label+"（材料 "+(info.materials.stats[key]??0)+"）",n));
+  }
+  const calories=number(info.materials.foodTenths/10,"0.1");
+  const stock=number("預設 1"),durability=number("預設最大耐久"),price=number("預設耐久×1000");
+  const interval=number(10),body=number(0),brain=number(0);
+  section.append(field("熱量（kcal）",calories),field("庫存",stock),field("耐久",durability),field("原價（問屋價）",price),field("使用間隔（分鐘）",interval),field("身體消耗",body),field("頭腦消耗",brain));
+  const submit=button("查詢製造報價並生產");submit.disabled=busy||Boolean(makePending);
+  submit.addEventListener("click",async()=>{
+   if(busy)return;
+   const nat=n=>{if(n.value==="")return undefined;const value=Number(n.value);if(!Number.isSafeInteger(value)||value<0)throw Error("請輸入非負整數");return value;};
+   let input;
+   try{
+    input={name:name.value,comment:comment.value,stats:Object.fromEntries(Object.entries(statInputs).map(([k,n])=>[k,nat(n)])),stock:nat(stock),durability:nat(durability),price:nat(price),intervalMinutes:nat(interval),bodyCost:nat(body),brainCost:nat(brain)};
+    if(calories.value!==""){
+     if(!/^\d+(?:\.\d)?$/.test(calories.value))throw Error("熱量最多一位小數");
+     const tenths=Math.round(Number(calories.value)*10);if(!Number.isSafeInteger(tenths))throw Error("熱量超出安全範圍");
+     input.calorieTenths=tenths;
+    }
+   }catch(e){notify(e.message,true);return;}
+   busy=true;submit.disabled=true;
+   try{
+    const houseId=info.houseId;
+    const reply=await api("enterprise/manufacture",{houseId,action:"preview",input});
+    const p=reply.enterpriseResult,q=p.quote;
+    if(!p.canProduce)throw Error("本日已完成生產");
+    const confirmation=p.name+" "+p.sequence+"\n"+Object.entries(q.stats).map(([k,v])=>(statLabels[k]??k)+" "+v).join("、")+"\n熱量 "+q.calories+" kcal；庫存 "+q.stock+"；耐久 "+q.durability+"；原價 "+money(q.price)+"；間隔 "+q.intervalMinutes+" 分鐘。\n確認生產？";
+    if(!window.confirm(confirmation))return;
+    makePending={houseId,action:"produce",input,signature:p.signature};
+    await finishManufacturing(makePending);
+   }catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
+  });
+  section.append(submit);root.append(section);
  }
  function renderResale(root){
   const current=view;
