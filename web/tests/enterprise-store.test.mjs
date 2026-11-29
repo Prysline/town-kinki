@@ -5,9 +5,9 @@ import {DatabaseSync} from "node:sqlite";
 import {STAT_KEYS,parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
 import {initHousingTables,buildHouse,parseHouseCatalog,sellHouse} from "../src/housing.mjs";
 import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs";
-import {initBankTables} from "../src/banking.mjs";
+import {initBankTables,setBankActorDailyHook,settleBankInterest,settleBankInterestInTransaction} from "../src/banking.mjs";
 import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
-import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction} from "../src/enterprise-store.mjs";
+import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const rules=parseEnterpriseRules(src("command.pl"),src("unei_2.pl"),src("kaishiya.pl"),src("original_house.cgi"));
 const catalog=parseHouseCatalog(src("town_ini.cgi"),src("command.pl")),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
@@ -117,5 +117,50 @@ test("HS-03 approved remodel A: cash quote, unchanged, explicit same image, owne
  assert.equal(remodelExtraEnterprise(db,rules,catalog,1,args).replayed,true);
  assert.throws(()=>remodelExtraEnterprise(db,rules,catalog,1,{...args,image:""}),/識別碼衝突/);
  assert.equal(cash(),0);assert.equal(events(),1);
+ }finally{db.close();}
+});
+
+test("HS-04 active bank daily hook: source order, no passive recipient payout, skipped days once, rollback and replay",()=>{
+ const db=setup();try{
+ const j=[{originalName:"A",salary:4000},{originalName:"B",salary:8000}];
+ setBankActorDailyHook(db,(id,day,time)=>settleEnterpriseAccessInTransaction(db,j,id,day,time));
+ const previous="2026-11-25";
+ settleBankInterest(db,1,previous,now-3*86400000);
+ settleBankInterest(db,2,previous,now-3*86400000);
+ build(db,"operation",1,"build_operation");
+ build(db,"corporation",2,"build_corporation");
+ // Controlled preparation of previously stored employee jobs; the actual daily path is shared.
+ for(const [kind,job] of [["operation","A"],["corporation","B"]]){
+  const row=JSON.parse(db.prepare("SELECT data_json FROM enterprise_employees WHERE kind=?").get(kind).data_json);
+  db.prepare("UPDATE enterprise_employees SET data_json=? WHERE kind=?").run(JSON.stringify({...row,job,score:0}),kind);
+ }
+ db.prepare("INSERT INTO enterprise_officers VALUES(1,2,?)").run(now);
+ db.prepare("UPDATE enterprise_access_days SET last_access_day=?").run(previous);
+ db.prepare("UPDATE bank_accounts SET last_interest_day=?").run(previous);
+ db.prepare("UPDATE characters SET bank=1000000").run();
+ const amounts=()=>db.prepare("SELECT bank FROM characters ORDER BY user_id").all().map(r=>r.bank);
+ const access=()=>db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=1").get().last_access_day;
+ // A passive financial recipient may settle interest but must not mark a town visit.
+ db.exec("BEGIN IMMEDIATE");settleBankInterestInTransaction(db,2,today,now);db.exec("COMMIT");
+ assert.deepEqual(amounts(),[1000000,1005000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,previous);
+ db.exec("CREATE TRIGGER reject_daily_access BEFORE UPDATE ON enterprise_access_days BEGIN SELECT RAISE(ABORT,'fault');END;");
+ assert.throws(()=>settleBankInterest(db,1,today,now),/fault/);
+ assert.deepEqual(amounts(),[1000000,1005000,1000000]);assert.equal(access(),previous);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM enterprise_income_days").get().n,0);
+ assert.equal(db.prepare("SELECT last_interest_day FROM bank_accounts WHERE user_id=1").get().last_interest_day,previous);
+ db.exec("DROP TRIGGER reject_daily_access");
+ settleBankInterest(db,1,today,now);
+ assert.deepEqual(amounts(),[1035000,1025000,1000000]);assert.equal(access(),today);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM enterprise_income_days").get().n,1);
+ const actions=db.prepare("SELECT action FROM bank_ledger WHERE user_id=1 ORDER BY id").all().map(r=>r.action);
+ assert.deepEqual(actions.slice(-3),["普通存款利息","運營公司收入","股份有限公司收入"]);
+ settleBankInterest(db,1,today,now);assert.deepEqual(amounts(),[1035000,1025000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,previous);
+ settleBankInterest(db,2,today,now);
+ assert.deepEqual(amounts(),[1035000,1025000,1000000]);
+ assert.equal(db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=2").get().last_access_day,today);
+ const town=src("town_maker.cgi"),login=town.slice(town.indexOf("sub login_view {"));
+ assert.match(login,/if \(\$access_time ne "\$date"\)\{[\s\S]*?&kodomo_siokuri;\s*&unei_siokuri2;\s*&unei_siokuri3;/);
  }finally{db.close();}
 });

@@ -14,7 +14,7 @@ import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile 
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import { trainDestinations, travelByTrain } from "./transport.mjs";
 import { parseEnterpriseRules, EXTRA_KINDS } from "./enterprise-source.mjs";
-import { initEnterpriseTables, extraBuildingKind } from "./enterprise-store.mjs";
+import { initEnterpriseTables, extraBuildingKind, settleEnterpriseAccessInTransaction } from "./enterprise-store.mjs";
 import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
@@ -57,7 +57,7 @@ import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,
 import { listValidClassroomCreditCards, requireClassroomCreditCard } from "./legacy-credit.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
-import { initBankTables, settleBankInterest, bankOperation, bankOverview, bankLedger, recordBankEntry, transferToPlayer, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, borrowBankLoan, payoffBankLoan, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
+import { initBankTables, setBankActorDailyHook, settleBankInterest, bankOperation, bankOverview, bankLedger, recordBankEntry, transferToPlayer, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, borrowBankLoan, payoffBankLoan, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import { initSoloClock, gameTimestamp, advanceSoloClock, soloOffset } from "./solo-clock.mjs";
 import { deleteSoloCharacter } from "./solo-character.mjs";
 import {parseOsakaRules} from "./osaka-challenge-core.mjs";
@@ -162,6 +162,7 @@ const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
 if (!existsSync(jobPath)) throw new Error("找不到原始職業檔案：" + jobPath);
 const jobs = parseLegacyJobs(decodeLegacyText(readFileSync(jobPath)));
 if (!jobs.length) throw new Error("無法讀取舊版職業資料，請檢查 dat_dir/job.cgi");
+setBankActorDailyHook(db,(userId,today,now)=>settleEnterpriseAccessInTransaction(db,jobs,userId,today,now));
 const jobsByKey = new Map(jobs.map(job => [job.key, job]));
 const trainingLessons = [
   ...parseLegacySchool(decodeLegacyText(readFileSync(resolve(REPO_ROOT, "dat_dir", "school.cgi")))),

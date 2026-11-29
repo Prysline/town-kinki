@@ -116,5 +116,26 @@ test("HS-03/04 controlled real HTTP: authenticated extra build, approved cash re
   const persisted=await api(srv.url,"enterprise/overview?houseId="+id,undefined,a.cookie);
   assert.equal(persisted.status,200);assert.equal(persisted.result.employees[0].stats.kokugo,1);
   assert.equal((await api(srv.url,"enterprise/action",train,a.cookie)).result.enterpriseResult.replayed,true);
+  // Force the previous-day markers only in this isolated test; real HTTP drives the settlement.
+  const daily=new DatabaseSync(join(directory,"multi.sqlite"));
+  let ownerId,beforeBank,expected;
+  try{
+   ownerId=daily.prepare("SELECT user_id FROM characters WHERE name=?").get("企業甲").user_id;
+   const day=daily.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=?").get(ownerId).last_access_day;
+   const yesterday=new Date(Date.parse(day+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+   daily.prepare("UPDATE enterprise_access_days SET last_access_day=? WHERE user_id=?").run(yesterday,ownerId);
+   daily.prepare("UPDATE bank_accounts SET last_interest_day=? WHERE user_id=?").run(yesterday,ownerId);
+   daily.prepare("UPDATE bank_tax_state SET assessment_base=0,snapshot_day=? WHERE user_id=?").run(yesterday,ownerId);
+   daily.prepare("UPDATE characters SET bank=1000000 WHERE user_id=?").run(ownerId);
+   beforeBank=1000000;
+   expected=persisted.result.income.ownerTotal;
+  }finally{daily.close();}
+  const settled=await api(srv.url,"state",undefined,a.cookie);
+  assert.equal(settled.status,200,JSON.stringify(settled.result));
+  assert.equal(settled.result.character.bank,beforeBank+5000+expected);
+  assert.equal((await api(srv.url,"state",undefined,a.cookie)).result.character.bank,settled.result.character.bank);
+  const verify=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
+  try{assert.equal(verify.prepare("SELECT COUNT(*) n FROM enterprise_income_days WHERE owner_user_id=?").get(ownerId).n,1);}
+  finally{verify.close();}
  }finally{await srv.stop();}
 });

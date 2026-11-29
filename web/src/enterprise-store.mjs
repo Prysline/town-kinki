@@ -2,7 +2,7 @@
 // BEGIN IMMEDIATE and actual account/card state. No legacy player import.
 import {readTownMap,storeTownMap} from "./town-storage.mjs";
 import {RESIDENTIAL_LOTS} from "./housing.mjs";
-import {settleBankInterestInTransaction,recordBankEntry,refreshBankTaxSnapshot} from "./banking.mjs";
+import {settleActorBankInterestInTransaction,recordBankEntry,refreshBankTaxSnapshot} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {quoteExtraBuilding,quoteExtraRemodel,emptyEmployee,employeeCap,projectEmployee,trainEmployees,projectEnterpriseIncome} from "./enterprise-source.mjs";
 const labels={branch:"分店",operation:"運營公司",corporation:"股份有限公司",resale:"持有物販賣店"};
@@ -12,6 +12,7 @@ export function initEnterpriseTables(db){
  "CREATE TABLE IF NOT EXISTS enterprise_buildings(house_id INTEGER PRIMARY KEY REFERENCES houses(id) ON DELETE CASCADE,owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('branch','operation','corporation','resale')),UNIQUE(owner_user_id,kind));",
  "CREATE TABLE IF NOT EXISTS enterprise_employees(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('operation','corporation')),slot INTEGER NOT NULL CHECK(slot>=0),data_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,kind,slot));",
  "CREATE TABLE IF NOT EXISTS enterprise_officers(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,officer_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,joined_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,officer_user_id));",
+ "CREATE TABLE IF NOT EXISTS enterprise_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);",
  "CREATE TABLE IF NOT EXISTS enterprise_income_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day));",
  "CREATE TABLE IF NOT EXISTS enterprise_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));"
  ].join("\n"));
@@ -48,7 +49,7 @@ export function buildExtraEnterprise(db,rules,catalog,userId,{kind,image,row,col
   let c=character(db,userId);
   if(!Number.isInteger(row)||row<0||row>11||!Number.isInteger(column)||column<0||column>15)throw Error("無效位置");
   if(!["cash","credit"].includes(payment))throw Error("無效付款方式");
-  settleBankInterestInTransaction(db,userId,today,now);c=character(db,userId);
+  settleActorBankInterestInTransaction(db,userId,today,now);c=character(db,userId);
   if(payment==="credit")requireClassroomCreditCard(db,userId,cardSourceLine,now);
   const quote=quoteExtraBuilding(rules,catalog,{townId:c.town_id,image,kind,existingKinds:ownedKinds(db,userId),assets:assets(db,c),stats:JSON.parse(c.stats_json)});
   const map=readTownMap(db,c.town_id),offset=row*16+column,raw=map.tiles[offset];
@@ -80,7 +81,7 @@ export function remodelExtraEnterprise(db,rules,catalog,userId,{houseId,image,re
   const quote=quoteExtraRemodel(rules,catalog,{image,currentImage:h.image});
   const map=readTownMap(db,h.town_id);
   if(map.tiles[h.row_num*16+h.column_num]!=="webhouse_"+h.id+"="+h.original_plot)throw Error("街區與建物資料不一致");
-  settleBankInterestInTransaction(db,userId,today,now);
+  settleActorBankInterestInTransaction(db,userId,today,now);
   const c=character(db,userId);
   if(c.money<quote.total)throw Error("現金不足以支付改裝費");
   if(image!==""){
@@ -108,6 +109,7 @@ export function enterpriseOverview(db,rules,jobs,userId,houseId){
 export function mutateEnterprise(db,rules,jobs,userId,{houseId,action,indices=[],stat=null,amount=null,payment="cash",cardSourceLine=null,requestId,now,today}){
  return tx(db,()=>receipt(db,userId,requestId,[houseId,action,indices,stat,amount,payment,cardSourceLine],()=>{
   const {h,owner,memberIds}=visit(db,userId,houseId);
+  settleActorBankInterestInTransaction(db,userId,today,now);
   let rows=employees(db,owner,h.kind),cap=employeeCap(rules,h.kind,memberIds.length);
   // Original visit recalculates and persists jobs for every employee, even for a visitor.
   if(action==="open"){rows=rows.map(e=>projectEmployee(e,jobs));writeEmployees(db,owner,h.kind,rows);return {count:rows.length};}
@@ -120,7 +122,6 @@ export function mutateEnterprise(db,rules,jobs,userId,{houseId,action,indices=[]
   }
   if(action==="train-all"&&h.kind==="corporation")indices=rows.map((_,i)=>i);
   else if(action!=="train"||indices.length!==1||!indices.every(i=>i<cap))throw Error("無效企業教育操作或員工已超過現任役員名額");
-  settleBankInterestInTransaction(db,userId,today,now);
   if(payment==="credit")requireClassroomCreditCard(db,userId,cardSourceLine,now);
   const c=character(db,userId);
   const result=trainEmployees(rules,jobs,{kind:h.kind,employees:rows,indices,actorStats:JSON.parse(c.stats_json),cash:c.money,bank:c.bank,payment,creditValid:payment==="credit",stat,amount,nowSeconds:Math.floor(now/1000)});
@@ -155,4 +156,18 @@ export function settleEnterpriseIncomeInTransaction(db,jobs,ownerId,today,now){
  if(corporation.length){credit(ownerId,result.corporate,"股份有限公司收入");for(const o of result.officers)credit(o.userId,o.amount,"役員公司收入");}
  db.prepare("INSERT INTO enterprise_income_days VALUES(?,?,?)").run(ownerId,today,JSON.stringify(result));
  return {...result,replayed:false};
+}
+
+// Only active player's daily access; no retroactive multiple-day payouts.
+// Called after bank interest/loan/tax inside their transaction.
+export function settleEnterpriseAccessInTransaction(db,jobs,userId,today,now){
+ const previous=db.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=?").get(userId);
+ if(!previous){
+  db.prepare("INSERT INTO enterprise_access_days VALUES(?,?)").run(userId,today);
+  return null;
+ }
+ if(previous.last_access_day>=today)return null;
+ const result=settleEnterpriseIncomeInTransaction(db,jobs,userId,today,now);
+ db.prepare("UPDATE enterprise_access_days SET last_access_day=? WHERE user_id=?").run(today,userId);
+ return result;
 }
