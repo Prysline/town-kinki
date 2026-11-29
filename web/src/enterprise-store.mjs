@@ -36,6 +36,7 @@ function assets(db,c){const term=db.prepare("SELECT term_balance FROM bank_accou
  return safe(Number(n<0n?0n:n));
 }
 export function extraBuildingKind(db,houseId){
+ if(!Number.isSafeInteger(houseId)||houseId<1)return null;
  return db.prepare("SELECT kind FROM enterprise_buildings WHERE house_id=?").get(houseId)?.kind??null;
 }
 export function extraBuildingQuote(db,rules,catalog,userId,{kind,image}){
