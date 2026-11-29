@@ -110,7 +110,7 @@ function boardState(db,owner){
 function boardOverview(db,owner,userId,memberIds,rules){
  const state=boardState(db,owner);
  const rows=board=>db.prepare("SELECT seq,author_user_id AS authorId,author_name AS authorName,body,status,created_at AS createdAt FROM enterprise_board_posts WHERE owner_user_id=? AND board=? ORDER BY seq DESC").all(owner,board);
- return {public:rows("public"),member:memberIds.includes(userId)?rows("member"):null,
+ return {ownerId:owner,public:rows("public"),member:memberIds.includes(userId)?rows("member"):null,
   officers:memberIds.map(id=>({id,name:db.prepare("SELECT name FROM characters WHERE user_id=?").get(id)?.name??""})),
   canJoin:userId!==owner&&!memberIds.includes(userId),canLeave:userId!==owner&&memberIds.includes(userId),officerLimit:rules.officerCap,
   unread:userId===owner&&state.last_written_at>state.last_read_at};

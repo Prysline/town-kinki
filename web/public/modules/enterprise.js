@@ -150,7 +150,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    section.append(field("留言",message),field("類型",status),send);
   }
   if(view.owner&&b.officers.length>1){
-   const target=select(b.officers.slice(1).map(o=>[String(o.id),o.name])),message=node("textarea");message.rows=2;message.maxLength=1000;
+   const target=select(b.officers.filter(o=>o.id!==b.ownerId).map(o=>[String(o.id),o.name])),message=node("textarea");message.rows=2;message.maxLength=1000;
    const dismiss=button("指定退會");dismiss.disabled=busy;
    dismiss.addEventListener("click",()=>{if(window.confirm("確認指定該役員退會？"))operate({action:"board-dismiss",targetId:Number(target.value),body:message.value});});
    section.append(field("役員",target),field("退會公告",message),dismiss);

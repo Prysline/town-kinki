@@ -139,3 +139,47 @@ test("HS-03/04 controlled real HTTP: authenticated extra build, approved cash re
   finally{verify.close();}
  }finally{await srv.stop();}
 });
+
+test("HS-04 real HTTP company board: join approval, member privacy, dismissal and restart",async()=>{
+ let srv=await start("multi");
+ const directory=srv.directory;
+ try{
+  const a=await api(srv.url,"register",{username:"board_owner",password:"enterprise-pass-123"});
+  const b=await api(srv.url,"register",{username:"board_guest",password:"enterprise-pass-456"});
+  for(const [account,name] of [[a,"屋主甲"],[b,"訪客乙"]]){
+   assert.equal(account.status,200);
+   assert.equal((await api(srv.url,"character",{name,gender:"other",stats:defaultStats()},account.cookie)).status,200);
+  }
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=0,stats_json=?").run(JSON.stringify(Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,10000]))));
+  }finally{db.close();}
+  const home=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(home.status,200,JSON.stringify(home.result));
+  const company=await api(srv.url,"enterprise/build",{kind:"corporation",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"company_board_build"},a.cookie);
+  assert.equal(company.status,200,JSON.stringify(company.result));
+  const id=company.result.enterpriseResult.houseId,view=cookie=>api(srv.url,"enterprise/overview?houseId="+id,undefined,cookie);
+  const run=(cookie,data)=>api(srv.url,"enterprise/action",{houseId:id,...data},cookie);
+  assert.equal((await view(b.cookie)).result.board.member,null);
+  assert.equal((await run(b.cookie,{action:"board-post",board:"member",body:"private",requestId:"unauth_board_01"})).status,400);
+  const join={action:"board-post",board:"public",body:"加入公司",status:"join",requestId:"join_company_02"};
+  const j=await run(b.cookie,join);assert.equal(j.status,200,JSON.stringify(j.result));
+  assert.equal((await run(b.cookie,join)).result.enterpriseResult.replayed,true);
+  const approve={action:"board-approve",board:"public",seq:j.result.enterpriseResult.seq,requestId:"approve_company_02"};
+  assert.equal((await run(b.cookie,{...approve,userId:1})).status,400);
+  assert.equal((await run(a.cookie,approve)).status,200);
+  assert.equal((await view(b.cookie)).result.employeeLimit,6);
+  assert.equal((await run(b.cookie,{action:"board-post",board:"member",body:"公司會員訊息",requestId:"member_board_02"})).status,200);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  const persisted=(await view(b.cookie)).result;
+  assert.equal(persisted.canTrain,true);assert.equal(persisted.board.member[0].body,"公司會員訊息");
+  const targetId=persisted.board.officers.find(o=>o.id!==persisted.board.ownerId).id;
+  const dismiss={action:"board-dismiss",targetId,body:"退會公告",requestId:"dismiss_company_02"};
+  assert.equal((await run(b.cookie,dismiss)).status,400);
+  assert.equal((await run(a.cookie,dismiss)).status,200);
+  const after=(await view(b.cookie)).result;
+  assert.equal(after.canTrain,false);assert.equal(after.employeeLimit,3);assert.equal(after.board.member,null);
+  assert.equal(after.board.public[0].status,"dismissed");
+ }finally{await srv.stop();}
+});
