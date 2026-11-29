@@ -46,3 +46,13 @@ test("HS-04 income B: independent owner and officer credits, old-job display sep
  assert.equal(changed.job,"B");assert.equal(changed.displayIncome,Math.trunc((40000+changed.score*10)/4));
  assert.equal(employeeIncome(changed,mock),Math.trunc((80000+changed.score*10)/4));
 });
+
+test("HS-03 frozen original has special-town appearance disabled",()=>{
+ assert.match(src("town_lib.pl"),/^\$tokusyu_ie_no\s*=\s*'';/m);
+ assert.match(src("original_house.cgi"),/\$tokusyu_ie_no ne ''/);
+ for(const townId of [0,1,2,3]){
+  const h=catalog.houses.find(x=>x.supported);
+  const q=quoteExtraBuilding(rules,catalog,{townId,image:h.id,kind:"operation",existingKinds:["home"],assets:0,stats:stats(0)});
+  assert.equal(q.total,(catalog.landWan[townId]+rules.appearanceMultiplier*h.priceWan+rules.extraWan[1])*10000);
+ }
+});
