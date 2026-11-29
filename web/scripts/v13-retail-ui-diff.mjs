@@ -282,7 +282,7 @@ async function runBrowser(root,workspace){
    // Real server commit then lose one response; retry must use the same generated request ID.
    await evaluate(chrome,"window.confirm=()=>true");await loseBattleResponse(chrome,"retail/buy");
    await click(chrome,"#retail-items .shop-checkout button");
-   await until(chrome,"window.hRetry.lost===true&&document.querySelector('#result-dialog')?.open","purchase committed response lost");
+   await until(chrome,"window.hRetry.lost===true&&document.querySelector('#retail-items .operation-feedback.error')?.textContent.includes('回應遺失')","purchase committed response lost");
    const bought=await state();assert.equal(bought.retailPurchases.length,1);assert.equal(bought.character.money,initial.character.money-item.price*2);
    await capture("tablet lost response");
    await click(chrome,"#retail-items .shop-checkout button");await until(chrome,"document.querySelector('#retail-purchases li')!==null","same receipt recovered");
