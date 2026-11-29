@@ -183,3 +183,53 @@ test("HS-04 real HTTP company board: join approval, member privacy, dismissal an
   assert.equal(after.board.public[0].status,"dismissed");
  }finally{await srv.stop();}
 });
+
+test("HS-03 real HTTP resale store: private listing, price authority, whole transfer and persisted receipt",async()=>{
+ let srv=await start("multi");
+ const directory=srv.directory;
+ try{
+  const a=await api(srv.url,"register",{username:"resale_owner",password:"enterprise-pass-123"});
+  const b=await api(srv.url,"register",{username:"resale_guest",password:"enterprise-pass-456"});
+  for(const [account,name] of [[a,"闇市甲"],[b,"闇市乙"]]){
+   assert.equal(account.status,200);
+   assert.equal((await api(srv.url,"character",{name,gender:"other",stats:defaultStats()},account.cookie)).status,200);
+  }
+  let itemId,storageId;
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=0,stats_json=?").run(JSON.stringify(Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,10000]))));
+   const owner=db.prepare("SELECT user_id FROM characters WHERE name=?").get("闇市甲").user_id;
+   const put=(name,line)=>{
+    const f=Array(33).fill("0");f[0]="書籍";f[1]=name;f[9]="無";f[17]="1000";f[21]="10";f[22]="回";f[23]="10";f[30]=String(Math.floor(Date.now()/1000)-120);f[31]="100";
+    return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_store__',?,?,?,?,?,?,?,?,?)").run(owner,line,f[0],f[1],f[9],10,"回",Number(f[30]),0,JSON.stringify(f)).lastInsertRowid);
+   };
+   itemId=put("販賣書",6000001);storageId=put("倉庫書",6000002);
+  }finally{db.close();}
+  const home=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(home.status,200,JSON.stringify(home.result));
+  const shop=await api(srv.url,"enterprise/build",{kind:"resale",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"resale_http_build"},a.cookie);
+  assert.equal(shop.status,200,JSON.stringify(shop.result));
+  const houseId=shop.result.enterpriseResult.houseId;
+  const view=cookie=>api(srv.url,"enterprise/resale?houseId="+houseId,undefined,cookie);
+  const run=(cookie,data)=>api(srv.url,"enterprise/resale",{houseId,...data},cookie);
+  assert.equal((await view(a.cookie)).result.sources.length,2);
+  assert.equal((await view(b.cookie)).result.sources.length,0);
+  assert.equal((await run(b.cookie,{action:"list",itemId,price:1,requestId:"resale_no_acl"})).status,400);
+  const listing=await run(a.cookie,{action:"list",itemId,price:2000,requestId:"resale_http_list"});
+  const stored=await run(a.cookie,{action:"store",itemId:storageId,requestId:"resale_http_store"});
+  assert.equal(listing.status,200,JSON.stringify(listing.result));assert.equal(stored.status,200,JSON.stringify(stored.result));
+  assert.equal((await view(b.cookie)).result.items.length,1);
+  assert.equal((await run(b.cookie,{action:"buy",listingId:stored.result.enterpriseResult.listingId,requestId:"resale_private_deny"})).status,400);
+  const before=(await api(srv.url,"state",undefined,b.cookie)).result.character.money;
+  const args={action:"buy",listingId:listing.result.enterpriseResult.listingId,price:1,requestId:"resale_http_buy"};
+  const bought=await run(b.cookie,args);
+  assert.equal(bought.status,200,JSON.stringify(bought.result));assert.equal(bought.result.enterpriseResult.cashDebit,2000);
+  assert.equal(bought.result.character.money,before-2000);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await run(b.cookie,args)).result.enterpriseResult.replayed,true);
+  assert.equal((await view(b.cookie)).result.items.length,0);
+  const retrieved=await run(a.cookie,{action:"buy",listingId:stored.result.enterpriseResult.listingId,requestId:"resale_http_retrieve"});
+  assert.equal(retrieved.status,200);assert.equal(retrieved.result.enterpriseResult.cashDebit,0);
+ }finally{await srv.stop();}
+});

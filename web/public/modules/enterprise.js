@@ -83,18 +83,23 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   });
   return form;
  }
- async function loadView(houseId){const next=await api("enterprise/overview?houseId="+encodeURIComponent(houseId));view=next;renderVisit();}
- async function open(houseId){
+ async function loadView(houseId,kind){
+  const actor=identity(),route=kind==="resale"?"enterprise/resale":"enterprise/overview";
+  const next=await api(route+"?houseId="+encodeURIComponent(houseId));
+  if(identity()!==actor)throw Error("登入狀態已變更，請重新查詢");
+  view=next;renderVisit();
+ }
+ async function open(houseId,kind){
   checkScope();if(busy)return;closeRoom();
   busy=true;
-  try{await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
+  try{if(kind!=="resale")await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId,kind);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
   catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
  }
  async function operate(data){
   if(busy||!view)return;
-  const houseId=view.houseId;busy=true;renderVisit();
+  const {houseId,kind}=view;busy=true;renderVisit();
   try{
-   const result=await mutate("enterprise/action",{houseId,...data});await loadView(houseId);
+   const result=await mutate(kind==="resale"?"enterprise/resale":"enterprise/action",{houseId,...data});await loadView(houseId,kind);
    notify(result.cost===undefined?"企業操作完成。":"教育完成，費用 "+money(result.cost)+"，能力提升 "+result.gain+"。");
   }catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
  }
@@ -102,6 +107,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   const s=getState(),panel=el("enterprise-visit-panel"),body=el("enterprise-visit-body");
   if(!view||!s?.townHouses?.some(h=>h.id===view.houseId)){close();return;}
   panel.hidden=false;body.replaceChildren();el("enterprise-visit-title").textContent=enterpriseLabels[view.kind];
+  if(view.kind==="resale"){renderResale(body);return;}
   body.append(node("p","員工 "+view.employees.length+" / "+view.employeeLimit+"；每日收益投影 "+money(view.income.ownerTotal)));
   const reload=button("重新訪問");reload.disabled=busy;reload.addEventListener("click",()=>open(view.houseId));body.append(reload);
   if(view.owner&&view.employees.length<view.employeeLimit){const hire=button("新增員工");hire.disabled=busy;hire.addEventListener("click",()=>operate({action:"hire"}));body.append(hire);}
@@ -121,6 +127,41 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    operate({action:indices.value==="all"?"train-all":"train",indices:indices.value==="all"?[]:[Number(indices.value)],stat:stats.value,amount,...paymentData(pay.value)});
   });
   body.append(field("員工",indices),field("教育項目",stats),field("投入量",amounts),field("付款",pay),train);
+ }
+ function renderResale(root){
+  const current=view;
+  root.append(node("p",current.owner?"販賣及私人倉庫 "+current.items.length+" / "+current.listingLimit:"闇市：每項商品按整件移轉。"));
+  const reload=button("重新訪問");reload.disabled=busy;reload.addEventListener("click",()=>open(current.houseId,"resale"));root.append(reload);
+  for(const item of current.items){
+   const row=node("section");
+   row.append(node("h4",item.name+(item.storage?"（倉庫品）":"")),node("p",item.category+"｜剩餘 "+item.durability+item.unit+"｜"+money(item.price)));
+   const f=item.fields;
+   const statIndices=[2,3,4,5,6,7,8,10,11,12,13,14,15,16,18,19,20];
+   row.append(node("p",Object.values(statLabels).map((label,i)=>label+" "+(f[statIndices[i]]||"0")).join("、")));
+   row.append(node("p","熱量 "+(f[25]||"0")+" kcal；間隔 "+(f[23]||"0")+" 分鐘；"+(f[29]||"")));
+   const pay=select(paymentOptions()),buy=button(current.owner?"領回（免費）":"購買");
+   buy.disabled=busy;
+   buy.addEventListener("click",()=>{
+    if(!window.confirm(current.owner?"確認領回 "+item.name+"？":"確認購買 "+item.name+"，支付 "+money(item.price)+"？"))return;
+    operate({action:"buy",listingId:item.id,...(current.owner?{payment:"cash"}:paymentData(pay.value))});
+   });
+   if(!current.owner)row.append(field("付款",pay));row.append(buy);root.append(row);
+  }
+  if(!current.owner)return;
+  root.append(node("h3","上架／寄存持有物"),node("p","一般已支援物品可整件轉移；原版匯入與特殊權威物品尚未接通。"));
+  if(!current.sources.length){root.append(node("p","目前沒有符合條件的持有物。"));return;}
+  const source=select(current.sources.map(x=>[String(x.itemId),x.name+"（"+x.remaining+x.unit+"，原價 "+money(x.price)+"）"]));
+  const price=node("input");price.type="number";price.min="0";price.step="1";price.placeholder="留空沿用原價";
+  for(const [action,label] of [["list","上架販賣"],["store","存入私人倉庫"]]){
+   const submit=button(label);submit.disabled=busy||current.items.length>=current.listingLimit;
+   submit.addEventListener("click",()=>{
+    const n=price.value===""?0:Number(price.value);
+    if(!Number.isSafeInteger(n)||n<0){notify("請輸入非負整數價格。",true);return;}
+    if(window.confirm("確認"+label+"？物品將離開目前持有欄。"))operate({action,itemId:Number(source.value),price:n});
+   });
+   if(action==="list")root.append(field("持有物",source),field("販賣價",price));
+   root.append(submit);
+  }
  }
  function renderBoard(root){
   const b=view.board,section=node("section");

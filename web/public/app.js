@@ -564,8 +564,7 @@ function closeRoom() {
 }
 async function openRoom(houseId, slot = null, scroll = true) {
   const kind=state?.townHouses?.find(h=>h.id===houseId)?.kind;
-  if(["operation","corporation"].includes(kind))return enterpriseUI.open(houseId);
-  if(kind==="resale")return notify("持有物販賣店交易尚未移植。",true);
+  if(["operation","corporation","resale"].includes(kind))return enterpriseUI.open(houseId,kind);
   enterpriseUI.close();
   try {
     const search = "houseId=" + encodeURIComponent(houseId) +
@@ -1107,7 +1106,7 @@ function renderHouses() {
     renameForm.className = "house-rename-form";
     renameForm.append(label, button);
     const extra=house.kind&&house.kind!=="home";
-    if(extra)visit.textContent=["operation","corporation"].includes(house.kind)?"進入企業":house.kind==="resale"?"持有物販賣店（未接交易）":"進入分店";
+    if(extra)visit.textContent=["operation","corporation"].includes(house.kind)?"進入企業":house.kind==="resale"?"進入持有物販賣店":"進入分店";
     box.append(img, title, where, visit, renameForm, extra?enterpriseUI.makeRemodelForm(house,catalog):makeHouseRemodelForm(house, catalog), saleInfo, sellButton);
     renameForm.addEventListener("submit", event => {
       event.preventDefault();

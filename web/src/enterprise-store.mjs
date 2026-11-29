@@ -286,7 +286,7 @@ export function resaleOverview(db,rules,userId,houseId,now){
  const sources=isOwner?heldInventoryRows(db,userId,now).flatMap(r=>{
   try{const q=resaleSource(r,now,rules);return [{itemId:r.id,name:r.original_name,category:r.category,remaining:Number(q.fields[21]),unit:q.fields[22],price:q.price,referenceValue:q.referenceValue}];}catch{return [];}
  }):[];
- return {houseId,owner:isOwner,items,sources,listingLimit:rules.listingLimit};
+ return {houseId,kind:"resale",owner:isOwner,items,sources,listingLimit:rules.listingLimit};
 }
 export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listingId=null,price=0,payment="cash",cardSourceLine=null,requestId,now,today}){
  return tx(db,()=>receipt(db,userId,requestId,["resale",houseId,action,itemId,listingId,price,payment,cardSourceLine],()=>{
