@@ -12,6 +12,8 @@ export function initEnterpriseTables(db){
  "CREATE TABLE IF NOT EXISTS enterprise_buildings(house_id INTEGER PRIMARY KEY REFERENCES houses(id) ON DELETE CASCADE,owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('branch','operation','corporation','resale')),UNIQUE(owner_user_id,kind));",
  "CREATE TABLE IF NOT EXISTS enterprise_employees(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('operation','corporation')),slot INTEGER NOT NULL CHECK(slot>=0),data_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,kind,slot));",
  "CREATE TABLE IF NOT EXISTS enterprise_officers(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,officer_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,joined_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,officer_user_id));",
+ "CREATE TABLE IF NOT EXISTS enterprise_board_state(owner_user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,public_seq INTEGER NOT NULL DEFAULT 0,member_seq INTEGER NOT NULL DEFAULT 0,last_written_at INTEGER NOT NULL DEFAULT 0,last_read_at INTEGER NOT NULL DEFAULT 0);",
+ "CREATE TABLE IF NOT EXISTS enterprise_board_posts(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,board TEXT NOT NULL CHECK(board IN ('public','member')),seq INTEGER NOT NULL,author_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,author_name TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('','join','leave','accepted','dismissed')),created_at INTEGER NOT NULL,PRIMARY KEY(owner_user_id,board,seq));",
  "CREATE TABLE IF NOT EXISTS enterprise_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);",
  "CREATE TABLE IF NOT EXISTS enterprise_income_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day));",
  "CREATE TABLE IF NOT EXISTS enterprise_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));"
@@ -100,16 +102,93 @@ function visit(db,userId,houseId){
  const owner=h.owner_user_id,memberIds=h.kind==="corporation"?officers(db,owner):[owner];
  return {h,owner,memberIds,c};
 }
+// kaishiya.pl L549–901: public/member board, owner-only approvals and deletion.
+const boardActions=new Set(["board-open","board-post","board-approve","board-dismiss","board-delete"]);
+function boardState(db,owner){
+ return db.prepare("SELECT * FROM enterprise_board_state WHERE owner_user_id=?").get(owner)??{public_seq:0,member_seq:0,last_written_at:0,last_read_at:0};
+}
+function boardOverview(db,owner,userId,memberIds,rules){
+ const state=boardState(db,owner);
+ const rows=board=>db.prepare("SELECT seq,author_user_id AS authorId,author_name AS authorName,body,status,created_at AS createdAt FROM enterprise_board_posts WHERE owner_user_id=? AND board=? ORDER BY seq DESC").all(owner,board);
+ return {public:rows("public"),member:memberIds.includes(userId)?rows("member"):null,
+  officers:memberIds.map(id=>({id,name:db.prepare("SELECT name FROM characters WHERE user_id=?").get(id)?.name??""})),
+  canJoin:userId!==owner&&!memberIds.includes(userId),canLeave:userId!==owner&&memberIds.includes(userId),officerLimit:rules.officerCap,
+  unread:userId===owner&&state.last_written_at>state.last_read_at};
+}
+function boardBody(value){
+ // The original tests 1000 legacy bytes and labels this 500 Japanese characters.
+ // UTF-8 Web text counts ASCII as one and other Unicode code points as two legacy units.
+ if(typeof value!=="string"||!value.trim()||Array.from(value).reduce((n,ch)=>n+(ch.codePointAt(0)<128?1:2),0)>1000||/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(value))throw Error("留言內容無效或超過原版長度");
+ return value;
+}
+function boardAction(db,rules,userId,visitInfo,{action,board,body,status,seq,targetId,now}){
+ const {h,owner,memberIds,c}=visitInfo;
+ if(h.kind!=="corporation")throw Error("僅股份有限公司有企業留言板");
+ const isOwner=userId===owner,member=memberIds.includes(userId);
+ db.prepare("INSERT OR IGNORE INTO enterprise_board_state(owner_user_id) VALUES(?)").run(owner);
+ const checkBoard=()=>{if(!["public","member"].includes(board))throw Error("無效留言板");if(board==="member"&&!member)throw Error("沒有會員留言板權限");};
+ const requireOwner=()=>{if(!isOwner)throw Error("只有企業屋主可管理役員及留言");};
+ const post=(b,content,s)=>{
+  const field=b==="public"?"public_seq":"member_seq";
+  const number=safe(boardState(db,owner)[field]+1);
+  db.prepare("UPDATE enterprise_board_state SET "+field+"=? WHERE owner_user_id=?").run(number,owner);
+  db.prepare("INSERT INTO enterprise_board_posts VALUES(?,?,?,?,?,?,?,?)").run(owner,b,number,userId,c.name,content,s,now);
+  db.prepare("DELETE FROM enterprise_board_posts WHERE owner_user_id=? AND board=? AND seq NOT IN (SELECT seq FROM enterprise_board_posts WHERE owner_user_id=? AND board=? ORDER BY seq DESC LIMIT 30)").run(owner,b,owner,b);
+  if(!isOwner)db.prepare("UPDATE enterprise_board_state SET last_written_at=? WHERE owner_user_id=?").run(now,owner);
+  return number;
+ };
+ let result={};
+ if(action==="board-post"){
+  checkBoard();
+  if(!["","join","leave"].includes(status))throw Error("無效留言申請");
+  if(status==="join"&&(board!=="public"||member))throw Error("已是役員或申請位置錯誤");
+  if(status==="leave"&&(board!=="member"||isOwner||!member))throw Error("無法申請退會");
+  result={seq:post(board,boardBody(body),status)};
+ }else if(action==="board-approve"){
+  requireOwner();checkBoard();
+  if(!Number.isSafeInteger(seq)||seq<1)throw Error("無效留言編號");
+  const item=db.prepare("SELECT * FROM enterprise_board_posts WHERE owner_user_id=? AND board=? AND seq=?").get(owner,board,seq);
+  if(!item||!["join","leave"].includes(item.status)||item.author_user_id===null||item.author_user_id===owner)throw Error("找不到有效役員申請");
+  const applicant=item.author_user_id;character(db,applicant);
+  if(item.status==="join"){
+   if(board!=="public"||memberIds.includes(applicant))throw Error("已是役員");
+   if(memberIds.length>=rules.officerCap)throw Error("役員已達上限");
+   db.prepare("INSERT INTO enterprise_officers VALUES(?,?,?)").run(owner,applicant,now);
+  }else{
+   if(board!=="member"||!memberIds.includes(applicant))throw Error("已非役員");
+   db.prepare("DELETE FROM enterprise_officers WHERE owner_user_id=? AND officer_user_id=?").run(owner,applicant);
+  }
+  db.prepare("UPDATE enterprise_board_posts SET status='accepted' WHERE owner_user_id=? AND board=? AND author_user_id=? AND status=?").run(owner,board,applicant,item.status);
+  result={officerId:applicant};
+ }else if(action==="board-dismiss"){
+  requireOwner();
+  if(!Number.isSafeInteger(targetId)||targetId===owner||!memberIds.includes(targetId))throw Error("無效退會指定");
+  const name=character(db,targetId).name;
+  const message=boardBody(body);
+  db.prepare("DELETE FROM enterprise_officers WHERE owner_user_id=? AND officer_user_id=?").run(owner,targetId);
+  result={officerId:targetId,seq:post("public","退會者："+name+"\n"+message,"dismissed")};
+ }else if(action==="board-delete"){
+  requireOwner();checkBoard();
+  if(!Number.isSafeInteger(seq)||seq<1)throw Error("無效留言編號");
+  if(!db.prepare("DELETE FROM enterprise_board_posts WHERE owner_user_id=? AND board=? AND seq=?").run(owner,board,seq).changes)throw Error("找不到留言");
+ }else if(action!=="board-open")throw Error("無效企業留言板操作");
+ // Original returns to BBS after each mutation, where owner reads update the marker.
+ if(isOwner)db.prepare("UPDATE enterprise_board_state SET last_read_at=? WHERE owner_user_id=?").run(now,owner);
+ return result;
+}
 export function enterpriseOverview(db,rules,jobs,userId,houseId){
  const {h,owner,memberIds}=visit(db,userId,houseId);
  const rows=employees(db,owner,h.kind);
  return {houseId,kind:h.kind,owner:userId===owner,canTrain:memberIds.includes(userId),employeeLimit:employeeCap(rules,h.kind,memberIds.length),employees:rows,officerIds:memberIds,
+ board:h.kind==="corporation"?boardOverview(db,owner,userId,memberIds,rules):null,
  income:projectEnterpriseIncome({[h.kind]:rows,ownerId:owner,officerIds:memberIds},jobs)};
 }
-export function mutateEnterprise(db,rules,jobs,userId,{houseId,action,indices=[],stat=null,amount=null,payment="cash",cardSourceLine=null,requestId,now,today}){
- return tx(db,()=>receipt(db,userId,requestId,[houseId,action,indices,stat,amount,payment,cardSourceLine],()=>{
-  const {h,owner,memberIds}=visit(db,userId,houseId);
+export function mutateEnterprise(db,rules,jobs,userId,{houseId,action,indices=[],stat=null,amount=null,payment="cash",cardSourceLine=null,board=null,body=null,status="",seq=null,targetId=null,requestId,now,today}){
+ const args=boardActions.has(action)?[houseId,action,board,body,status,seq,targetId]:[houseId,action,indices,stat,amount,payment,cardSourceLine];
+ return tx(db,()=>receipt(db,userId,requestId,args,()=>{
+  const info=visit(db,userId,houseId),{h,owner,memberIds}=info;
   settleActorBankInterestInTransaction(db,userId,today,now);
+  if(boardActions.has(action))return boardAction(db,rules,userId,info,{action,board,body,status,seq,targetId,now});
   let rows=employees(db,owner,h.kind),cap=employeeCap(rules,h.kind,memberIds.length);
   // Original visit recalculates and persists jobs for every employee, even for a visitor.
   if(action==="open"){rows=rows.map(e=>projectEmployee(e,jobs));writeEmployees(db,owner,h.kind,rows);return {count:rows.length};}

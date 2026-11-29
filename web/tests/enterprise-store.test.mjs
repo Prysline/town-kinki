@@ -164,3 +164,60 @@ test("HS-04 active bank daily hook: source order, no passive recipient payout, s
  assert.match(login,/if \(\$access_time ne "\$date"\)\{[\s\S]*?&kodomo_siokuri;\s*&unei_siokuri2;\s*&unei_siokuri3;/);
  }finally{db.close();}
 });
+
+test("HS-04 original company board rules: membership, privacy, owner actions, retention and receipt rollback",()=>{
+ const db=setup();try{
+  const h=build(db,"corporation",1,"build_corporation_board");
+  let serial=0;
+  const run=(id,data)=>mutateEnterprise(db,rules,jobs,id,{houseId:h.houseId,requestId:"company_board_"+(++serial),now:now+serial,today,...data});
+  const view=id=>enterpriseOverview(db,rules,jobs,id,h.houseId);
+  assert.equal(view(2).board.member,null);
+  assert.throws(()=>run(2,{action:"board-post",board:"member",body:"private"}),/權限/);
+  const request=run(2,{action:"board-post",board:"public",body:"申請",status:"join",requestId:"board_join_02"});
+  assert.equal(run(2,{action:"board-post",board:"public",body:"申請",status:"join",requestId:"board_join_02"}).replayed,true);
+  assert.equal(view(1).board.public.length,1);assert.equal(view(1).board.unread,true);
+  assert.throws(()=>run(3,{action:"board-approve",board:"public",seq:request.seq}),/屋主/);
+  db.exec("CREATE TRIGGER board_fault BEFORE INSERT ON enterprise_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>run(1,{action:"board-approve",board:"public",seq:request.seq}),/fault/);
+  assert.equal(view(2).canTrain,false);assert.equal(view(1).board.public[0].status,"join");
+  db.exec("DROP TRIGGER board_fault");
+  run(1,{action:"board-approve",board:"public",seq:request.seq});
+  assert.equal(view(2).canTrain,true);assert.equal(view(2).employeeLimit,6);assert.equal(view(1).board.public[0].status,"accepted");
+  assert.throws(()=>run(1,{action:"board-approve",board:"public",seq:request.seq}),/申請/);
+  for(let i=0;i<5;i++)run(1,{action:"hire"});
+  assert.equal(view(1).employees.length,6);
+  run(2,{action:"board-post",board:"member",body:"會員訊息"});
+  assert.equal(view(3).board.member,null);assert.equal(view(1).board.member[0].body,"會員訊息");
+  const leave=run(2,{action:"board-post",board:"member",body:"退會",status:"leave"});
+  run(1,{action:"board-approve",board:"member",seq:leave.seq});
+  assert.equal(view(2).canTrain,false);assert.equal(view(1).employeeLimit,3);assert.equal(view(1).employees.length,6);
+  const again=run(2,{action:"board-post",board:"public",body:"再次加入",status:"join"});
+  run(1,{action:"board-approve",board:"public",seq:again.seq});
+  run(1,{action:"board-dismiss",targetId:2,body:"公告"});
+  assert.equal(view(1).board.public[0].status,"dismissed");assert.equal(view(2).canTrain,false);
+  assert.throws(()=>run(2,{action:"board-delete",board:"public",seq:again.seq}),/屋主/);
+  for(let i=0;i<31;i++)run(3,{action:"board-post",board:"public",body:"留言"+i});
+  const latest=view(1).board.public;assert.equal(latest.length,30);
+  run(1,{action:"board-delete",board:"public",seq:latest[0].seq});
+  assert.equal(view(1).board.public.length,29);
+  assert.throws(()=>run(3,{action:"board-post",board:"public",body:"字".repeat(501)}),/長度/);
+  run(3,{action:"board-post",board:"public",body:"a".repeat(1000)});
+  assert.equal(view(1).board.public[0].body.length,1000);
+  run(1,{action:"board-open"});assert.equal(view(1).board.unread,false);
+ }finally{db.close();}
+});
+test("HS-04 original configured ten officer cap is enforced on approval",()=>{
+ const db=setup();try{
+  const h=build(db,"corporation",1,"build_corp_cap");
+  for(let id=4;id<=11;id++){
+   db.prepare("INSERT INTO users VALUES(?,?)").run(id,"extra"+id);
+   db.prepare("INSERT INTO characters VALUES(?,?,?,3,200000000,200000000,?)").run(id,id,"居民"+id,JSON.stringify(stats));
+  }
+  for(let id=2;id<=10;id++)db.prepare("INSERT INTO enterprise_officers VALUES(?,?,?)").run(1,id,now+id);
+  const args={houseId:h.houseId,now,today};
+  const request=mutateEnterprise(db,rules,jobs,11,{...args,action:"board-post",board:"public",body:"申請",status:"join",requestId:"cap_request"});
+  assert.throws(()=>mutateEnterprise(db,rules,jobs,1,{...args,action:"board-approve",board:"public",seq:request.seq,requestId:"cap_approve"}),/上限/);
+  assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).officerIds.length,10);
+  assert.equal(enterpriseOverview(db,rules,jobs,1,h.houseId).employeeLimit,30);
+ }finally{db.close();}
+});

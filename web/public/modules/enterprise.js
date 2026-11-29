@@ -88,7 +88,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   checkScope();if(busy)return;closeRoom();
   busy=true;
   try{await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
-  catch(e){notify(e.message,true);}finally{busy=false;renderVisit();}
+  catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
  }
  async function operate(data){
   if(busy||!view)return;
@@ -96,7 +96,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   try{
    const result=await mutate("enterprise/action",{houseId,...data});await loadView(houseId);
    notify(result.cost===undefined?"企業操作完成。":"教育完成，費用 "+money(result.cost)+"，能力提升 "+result.gain+"。");
-  }catch(e){notify(e.message,true);}finally{busy=false;renderVisit();}
+  }catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
  }
  function renderVisit(){
   const s=getState(),panel=el("enterprise-visit-panel"),body=el("enterprise-visit-body");
@@ -109,6 +109,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    const p=node("p","員工 "+(i+1)+"｜"+displayJobName(e.job||"浮浪者")+"｜綜合能力 "+e.score+"｜畫面收益 "+money(e.displayIncome??0));
    const stats=node("p",Object.entries(e.stats).map(([k,v])=>(statLabels[k]??k)+" "+v).join("、"));body.append(p,stats);
   }
+  if(view.board)renderBoard(body);
   if(!view.canTrain){body.append(node("p","你沒有企業教育權限。"));return;}
   const indices=select([...view.employees.map((_,i)=>[String(i),"員工 "+(i+1)]),...(view.kind==="corporation"?[["all","全員"]]:[])]);
   const stats=select([...Object.entries(statLabels),...(view.kind==="corporation"?[["food","食材"]]:[])]);
@@ -120,6 +121,41 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    operate({action:indices.value==="all"?"train-all":"train",indices:indices.value==="all"?[]:[Number(indices.value)],stat:stats.value,amount,...paymentData(pay.value)});
   });
   body.append(field("員工",indices),field("教育項目",stats),field("投入量",amounts),field("付款",pay),train);
+ }
+ function renderBoard(root){
+  const b=view.board,section=node("section");
+  section.append(node("h3","公司留言板與役員"),node("p","役員 "+b.officers.length+" / "+b.officerLimit+"："+b.officers.map(o=>o.name).join("、")+(b.unread?"（有新留言）":"")));
+  const read=button("讀取留言板");read.disabled=busy;read.addEventListener("click",()=>operate({action:"board-open"}));section.append(read);
+  for(const [board,posts] of [["public",b.public],["member",b.member]]){
+   if(posts===null)continue;
+   section.append(node("h4",board==="public"?"來訪者留言板":"會員留言板"));
+   for(const post of posts){
+    const row=node("div"),labels={join:"入會申請中",leave:"退會申請中",accepted:"已受理",dismissed:"退會指定"};
+    row.append(node("p",post.seq+"｜"+post.authorName+(post.status?"｜"+(labels[post.status]??post.status):"")),node("p",post.body));
+    if(view.owner){
+     if(["join","leave"].includes(post.status)){
+      const approve=button(post.status==="join"?"核准入會":"核准退會");approve.disabled=busy;
+      approve.addEventListener("click",()=>operate({action:"board-approve",board,seq:post.seq}));row.append(approve);
+     }
+     const del=button("刪除留言");del.disabled=busy;del.addEventListener("click",()=>{if(window.confirm("確認刪除留言？"))operate({action:"board-delete",board,seq:post.seq});});row.append(del);
+    }
+    section.append(row);
+   }
+   const message=node("textarea");message.rows=3;message.maxLength=1000;
+   const options=[["","一般留言"]];
+   if(board==="public"&&b.canJoin)options.push(["join","入會申請"]);
+   if(board==="member"&&b.canLeave)options.push(["leave","退會申請"]);
+   const status=select(options),send=button("送出留言");send.disabled=busy;
+   send.addEventListener("click",()=>operate({action:"board-post",board,body:message.value,status:status.value}));
+   section.append(field("留言",message),field("類型",status),send);
+  }
+  if(view.owner&&b.officers.length>1){
+   const target=select(b.officers.slice(1).map(o=>[String(o.id),o.name])),message=node("textarea");message.rows=2;message.maxLength=1000;
+   const dismiss=button("指定退會");dismiss.disabled=busy;
+   dismiss.addEventListener("click",()=>{if(window.confirm("確認指定該役員退會？"))operate({action:"board-dismiss",targetId:Number(target.value),body:message.value});});
+   section.append(field("役員",target),field("退會公告",message),dismiss);
+  }
+  root.append(section);
  }
  el("enterprise-visit-close").addEventListener("click",close);
  return {renderBuild,renderVisit,makeRemodelForm,open,close};
