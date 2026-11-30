@@ -236,12 +236,14 @@ test("裝備屋真實地圖、獨立 6 欄商品、購入與換裝倉庫操作�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/soubi\.cgi/);
   assert.match(html,/原價現金單件購買/);
-  assert.match(script,/function renderEquipment\(\)/);
-  assert.match(script,/state\.equipmentGoods/);
-  assert.match(script,/state\.equipmentItems/);
+  const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
+  assert.match(equipmentView,/function renderEquipment\(\)/);
+  assert.match(script,/createEquipmentView\(\{getState:\(\)=>state,el,text,money,submitEquipmentAction\}\)/);
+  assert.match(equipmentView,/getState\(\)\.equipmentGoods/);
+  assert.match(equipmentView,/getState\(\)\.equipmentItems/);
   assert.match(script,/api\("equipment\/"\+action,payload\)/);
-  assert.match(script,/const choices=\[0,1,3,5,10,15,25,50\]/);
-  assert.match(script,/submitEquipmentAction\("forge"/);
+  assert.match(equipmentView,/const choices=\[0,1,3,5,10,15,25,50\]/);
+  assert.match(equipmentView,/submitEquipmentAction\("forge"/);
   assert.match(script,/if\(cell\.key==="装備屋"\)renderEquipment\(\)/);
 });
 

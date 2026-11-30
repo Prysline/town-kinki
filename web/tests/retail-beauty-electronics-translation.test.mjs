@@ -13,6 +13,7 @@ const source=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",i
 const rows=source.split(/\r?\n/).filter(line=>
   line.startsWith("美容<>")||line.startsWith("電化製品<>")).map(line=>line.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("原版 13 件美容用品與 14 件電化製品均有繁體中文顯示名稱",()=>{
   assert.equal(rows.filter(x=>x[0]==="美容").length,13);
@@ -88,6 +89,6 @@ test("Web 以繁體中文顯示與搜尋，但請求保留原始 SKU、名稱及
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
-  assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
+  assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);
 });

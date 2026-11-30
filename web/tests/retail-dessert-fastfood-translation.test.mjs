@@ -12,6 +12,7 @@ const sourceRows=source.split(/\r?\n/).filter(line=>
   line.startsWith("デザート<>")||line.startsWith("ファーストフード<>"))
   .map(line=>line.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("原版甜點 15 種、速食 20 種都有對應的繁體中文顯示名稱",()=>{
   const dessert=sourceRows.filter(fields=>fields[0]==="デザート");
@@ -80,6 +81,6 @@ test("Web 介面顯示繁體中文、可搜尋中文，但操作維持原始 SKU
   assert.match(app,/displayRetailItemName\(entry\.name\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
-  assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
+  assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);
 });

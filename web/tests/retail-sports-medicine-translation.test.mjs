@@ -12,6 +12,7 @@ const source=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",i
 const rows=source.split(/\r?\n/).filter(x=>
   x.startsWith("スポーツ用品<>")||x.startsWith("薬<>")).map(x=>x.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("運動用品 16 筆、藥品 17 筆原版名稱完整覆蓋且無多餘的翻譯鍵",()=>{
   assert.equal(rows.filter(x=>x[0]==="スポーツ用品").length,16);
@@ -83,6 +84,6 @@ test("Web 顯示與搜尋使用中文，購買、使用與裝備操作仍傳原�
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
-  assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
+  assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);
 });
