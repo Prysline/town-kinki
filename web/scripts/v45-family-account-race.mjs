@@ -283,7 +283,9 @@ test("V45 true Chrome delayed read, committed write and rejected write across ac
   const db=new DatabaseSync(join(dir,"multi.sqlite"));try{db.prepare("UPDATE characters SET stats_json=?,money=1000000").run(JSON.stringify({...defaultStats(),love:200}));}finally{db.close();}
   for(const [i,who] of accounts.entries())assert.equal((await api(srv.url,"family/action",{action:"register",input:{comment:"原資料"+(i+1)},requestId:"v45_profile_"+i},who.cookie)).status,200);
   const state=async who=>(await api(srv.url,"state",undefined,who.cookie)).result;
-  const overview=async who=>(await api(srv.url,"family/overview",undefined,who.cookie)).result;
+  // Keep independent authenticated HTTP observers; actual browser logout revokes only its own session.
+  const observers=[];for(const i of [1,2]){const login=await api(srv.url,"login",{username:"v45_actor_"+i,password:"v45-password-"+i});assert.equal(login.status,200,JSON.stringify(login.result));assert.ok(login.cookie);assert.notEqual(login.cookie,accounts[i-1].cookie);observers.push(login);}
+  const overview=async who=>{const res=await api(srv.url,"family/overview",undefined,observers[accounts.indexOf(who)].cookie);assert.equal(res.status,200,JSON.stringify(res.result));return res.result;};
   const keys=await Promise.all(accounts.map(async who=>"town-family-pending-"+(await state(who)).enterpriseReceiptScope));assert.notEqual(keys[0],keys[1]);
   ch=await openChrome(join(dir,"chrome"));await browserLogin(ch,srv,a.cookie);
   const comment='#family-content [data-family-input="留言"]',reg='#family-content [data-family-button="登錄／更新"]';
@@ -340,6 +342,16 @@ test("V45 true Chrome delayed read, committed write and rejected write across ac
   }finally{read.close();}
   assert.equal((await overview(b)).ownProfile.comment,"原資料2");assert.equal((await overview(a)).ownProfile.comment,request.input.comment);
   for(const width of [768,375]){await viewport(ch,width,900);assert.deepEqual(await self(),{name:"切換居民2",comment:"原資料2",retry:true});}
-  console.log("V45_ACCOUNT_RACE "+JSON.stringify({lateRead:true,lateCommit:true,lateError:true,realLogoutLogin:true,scopeReplay:true,sqlite:true,widths:[1440,768,375],controlled:true,human:false}));
+  // Return to A; rejected pending must be cleared by a real same-ID retry returning 400.
+  await switchTo(1,request.input.comment);
+  assert.deepEqual(await evaluate(ch,"JSON.parse(sessionStorage.getItem("+JSON.stringify(keys[0])+"))"),invalid);
+  assert.equal(await evaluate(ch,"document.querySelector('#family-retry').hidden"),false);
+  await evaluate(ch,`(()=>{const real=window.v45RealFetch;window.v45RejectedReplay=null;window.fetch=async(input,init)=>{const res=await real(input,init);if(String(input)==="/api/family/action")window.v45RejectedReplay={body:JSON.parse(init.body),status:res.status};return res;};return true;})()`);
+  await click(ch,"#family-retry");await until(ch,"window.v45RejectedReplay?.status===400&&document.querySelector('#family-retry').hidden","owner rejected pending cleared");
+  assert.deepEqual(await evaluate(ch,"window.v45RejectedReplay.body"),invalid);
+  assert.equal(await evaluate(ch,"sessionStorage.getItem("+JSON.stringify(keys[0])+")"),null);
+  await evaluate(ch,"window.fetch=window.v45RealFetch;true");
+  const finalDb=new DatabaseSync(join(dir,"multi.sqlite"),{readOnly:true});try{assert.equal(finalDb.prepare("SELECT COUNT(*) n FROM family_receipts WHERE request_id=?").get(invalid.requestId).n,0);assert.equal(finalDb.prepare("SELECT COUNT(*) n FROM family_invites").get().n,0);}finally{finalDb.close();}
+  console.log("V45_ACCOUNT_RACE "+JSON.stringify({lateRead:true,lateCommit:true,lateError:true,realLogoutLogin:true,scopeReplay:true,rejectedPendingCleared:true,sqlite:true,widths:[1440,768,375],controlled:true,human:false}));
  }finally{await ch?.stop();await srv.stop();}
 });
