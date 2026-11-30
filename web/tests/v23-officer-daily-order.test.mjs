@@ -88,7 +88,9 @@ test("V23 actual HTTP Monday approval and dismissal order, retained staff, Tuesd
  assert.equal((await run(a,approve)).enterpriseResult.replayed,true);assert.equal((await run(a,leave)).enterpriseResult.replayed,true);
  await api(s,"state",undefined,b);await api(s,"state",undefined,c);
  const settled=dump(dir);verifyTax(settled,2);verifyTax(settled,3);
- assert.equal(getBank(settled,2),975000+income);assert.equal(getBank(settled,3),975000);
+ // Frozen town_maker.cgi L190: int(bank*0.005), including passive payout already credited before Bob's access.
+ assert.equal(getBank(settled,2),1000000+income+Math.trunc((1000000+income)*0.005)-30000);
+ assert.equal(settled.bank_ledger.filter(x=>x.user_id===2&&x.action==='普通存款利息').at(-1).credit,Math.trunc((1000000+income)*0.005));assert.equal(getBank(settled,3),975000);
  assert.equal(settled.enterprise_income_days.length,1);
  await s.stop();s=undefined;s=await launch(dir,monday+86400000,"multi");
  await api(s,"state",undefined,a);
