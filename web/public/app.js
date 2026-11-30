@@ -1,4 +1,5 @@
 import { townCellAction } from "./town-home.js";
+import { createEnterpriseUI } from "./modules/enterprise.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
 import { displayJobName,displayGameError,displayBankLedgerAction } from "./game-display-translations.js";
 import { displayRetailItemName,displayRetailItemCategory } from "./retail-item-translations.js";
@@ -152,6 +153,7 @@ let selectedHouseSpot = null;
 let selectedMapTown = null;
 let mapEditBusy = false;
 let activeRoom = null;
+const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
 try { soloAtHome=sessionStorage.getItem("town-solo-at-home")==="1"; } catch {}
@@ -558,8 +560,12 @@ function renderTownMap() {
 function closeRoom() {
   activeRoom = null;
   el("room-panel").hidden = true;
+  enterpriseUI.close();
 }
 async function openRoom(houseId, slot = null, scroll = true) {
+  const kind=state?.townHouses?.find(h=>h.id===houseId)?.kind;
+  if(["operation","corporation","resale"].includes(kind))return enterpriseUI.open(houseId,kind);
+  enterpriseUI.close();
   try {
     const search = "houseId=" + encodeURIComponent(houseId) +
       (slot === null ? "" : "&slot=" + encodeURIComponent(slot));
@@ -936,6 +942,7 @@ function updateHouseQuote() {
     if (available < price) addRow(priceList, "付款狀態", "餘額不足");
   }
   submit.disabled = !catalog.canBuild || !isLot || price === null;
+  enterpriseUI.renderBuild();
 }
 
 function makeHouseRemodelForm(house, catalog) {
@@ -1021,7 +1028,7 @@ function makeHouseRemodelForm(house, catalog) {
 function renderHouses() {
   const catalog = state?.houseCatalog;
   if (!catalog) return;
-  text("house-count", "一般住宅：" + state.houses.length + " / " + catalog.maxNormalHouses);
+  text("house-count", "一般住宅：" + state.houses.filter(h=>!h.kind||h.kind==="home").length + " / " + catalog.maxNormalHouses + (state.enterpriseCatalog?"；全部建物："+state.houses.length+" / "+state.enterpriseCatalog.maxBuildings:""));
   const designSelect = el("house-design");
   const selectedDesign = designSelect.value;
   designSelect.replaceChildren();
@@ -1093,12 +1100,15 @@ function renderHouses() {
     const visit = document.createElement("button");
     visit.type = "button";
     visit.className = "secondary";
+    visit.dataset.houseId=String(house.id);
     visit.textContent = "進入室內／設定";
     visit.addEventListener("click", () => openRoom(house.id));
     const renameForm = document.createElement("form");
     renameForm.className = "house-rename-form";
     renameForm.append(label, button);
-    box.append(img, title, where, visit, renameForm, makeHouseRemodelForm(house, catalog), saleInfo, sellButton);
+    const extra=house.kind&&house.kind!=="home";
+    if(extra)visit.textContent=["operation","corporation"].includes(house.kind)?"進入企業":house.kind==="resale"?"進入持有物販賣店":"進入分店";
+    box.append(img, title, where, visit, renameForm, extra?enterpriseUI.makeRemodelForm(house,catalog):makeHouseRemodelForm(house, catalog), saleInfo, sellButton);
     renameForm.addEventListener("submit", event => {
       event.preventDefault();
       action("house/rename", { houseId: house.id, name: input.value }, "已更新住宅名稱。");
@@ -4745,6 +4755,7 @@ function render() {
   renderRoadTravel();
   renderTownMap();
   renderHouses();
+  enterpriseUI.renderVisit();
   if (activeRoom && !state.townHouses.some(house => house.id === activeRoom.houseId))
     closeRoom();
   renderTraining();

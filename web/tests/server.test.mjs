@@ -15,10 +15,10 @@ import { parseLegacyRetailCatalog, ensureRetailDay, buyRetailItem } from "../src
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const delay = ms => new Promise(done => setTimeout(done, ms));
-async function start(mode, seed, existingDirectory = null, extraEnv = {}) {
+async function start(mode, seed, existingDirectory = null, extraEnv = {}, preload = null) {
   const directory = existingDirectory ?? mkdtempSync(join(tmpdir(), "town-web-"));
   if (seed) seed(directory);
-  const child = spawn(process.execPath, ["src/server.mjs"], {
+  const child = spawn(process.execPath, [...(preload ? ["--import","data:text/javascript,"+encodeURIComponent(preload)] : []),"src/server.mjs"], {
     cwd: root, env: { ...process.env, HOST: "127.0.0.1", GAME_MODE: mode, DATA_DIR: directory, ...extraEnv, PORT: "0" }
   });
   let log = "", stdout = "";
@@ -2454,7 +2454,9 @@ test("未登入預覽可顯示實際儲存的建築，但不暴露原始代碼�
 });
 
 test("單機快轉：5 分鐘解鎖工作、半小時累加、1 小時用餐，並將日期推進一天",async()=>{
-  const srv=await start("solo");
+  // Pin only this ordinary progression fixture; all game routes and offsets remain real.
+  const srv=await start("solo",null,null,{GAME_TIMEZONE:"Asia/Taipei"},
+    "Date.now=()=>Date.parse('2026-12-01T04:00:00Z');Math.random=()=>0.5;");
   try{
     assert.equal((await api(srv.url,"solo/time/advance",{preset:"5m"})).status,409);
     const created=await api(srv.url,"character",{name:"時光居民",gender:"other",stats:defaultStats()});
@@ -2468,7 +2470,7 @@ test("單機快轉：5 分鐘解鎖工作、半小時累加、1 小時用餐，�
     assert.equal((await api(srv.url,"work",{})).status,400);
 
     const jumped=await api(srv.url,"solo/time/advance",{preset:"5m"});
-    assert.equal(jumped.status,200);
+    assert.equal(jumped.status,200,JSON.stringify(jumped.result));
     assert.equal(jumped.result.timeAdvance.advancedMs,300000);
     assert.equal(jumped.result.gameTimeOffsetMs,300000);
     assert.equal(jumped.result.workCooldownMs,0);
@@ -2482,12 +2484,12 @@ test("單機快轉：5 分鐘解鎖工作、半小時累加、1 小時用餐，�
     const eaten=await api(srv.url,"state");
     assert.ok(eaten.result.mealCooldownMs>0);
     const half=await api(srv.url,"solo/time/advance",{preset:"30m"});
-    assert.equal(half.status,200);
+    assert.equal(half.status,200,JSON.stringify(half.result));
     assert.equal(half.result.gameTimeOffsetMs,2100000);
     assert.ok(half.result.mealCooldownMs>0);
     assert.equal((await api(srv.url,"meal/eat",{key:mealKey})).status,400);
     const hour=await api(srv.url,"solo/time/advance",{preset:"30m"});
-    assert.equal(hour.status,200);
+    assert.equal(hour.status,200,JSON.stringify(hour.result));
     assert.equal(hour.result.mealCooldownMs,0);
     // 遊戲可能於午夜跨日，原版食堂會換菜單；第二次應買「新時點真正上架」的餐點。
     const nextMealKey=hour.result.meals.find(meal=>
@@ -2495,17 +2497,43 @@ test("單機快轉：5 分鐘解鎖工作、半小時累加、1 小時用餐，�
     assert.ok(nextMealKey,"快轉後本日菜單應有可支付餐點");
     assert.equal((await api(srv.url,"meal/eat",{key:nextMealKey})).status,200);
     const oneHour=await api(srv.url,"solo/time/advance",{preset:"1h"});
-    assert.equal(oneHour.status,200);
+    assert.equal(oneHour.status,200,JSON.stringify(oneHour.result));
     assert.equal(oneHour.result.timeAdvance.advancedMs,3600000);
     assert.equal(oneHour.result.gameTimeOffsetMs,7500000);
     const next=await api(srv.url,"solo/time/advance",{preset:"1d"});
-    assert.equal(next.status,200);
+    assert.equal(next.status,200,JSON.stringify(next.result));
     assert.equal(next.result.timeAdvance.advancedMs,86400000);
     assert.equal(next.result.gameTimeOffsetMs,93900000);
     assert.equal(next.result.gameTimeMs>=created.result.gameTimeMs+93900000,true);
     const db=new DatabaseSync(join(srv.directory,"solo.sqlite"));
     try{
       assert.equal(db.prepare("SELECT offset_ms FROM solo_clock WHERE id=1").get().offset_ms,93900000);
+    }finally{db.close();}
+  }finally{await srv.stop();}
+});
+
+test("V34 真 HTTP 跨午夜自然抽中44號、快轉409、領取後恢復且不重抽",async()=>{
+  // Only the controlled RNG draws are fixed: real daily event settlement opens challenge.
+  const preload="import {readFileSync} from 'node:fs';import {join} from 'node:path';Date.now=()=>Date.parse('2026-12-01T15:30:00Z');let n=0;Math.random=()=>readFileSync(join(process.env.DATA_DIR,'v34-rng-mode'),'utf8')==='reward'?0.5:new Error().stack.includes('rollOriginalIllnessEvent')?[0.1,0.999][n++%2]:0.5;";
+  const srv=await start("solo",dir=>writeFileSync(join(dir,"v34-rng-mode"),"event"),null,{GAME_TIMEZONE:"Asia/Taipei"},preload);
+  try{
+    const created=await api(srv.url,"character",{name:"跨日快轉居民",gender:"other",stats:defaultStats()});
+    assert.equal(created.status,200,JSON.stringify(created.result));
+    assert.equal(created.result.cockroachChallenge,null);
+    const jump=await api(srv.url,"solo/time/advance",{preset:"5m"});assert.equal(jump.status,200);
+    const half=await api(srv.url,"solo/time/advance",{preset:"30m"});assert.equal(half.status,200);
+    const challenge=half.result.cockroachChallenge;assert.equal(challenge.status,"active");assert.equal(challenge.remainingMs,20000);
+    const db=new DatabaseSync(join(srv.directory,"solo.sqlite"));
+    try{
+      const read=()=>({offset:db.prepare("SELECT offset_ms FROM solo_clock WHERE id=1").get(),events:db.prepare("SELECT * FROM character_events").all(),challenges:db.prepare("SELECT * FROM character_cockroach_challenges").all(),assets:db.prepare("SELECT money,kpoint,stats_json,last_event_day FROM characters").all()});
+      const before=read();assert.equal(before.events.length,1);assert.equal(before.events[0].original_id,44);assert.equal(before.events[0].day,"2026-12-02");
+      const denied=await api(srv.url,"solo/time/advance",{preset:"30m"});assert.equal(denied.status,409,JSON.stringify(denied.result));assert.match(denied.result.error,/限時事件/);
+      assert.deepEqual(read(),before);
+      console.log("V34_MIDNIGHT_409",JSON.stringify({error:denied.result.error,offset:before.offset.offset_ms,day:before.events[0].day,challenge:challenge.eventId,unchanged:true}));
+      writeFileSync(join(srv.directory,"v34-rng-mode"),"reward");
+      const claim=await api(srv.url,"events/cockroach/claim",{eventId:challenge.eventId});assert.equal(claim.status,200,JSON.stringify(claim.result));assert.equal(claim.result.cockroachResult.status,"caught");assert.equal(claim.result.cockroachResult.reward,10001);assert.equal(read().assets[0].money,before.assets[0].money+10001);assert.equal(read().assets[0].kpoint,before.assets[0].kpoint+3);
+      const resumed=await api(srv.url,"solo/time/advance",{preset:"30m"});assert.equal(resumed.status,200,JSON.stringify(resumed.result));assert.equal(resumed.result.gameTimeOffsetMs,3900000);
+      assert.equal(read().events.length,1);assert.equal(read().challenges[0].status,"caught");
     }finally{db.close();}
   }finally{await srv.stop();}
 });
