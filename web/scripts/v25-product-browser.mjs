@@ -355,7 +355,8 @@ try{
  await login("v25bob");await map(2,"股份有限公司");assert.doesNotMatch(await text(),/查閱製造材料/);
  await click(chrome,'#town-map button[aria-label^="A1："]');await wait("document.querySelector('#room-panel')?.hidden===false&&document.querySelector('#room-body .training-tile')","住宅商店真商品");
  const buyer=balance(2);await ev("window.confirm=()=>true");await click(chrome,"#room-body .training-tile button");await wait("document.querySelector('#result-dialog')?.open===true","住宅商店購買回應");assert.match(await ev("document.querySelector('#result-dialog-message').textContent"),/已購入/);await closeResult();
- assert.equal(balance(2).money,buyer.money-20);let purchased=stored();assert.equal(purchased.player_manufactured_stock[0].quantity,149);assert.equal(purchased.legacy_inventory_items.filter(x=>x.user_id===2&&x.original_name===product).length,1);
+ // Frozen command.pl::buy_syouhin L2023–2024,2232–2234: same-town residence gives floor(price/10) cashback.
+ assert.equal(balance(2).money,buyer.money-20+Math.floor(20/10));let purchased=stored();assert.equal(purchased.player_shop_sales.at(-1).paid,20);assert.equal(purchased.player_shop_sales.at(-1).cashback,2);assert.equal(purchased.player_manufactured_stock[0].quantity,149);assert.equal(purchased.legacy_inventory_items.filter(x=>x.user_id===2&&x.original_name===product).length,1);
  await map(4,"持有物販賣店");
  await wait("[...document.querySelectorAll('#enterprise-visit-body button')].some(b=>b.textContent==='上架販賣'&&!b.disabled)","持有物販賣店上架入口");
  assert.match(await text(),/V25製造書/);await fillLabel("販賣價","25");await ev("window.confirm=()=>true");await clickText("上架販賣");

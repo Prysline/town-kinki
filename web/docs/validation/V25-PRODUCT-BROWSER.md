@@ -1,2 +1,4 @@
 # V25 real Chrome manufacture, residential shop, resale and cross-page receipt
 Fixed A 86970fc37698c44f66ca9db4931a9fa22ef7cb8b / fbaab8dd2fe8d3e6ecb5bba4844e364abe27b223. Controlled funding/houses/employee materials; use actual browser clicks and input for production quote/cancel/confirm, intentionally drop response after real commit, reload, isolate another account, replay exact UI-generated request, manufacture daily limit, actual residential store purchase, actual resale listing and purchase, drop second response then true server restart on same origin and exact replay. Compare SQLite rows and monetary deltas. Confirm dialogues controlled; no extra reload to hide defects. No runtime changes. CI pending. Never merge.
+
+首輪 job 141789265810 於住宅購入金額斷言失敗（實際扣18，原預期扣20）。凍結原版 command.pl::buy_syouhin L2023–2024、2232–2234 明定自有住宅同城且非自買的 10% 取整回饋；本 fixture Bob 有同城住宅。改為獨立公式扣20回饋2並核對成交與回饋紀錄，不改 runtime，不刪後續斷言。先前失敗保留。
