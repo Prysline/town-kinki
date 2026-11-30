@@ -43,7 +43,8 @@ import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
-import {initPrivateMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
+import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
+import {createMailboxRoutes} from "./routes/mailbox.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
@@ -585,6 +586,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -1101,22 +1104,8 @@ async function handle(req, res) {
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),equipmentResult:result});
     }
-    if(path === "/api/mail/send"){
-      let result;
-      try{
-        result=sendPrivateMail(db,user.id,{
-          recipientName:data.recipientName,message:data.message,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
-    if(path === "/api/mail/delete"){
-      let result;
-      try{result=deletePrivateMailboxEntry(db,user.id,data.mailId);}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
+    if(path === "/api/mail/send")return handleMailSend(res,user,data);
+    if(path === "/api/mail/delete")return handleMailDelete(res,user,data);
     if(path === "/api/gift/convert"||path === "/api/gift/send"){
       const now=gameNow();
       let result;
