@@ -472,6 +472,9 @@ test("J-4b：I 前事件、券、蟑螂與耐久收據實體 WAL 升級、HTTP �
     const target=restoreSolo({dataDir:targetDir,file:snapshot}).file;
     assert.equal(sha(target),backup.sha256);assert.throws(()=>restoreSolo({dataDir:targetDir,file:snapshot}),/拒絕覆寫/);
     db=new DatabaseSync(target,{readOnly:true});integrity(db);assert.deepEqual(saved(db),before);db.close();db=null;
+    // The historical WAL has no resale_source_price. New nullable schema preserves every old field.
+    assert.equal(source.prepare("PRAGMA table_info(legacy_inventory_items)").all().some(c=>c.name==="resale_source_price"),false);
+    const upgraded={...before,legacy_inventory_items:before.legacy_inventory_items.map(row=>({...row,resale_source_price:null}))};
     server=await serve(targetDir,zone);
     const first=await api(server,"state");
     assert.equal(first.character.money,160001);assert.equal(first.character.bank,12000);assert.equal(first.character.kpoint,-2);
@@ -489,7 +492,9 @@ test("J-4b：I 前事件、券、蟑螂與耐久收據實體 WAL 升級、HTTP �
     await rejected(server,"coupon/redeem",{...redeemBody,sourceIndex:1,originalName:catalog[1].originalName},/相同兌換請求/);
     await server.stop();server=null;
     db=new DatabaseSync(target);db.exec("PRAGMA foreign_keys=ON;");
-    assert.deepEqual(saved(db),before);
+    const resaleColumn=db.prepare("PRAGMA table_info(legacy_inventory_items)").all().filter(c=>c.name==="resale_source_price");
+    assert.equal(resaleColumn.length,1);assert.equal(resaleColumn[0].type,"INTEGER");assert.equal(resaleColumn[0].notnull,0);assert.equal(resaleColumn[0].dflt_value,null);
+    assert.deepEqual(saved(db),upgraded);
     assert.deepEqual(rows(db,"legacy_inventory_imports"),archive);
     assert.throws(()=>db.prepare("UPDATE character_coupons SET quantity=-1 WHERE user_id=1").run(),/CHECK/);
     assert.throws(()=>db.prepare("UPDATE character_cockroach_challenges SET status='invalid' WHERE event_id=4").run(),/CHECK/);
@@ -497,14 +502,14 @@ test("J-4b：I 前事件、券、蟑螂與耐久收據實體 WAL 升級、HTTP �
     assert.throws(()=>db.prepare("INSERT INTO coupon_redemptions(user_id,request_id,source_index,original_name,coupon_cost,source_line,created_at) VALUES(1,'another_request',0,'福引券',1,6000000,?)").run(now),/UNIQUE/);
     const failCoupon={...redeemBody,requestId:"j4b_new_coupon"};
     db.exec("CREATE TRIGGER j4b_fail_coupon BEFORE INSERT ON coupon_redemptions BEGIN SELECT RAISE(ABORT,'j4b coupon blocked'); END;");
-    assert.throws(()=>redeemEventCoupon(db,1,catalog,{...failCoupon,now}),/j4b coupon blocked/);assert.deepEqual(saved(db),before);
+    assert.throws(()=>redeemEventCoupon(db,1,catalog,{...failCoupon,now}),/j4b coupon blocked/);assert.deepEqual(saved(db),upgraded);
     db.exec("DROP TRIGGER j4b_fail_coupon;");
     const failUse={...useBody,requestId:"j4b_new_use"},charBefore={...db.prepare("SELECT * FROM characters WHERE user_id=1").get()};
     db.exec("CREATE TRIGGER j4b_fail_use BEFORE INSERT ON legacy_item_use_history BEGIN SELECT RAISE(ABORT,'j4b use blocked'); END;");
-    assert.throws(()=>useLegacyItem(db,1,11,failUse.requestId,now),/j4b use blocked/);assert.deepEqual(saved(db),before);assert.deepEqual({...db.prepare("SELECT * FROM characters WHERE user_id=1").get()},charBefore);
+    assert.throws(()=>useLegacyItem(db,1,11,failUse.requestId,now),/j4b use blocked/);assert.deepEqual(saved(db),upgraded);assert.deepEqual({...db.prepare("SELECT * FROM characters WHERE user_id=1").get()},charBefore);
     db.exec("DROP TRIGGER j4b_fail_use;");
     db.exec("CREATE TRIGGER j4b_fail_claim BEFORE UPDATE ON character_events BEGIN SELECT RAISE(ABORT,'j4b claim blocked'); END;");
-    assert.throws(()=>claimCockroachForEvent(db,1,4,now,()=>{throw Error("expired random");},today),/j4b claim blocked/);assert.deepEqual(saved(db),before);
+    assert.throws(()=>claimCockroachForEvent(db,1,4,now,()=>{throw Error("expired random");},today),/j4b claim blocked/);assert.deepEqual(saved(db),upgraded);
     db.exec("DROP TRIGGER j4b_fail_claim;");integrity(db);db.close();db=null;
     server=await serve(targetDir,zone);
     const escaped=await api(server,"events/cockroach/claim",{eventId:4});
@@ -526,7 +531,7 @@ test("J-4b：I 前事件、券、蟑螂與耐久收據實體 WAL 升級、HTTP �
     await server.stop();server=null;
     db=new DatabaseSync(target,{readOnly:true});integrity(db);
     assert.deepEqual(rows(db,"legacy_inventory_imports"),archive);
-    assert.deepEqual(rows(db,"legacy_inventory_items").slice(0,2),before.legacy_inventory_items);
+    assert.deepEqual(rows(db,"legacy_inventory_items").slice(0,2),upgraded.legacy_inventory_items);
     assert.deepEqual(rows(db,"coupon_redemptions").slice(0,1),before.coupon_redemptions);
     assert.deepEqual(rows(db,"legacy_item_use_history").slice(0,1),before.legacy_item_use_history);
     assert.deepEqual(rows(db,"character_events").slice(0,3),before.character_events.slice(0,3));
