@@ -292,7 +292,7 @@ test("Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據�
         sql={schema:d.prepare("SELECT name,sql FROM sqlite_master WHERE type='table' ORDER BY name").all(),characters:d.prepare("SELECT name,money,bank FROM characters ORDER BY name").all(),rows:Object.fromEntries(tables.map(t=>[t,d.prepare("SELECT * FROM "+t+" ORDER BY rowid").all().map(row=>Object.fromEntries(Object.entries(row).filter(([k])=>k!=="request_id")))]))};
         assert.deepEqual(d.prepare("PRAGMA foreign_key_check").all(),[]);
       }finally{d.close();}
-      console.log("V24_NODE "+JSON.stringify({label,dom,sql}));
+      console.log("V24_NODE "+Buffer.from(JSON.stringify({label,dom,sql}),"utf8").toString("base64"));
     };
     await visit();await capture("owner initial");
     const tile="#room-body .training-tile";

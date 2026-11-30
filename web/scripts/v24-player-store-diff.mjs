@@ -13,7 +13,7 @@ function run(root){
   const lines=r.stdout.split("\n");
   console.log(lines.filter(l=>!l.includes("V24_NODE ")).join("\n"));if(r.stderr)console.log(r.stderr);
   assert.equal(r.status,0,"browser scenario failed: "+root);
-  const data=lines.filter(l=>l.includes("# V24_NODE ")).map(l=>JSON.parse(l.split("# V24_NODE ")[1]));
+  const data=lines.filter(l=>l.includes("# V24_NODE ")).map(l=>JSON.parse(Buffer.from(l.split("# V24_NODE ")[1],"base64").toString("utf8")));
   assert.equal(data.length,7);return data;
  }finally{unlinkSync(path);}
 }
