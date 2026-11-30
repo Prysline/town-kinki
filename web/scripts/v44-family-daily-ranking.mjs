@@ -136,7 +136,13 @@ test("V44 real HTTP rank receipt preserves old snapshot and does not repeat clea
   const first=await family(a,rank);assert.equal(first.status,200);assert.equal(first.result.familyResult.couples.length,1);
   const read=()=>inspect(dir,d=>({relations:d.prepare("SELECT * FROM family_relations ORDER BY id").all(),receipts:d.prepare("SELECT * FROM family_receipts ORDER BY user_id,request_id").all()}));
   const before=read();clock(srv,t0+(rules.loverExpiryDays+1)*day);
-  assert.equal((await call(a,"family/overview")).result.relations.length,1);
+  // Date.now also governs the seven-day real session lifetime. Renew through HTTP, not DB injection.
+  for(const [i,who] of [a,b].entries()){
+   const login=await api(srv.url,"login",{username:"v44_actor_"+(i+1),password:"v44-password-"+(i+1)});
+   assert.equal(login.status,200,JSON.stringify(login.result));assert.ok(login.cookie);who.cookie=login.cookie;
+  }
+  assert.deepEqual(read(),before,"login must not perform ranking cleanup or create a family receipt");
+  const current=await call(a,"family/overview");assert.equal(current.status,200,JSON.stringify(current.result));assert.equal(current.result.relations.length,1);
   const replay=await family(a,rank);assert.equal(replay.status,200);assert.deepEqual(replay.result.familyResult,{...first.result.familyResult,replayed:true});assert.deepEqual(read(),before);
   assert.equal((await family(a,{...rank,action:"rank-children"})).status,400);assert.deepEqual(read(),before);
   inspect(dir,d=>d.exec("CREATE TRIGGER v44_rank_fault BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'v44 rank receipt fault'); END;"),true);
@@ -144,7 +150,7 @@ test("V44 real HTTP rank receipt preserves old snapshot and does not repeat clea
   const cleaned=await family(a,{...rank,requestId:"v44_rank_new"});assert.equal(cleaned.status,200);assert.deepEqual(cleaned.result.familyResult.couples,[]);assert.equal(read().relations.length,0);
   const after=read();await srv.stop({preserveData:true});srv=await start("multi",null,dir);
   assert.deepEqual((await family(a,rank)).result.familyResult,{...first.result.familyResult,replayed:true});assert.deepEqual(read(),after);
-  assert.deepEqual((await call(b,"family/overview")).result.relations,[]);
+  const finalOverview=await call(b,"family/overview");assert.equal(finalOverview.status,200,JSON.stringify(finalOverview.result));assert.deepEqual(finalOverview.result.relations,[]);
   console.log("V44_RANK "+JSON.stringify({actualHTTP:true,crossTime:true,rollback:true,oldSnapshot:true,restart:true,controlled:true,human:false}));
  }finally{await srv.stop();}
 });
