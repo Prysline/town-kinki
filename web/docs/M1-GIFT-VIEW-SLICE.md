@@ -7,3 +7,6 @@
 - home-ui 原斷言改讀真實新模組，加接線核查。追加真 Chrome 多人合法建角、合法 HTTP 自販機取得、真 UI 轉換及寄禮、兩方角色/信件、三視埠；只在臨時 DB 配置地圖，不注入角色資產，受控非真人。預期117檔993項，CI待核。
 - A企業/股票及 V 工作線不混入。server、schema、HTML/CSS 不改，其他 M 候選共用 import/測試檔整合前重核。
 - 回滾：不合併或經授權 revert。
+
+
+第6批：首版 Push 46401534198/job141788957564、PR 46401568063/job141789072023 原始990/993；兩個靜態測試的原斷言改至實際 gift-view.js。Chrome 全量轉換原測試誤認 sourceLine 消失；依未改動 src/gift-shop.mjs::convertToGift，moved===remaining 時同列改為ギフト，現在核對同 sourceLine、類別、不可再轉換、事件結果。原交易、雙方郵件與視埠斷言保留。僅測試／文件，雙CI待核。

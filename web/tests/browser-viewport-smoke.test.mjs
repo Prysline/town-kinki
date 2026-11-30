@@ -1344,7 +1344,12 @@ test("Chrome M1：多人禮品店真轉換寄送、雙方信件與三視埠",{
     assert.equal(converted.character.money,acquired.body.character.money-50000);
     const gift=converted.giftSources.find(x=>x.name===product.name&&x.canSend);
     assert.ok(gift);assert.equal(gift.quantity,source.quantity);
-    assert.equal(converted.giftSources.some(x=>x.sourceLine===source.sourceLine),false);
+    // Full conversion (quantity 0) changes the category in place, not the source line.
+    assert.equal(gift.sourceLine,source.sourceLine);
+    assert.equal(gift.category,"ギフト");
+    assert.equal(gift.canConvert,false);
+    assert.equal(converted.giftSources.some(x=>x.sourceLine===source.sourceLine&&x.canConvert),false);
+    assert.equal(converted.giftEvents[0].giftSourceLine,source.sourceLine);
     await fill(chrome,"#gift-sources input[type=text]","模組收禮居民");
     const message="原版移植真實寄禮";
     await evaluate(chrome,"(()=>{const e=document.querySelector('#gift-sources textarea');e.value="+JSON.stringify(message)+";e.dispatchEvent(new Event('input',{bubbles:true}));})()");

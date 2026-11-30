@@ -674,7 +674,7 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(script,/await api\("mail\/delete",\{mailId\}\)/);
   assert.match(script,/pendingMailAction\.message!==message/);
   assert.match(script,/payload\.message=message/);
-  assert.match(script,/message\.maxLength=1000/);
+  assert.match(readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8"),/message\.maxLength=1000/);
   assert.doesNotMatch(script,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
 });
