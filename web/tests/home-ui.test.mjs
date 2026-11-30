@@ -954,7 +954,7 @@ test("第62階段：公路旅行原版秒數、寶箱載具選擇、倒數完成
   assert.ok(script.includes('await api("road/arrive"'));
   assert.ok(script.includes("pendingRoadStart"));
   assert.ok(script.includes("roadTravelBusy"));
-  assert.ok(script.includes("Boolean(state.roadTravel?.pending)"));
+  assert.ok(stationView.includes("Boolean(state.roadTravel?.pending)"));
   assert.ok(script.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.vehicleName"));
 });
