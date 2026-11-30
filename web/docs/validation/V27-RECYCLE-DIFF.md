@@ -1,2 +1,4 @@
 # V27 recycle independent Chrome differential
 Baseline c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e. M candidate 52043a145e1925b2a9e4d001dc2d0fa3eeee8bef / 833661f192e7eefda0fa26a80795a770d8b6b956. Reuse actual M browser scenario with all gameplay assertions and add 8 full relevant DOM/control and SQLite schema/rows snapshots before/after; fix known false-positive create wait by requiring visible element/form/document, fixed server clock/RNG, exclude only random request_id from row comparison. Fixture reloading follows original M scenario, not retry to hide issues. No runtime change; CI pending; controlled, not human. Never merge.
+
+補強隔離測試 preload：來源貨架使用 node:crypto.randomInt，固定 seed 並同步 ESM 匯出；不替換 randomBytes 或 UUID，不變更 runtime 或差分斷言。舊 CI 保留。受控而非自然 RNG。
