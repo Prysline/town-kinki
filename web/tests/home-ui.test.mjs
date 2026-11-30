@@ -9,6 +9,7 @@ import { displayLoto6DrawReason,formatLoto6DrawNotice } from "../public/loto6-di
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const script=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const giftView=readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8");
 const shopEffects=readFileSync(new URL("../public/shop-effects.js",import.meta.url),"utf8");
 
 test("原版兩間食堂每日菜單與共用庫存呈現完整且售完時不可下單",()=>{
@@ -252,9 +253,13 @@ test("原版禮品店地圖入口、五萬元轉換、指定收件人與跨玩�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 gifutoya\.cgi/);
   assert.match(html,/50,000 元/);
-  assert.match(script,/function renderGiftShop\(\)/);
-  assert.match(script,/state\.giftSources/);
-  assert.match(script,/state\.giftEvents/);
+  const giftView=readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8");
+  assert.match(giftView,/function renderGiftShop\(\)/);
+  assert.match(script,/createGiftView\(\{getState:\(\)=>state,el,text,money,notify,submitGiftAction\}\)/);
+  assert.match(giftView,/submitGiftAction\("convert",\{/);
+  assert.match(giftView,/submitGiftAction\("send",\{/);
+  assert.match(giftView,/state\.giftSources/);
+  assert.match(giftView,/state\.giftEvents/);
   assert.match(script,/api\("gift\/"\+action,payload\)/);
   assert.match(script,/if\(cell\.key==="ギフト屋"\)renderGiftShop\(\)/);
 });
@@ -670,7 +675,7 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(script,/await api\("mail\/delete",\{mailId\}\)/);
   assert.match(script,/pendingMailAction\.message!==message/);
   assert.match(script,/payload\.message=message/);
-  assert.match(script,/message\.maxLength=1000/);
+  assert.match(giftView,/message\.maxLength=1000/);
   assert.doesNotMatch(script,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
 });
