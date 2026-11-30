@@ -100,7 +100,8 @@ test("住宅商店分類和四處付款信用卡名稱只翻玩家顯示，不�
 test("不當作玩家漏譯：原始資料鍵及使用者自由文字必須留在來源欄位",()=>{
   const app=read("../public/app.js");
   assert.ok(app.includes('message.textContent = post.body;'));
-  assert.ok(app.includes('body.textContent=mail.message;'));
+  const mailboxView=read("../public/modules/mailbox-view.js");
+  assert.ok(mailboxView.includes('body.textContent=mail.message;'));
   assert.ok(app.includes('title.textContent = house.name;'));
   assert.ok(app.includes('shop?'));
   assert.equal(displayRetailItemName("未收錄來源品名"),"未收錄來源品名");

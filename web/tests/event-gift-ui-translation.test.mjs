@@ -12,6 +12,7 @@ import {displayOriginalItemComment}
 const src=path=>readFileSync(new URL(path,import.meta.url),"utf8");
 const effects=src("../src/event-effects.mjs");
 const app=src("../public/app.js");
+const mailboxView=src("../public/modules/mailbox-view.js");
 const gift=src("../src/gift-shop.mjs");
 const html=src("../public/index.html");
 const names=[
@@ -49,10 +50,10 @@ test("事件彈窗與歷史、禮品歷史與站內信，都在顯示邊界使�
   assert.ok(app.includes('recent.title+"："+displayEventDescription(recent.description)'));
   assert.ok(app.includes('event.title+"："+displayEventDescription(event.description)'));
   assert.ok(app.includes('displayRetailItemName(event.name)+" ×"'));
-  assert.ok(app.includes('displayRetailItemName(mail.giftName)+"」×"'));
+  assert.ok(mailboxView.includes('displayRetailItemName(mail.giftName)+"」×"'));
   assert.ok(app.includes('displayGiftErrorMessage(error.message)'));
   assert.ok(app.includes('sourceLine:item.sourceLine,quantity:count,name:item.name'));
-  assert.ok(app.includes('gift.textContent="禮品：「"+displayRetailItemName(mail.giftName)'));
+  assert.ok(mailboxView.includes('gift.textContent="禮品：「"+displayRetailItemName(mail.giftName)'));
   assert.ok(app.includes('sourceLine:item.sourceLine,'));
   assert.ok(gift.includes('sender.name+"さんからの贈り物です。"'),
     "後端必須仍保存來源日文後綴，不改原版 33 欄");
