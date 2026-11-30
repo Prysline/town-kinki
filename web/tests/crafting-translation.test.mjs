@@ -112,7 +112,8 @@ test("合成清單、材料、選單、確認、通知及歷史顯示繁中，AP
   const start=app.indexOf("let pendingCraftingAction=null;");
   const end=app.indexOf("function renderRetail(){",start);
   assert.ok(start>=0&&end>start);
-  const section=app.slice(start,end);
+  const view=readFileSync(new URL("../public/modules/crafting-view.js",import.meta.url),"utf8");
+  const section=app.slice(start,end)+"\n"+view;
   for(const term of [
     "displayRetailItemName(recipe.name)",
     "displayRetailItemName(i.name)",

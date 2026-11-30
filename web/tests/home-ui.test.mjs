@@ -786,6 +786,8 @@ test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事�
 
 
 test("第54階段：原版合成屋只有真正材料才能製作，表單及資料皆用安全 DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/crafting-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes("renderCraftingView({state,el,text,displayRetailItemName,displayRetailItemCategory,submitCrafting})"));
   assert.deepEqual(townCellAction(describeTile("合成")),{
     kind:"facility",panelId:"crafting-panel"
   });
@@ -797,8 +799,9 @@ test("第54階段：原版合成屋只有真正材料才能製作，表單及資
   assert.ok(script.includes("renderCrafting();"));
   assert.ok(script.includes('await api("crafting/make"'));
   assert.ok(script.includes("pendingCraftingAction"));
-  assert.ok(script.includes("materials"));
+  assert.ok(view.includes("materials"));
   assert.ok(!script.includes("innerHTML=recipe.name"));
+  assert.ok(!view.includes("innerHTML=recipe.name"));
 });
 
 test("第55階段：原版遊樂中心地圖入口與安全下注面板已接真實後端",()=>{
