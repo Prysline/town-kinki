@@ -1,0 +1,92 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
+import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/banking.mjs";
+import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
+import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction} from "../src/social-family-store.mjs";
+const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
+const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi")),options=parseProfileOptions(ini,kekkon),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
+const now=1795996800000,today="2026-11-30",day=86400000;
+const stats=Object.fromEntries(FAMILY_STATS.map(k=>[k,10000]));
+function setup(){
+ const db=new DatabaseSync(":memory:");db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);CREATE TABLE characters(id INTEGER PRIMARY KEY,user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,name TEXT,gender TEXT,money INTEGER,bank INTEGER,stats_json TEXT);");
+ for(let i=1;i<=7;i++){db.prepare("INSERT INTO users VALUES(?)").run(i);db.prepare("INSERT INTO characters VALUES(?,?,?,?,?,?,?)").run(i,i,"居民"+i,i%2?"male":"female",1000000,0,JSON.stringify(stats));}
+ initBankTables(db);initFamilyTables(db);
+ for(let i=1;i<=7;i++)writeFamilyProfile(db,rules,options,i,{action:"register",input:{p1:options.p1[1]},requestId:"register_"+i,now});
+ return db;
+}
+function link(db,a,b){
+ const v=familyInvite(db,rules,a,{target:b,kind:"lover",message:"告白",requestId:"invite_"+a+"_"+b,now});
+ return acceptFamilyInvite(db,rules,b,{inviteId:v.inviteId,message:"同意",requestId:"accept_"+a+"_"+b,now}).relationId;
+}
+test("SC-02 SQLite registration, genuine bilateral consent, five partners, atomic receipt",()=>{
+ const db=setup();try{
+  assert.equal(options.age.length,12);assert.equal(options.p1.length,7);
+  const inv=familyInvite(db,rules,1,{target:2,kind:"lover",message:"告白",requestId:"first_invite",now});
+  assert.throws(()=>acceptFamilyInvite(db,rules,3,{inviteId:inv.inviteId,message:"同意",requestId:"bad_accept",now}),/本人/);
+  db.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  const args={inviteId:inv.inviteId,message:"同意",requestId:"first_accept",now};
+  assert.throws(()=>acceptFamilyInvite(db,rules,2,args),/fault/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM family_relations").get().n,0);
+  assert.equal(db.prepare("SELECT accepted_at FROM family_invites WHERE id=?").get(inv.inviteId).accepted_at,null);
+  db.exec("DROP TRIGGER fail_receipt");
+  assert.equal(acceptFamilyInvite(db,rules,2,args).kind,"lover");assert.equal(acceptFamilyInvite(db,rules,2,args).replayed,true);
+  for(const i of [3,4,5,6])link(db,1,i);
+  assert.throws(()=>familyInvite(db,rules,1,{target:7,kind:"lover",message:"告白",requestId:"over_limit",now}),/上限/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM family_relations").get().n,5);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+test("SC-02 SQLite marriage uniqueness, actual date transaction, newborn and breakup scope",()=>{
+ const db=setup();try{
+  const rel=link(db,1,2),other=link(db,1,3);
+  const propose={target:2,kind:"spouse",message:"求婚",requestId:"propose_12",now};
+  assert.throws(()=>familyInvite(db,rules,1,propose),/條件/);
+  // Controlled fixture for source threshold; real acceptance and date below.
+  db.prepare("UPDATE family_relations SET memories_json='[100,100,100,100,100]' WHERE id IN (?,?)").run(rel,other);
+  const inv=familyInvite(db,rules,1,propose);
+  assert.equal(acceptFamilyInvite(db,rules,2,{inviteId:inv.inviteId,message:"同意",requestId:"marry_12",now}).kind,"spouse");
+  assert.throws(()=>familyInvite(db,rules,1,{...propose,target:3,requestId:"propose_13"}),/已有配偶/);
+  const args={relationId:rel,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"date_once",now,today};
+  assert.throws(()=>familyDate(db,rules,3,args,()=>0.4),/本人/);
+  let draws=0;const out=familyDate(db,rules,1,args,()=>++draws===1?0.4:0.8);
+  assert.ok(out.childId);assert.equal(draws,2);assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,995000);
+  assert.equal(familyDate(db,rules,1,args,()=>{throw Error("replayed RNG")}).replayed,true);
+  assert.throws(()=>nameFamilyChild(db,2,{childId:out.childId,name:"孩子",requestId:"name_wrong",now}),/命名權限/);
+  nameFamilyChild(db,1,{childId:out.childId,name:"孩子",requestId:"name_right",now});
+  assert.equal(JSON.parse(db.prepare("SELECT data_json FROM family_children WHERE id=?").get(out.childId).data_json).bornAt,Math.floor(now/1000));
+  breakFamilyRelation(db,1,{relationId:rel,requestId:"break_12"});
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM family_children").get().n,0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM family_spouses").get().n,0);
+  assert.ok(db.prepare("SELECT id FROM family_relations WHERE id=?").get(other));
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+test("SC-02 SQLite ranking independence and actor daily remittance, not passive and not duplicate",()=>{
+ const db=setup();try{
+  const rel=link(db,1,2),args={relationId:rel,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"date_child",now,today};
+  const childId=familyDate(db,rules,1,args,()=>0.5).childId;
+  nameFamilyChild(db,1,{childId,name:"子",requestId:"child_named",now});
+  const row=db.prepare("SELECT data_json FROM family_children WHERE id=?").get(childId);
+  const data={...JSON.parse(row.data_json),bornAt:Math.floor(now/1000)-19*86400,lastFedAt:Math.floor(now/1000),height:175,weight:65,stats,total:500};
+  db.prepare("UPDATE family_children SET data_json=? WHERE id=?").run(JSON.stringify(data),childId);
+  assert.equal(rankFamilyChildren(db,rules,jobs,now).independent[0].id,childId);
+  const job=JSON.parse(db.prepare("SELECT data_json FROM family_children WHERE id=?").get(childId).data_json).job;
+  const salary=jobs.find(j=>j.originalName===job)?.salary??0;
+  setBankActorDailyHook(db,(actor,date,at)=>settleFamilyAccessInTransaction(db,jobs,actor,date,at));
+  for(const i of [1,2,3])settleBankInterest(db,i,today,now);
+  const next="2026-12-01",expected=Math.trunc((salary*20+5000)/4);
+  db.exec("CREATE TRIGGER reject_family_day BEFORE UPDATE ON family_access_days BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>settleBankInterest(db,1,next,now+day),/fault/);
+  assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,0);
+  db.exec("DROP TRIGGER reject_family_day");
+  for(const i of [1,2,3]){settleBankInterest(db,i,next,now+day);settleBankInterest(db,i,next,now+day);}
+  assert.deepEqual(db.prepare("SELECT bank FROM characters WHERE user_id<=3 ORDER BY user_id").all().map(x=>x.bank),[expected,expected,0]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM bank_ledger WHERE action LIKE '子女匯款%'").get().n,2);
+  // Expiry by ranking does not delete shared child; manual breakup does.
+  assert.deepEqual(rankFamilyRelations(db,rules,now+12*day).removed,[rel]);
+  assert.ok(db.prepare("SELECT id FROM family_children WHERE id=?").get(childId));
+ }finally{db.close();}
+});

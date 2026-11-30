@@ -11,3 +11,6 @@
 
 ## A-13.2 自立職業純規則
 實際查核 town_lib.pl::check_BMI 取整數（非 Web 一位小數顯示 BMI），kekkon.cgi::kodomo_ziritu 薪資降冪同薪保持來源次序，沒有成人職業 rank/master/經驗條件；性別依原版啟用及兩方非空才限制。若全部不符合，Perl 迴圈留下最後職業名，僅空名使用浮浪者，保留該實際結果，不改成自行設計失業職業。共用既有原版職業表解析；測試抽取原完整 sub 與 job_sprit/check_BMI 執行真 Perl，僅 stub 新聞/鎖副作用，原始 job.cgi 唯讀。尚待 CI；未接 SQLite 自立/正式匯款。
+
+## A-13.3 隔離 SQLite 相依鏈候選
+新增 family_profiles / relations / spouses / invites / children / receipts / access_days，stable user ID、原版媒合選項、LOVE及雙方登錄、五人上限、真定向接受、求婚門檻、配偶唯一、受控真現金日期與出生、命名邀請人、主動分手刪本對子女、排行逾期保留子女、自立、每親方每日匯款。回執與資料同交易；日結算 helper 接原銀行 actor hook 的隔離測試，首次基準及單日一次、故障回滾。這是隔離持久化候選：family_invites 是同意權威而非另一個玩家信箱；正式信箱雙方訊息、可選禮品原子交易、新聞、配偶住宅權限、餵食與教育真寫入、HTTP/UI 及正式 server hook 仍未接。不得直接暴露候選 API。原版 UI 可選項之外不接受任意輸入；文字安全長度為 Web 限制，未冒稱原版 byte 契約。子女命名原版單邀請人郵件權限，UTF-8雙位元組近似上限20；正式 mail adapter 待整合。不改其他窗或原版。測試待 CI。
