@@ -694,7 +694,7 @@ function renderRoom() {
       "｜目前 "+shop.items.length+" 種上架商品；普通存款／現金結帳。":
       "屋主尚未完成這間玩家商店的分類與店名設定。";
     body.append(note);
-    if(view.owner){
+    if(view.owner||view.spouse){
       const go=document.createElement("button");
       go.type="button";go.textContent="前往問屋／管理商店庫存";
       go.addEventListener("click",()=>{
@@ -759,9 +759,9 @@ function renderRoom() {
       });
       update();
       tile.append(title,hint,qtyLabel,payLabel,quote,button);
-      if(view.owner){
+      if(view.owner||view.spouse){
         const priceLabel=document.createElement("label");
-        priceLabel.textContent="店主調整單價（"+money(item.min)+"～"+money(item.max)+"）";
+        priceLabel.textContent="店主／配偶調整單價（"+money(item.min)+"～"+money(item.max)+"）";
         const price=document.createElement("input");
         price.type="number";price.min=String(item.min);price.max=String(item.max);
         price.step="1";price.value=String(item.price);
@@ -3990,17 +3990,19 @@ function renderWholesale(){
   const titleInput=el("wholesale-shop-title");
   const oldCategory=category.value;
   houseSelect.replaceChildren();
-  for(const house of state.houses??[]){
+  const spouseHomes=(state.spouseShopHomes??[]).filter(h=>h.townId===state.character.townId);
+  const houses=[...(state.houses??[]),...spouseHomes.map(h=>({id:h.houseId,name:h.houseName,location:"配偶住宅",spouse:true}))];
+  for(const house of houses){
     const o=document.createElement("option");
     o.value=String(house.id);
     o.textContent=house.name+"（"+house.location+"）";
     houseSelect.append(o);
   }
-  const houses=state.houses??[];
   if(!houses.some(h=>h.id===selectedWholesaleHouseId))
     selectedWholesaleHouseId=houses[0]?.id??null;
   houseSelect.value=selectedWholesaleHouseId===null?"":String(selectedWholesaleHouseId);
-  const shop=(state.myShops??[]).find(x=>x.houseId===selectedWholesaleHouseId);
+  const spouseHome=spouseHomes.find(x=>x.houseId===selectedWholesaleHouseId);
+  const shop=[...(state.myShops??[]),...spouseHomes.filter(h=>h.category)].find(x=>x.houseId===selectedWholesaleHouseId);
   category.replaceChildren();
   for(const kind of state.shopCategories??[]){
     const o=document.createElement("option");
@@ -4018,7 +4020,7 @@ function renderWholesale(){
     "目前城鎮沒有「問屋」；可以先在自己的住宅配置玩家商店，但不能進貨。");
   text("wholesale-shop-summary",!houses.length?
     "你尚無住宅。必須先建立住宅，於室內配置中選「玩家商店」，再設定店鋪類別。":
-    shop?"已設定「"+shop.title+"」（"+displayRetailItemCategory(shop.category)+
+    shop?(spouseHome?"配偶商店（進貨扣本人普通存款；退貨限屋主）｜":"")+"已設定「"+shop.title+"」（"+displayRetailItemCategory(shop.category)+
       "）｜店鋪倉庫 "+shop.inventory.length+"/100 種；變更類別會清除庫存。":
     "請先進入本人住宅，把至少一個室內欄位設為「玩家商店」，再於此設定店名與類別。");
   const goods=el("wholesale-goods");goods.replaceChildren();
@@ -4087,6 +4089,7 @@ function renderWholesale(){
     name.textContent=displayRetailItemName(stock.name)+"｜"+displayRetailItemCategory(stock.category);
     const note=document.createElement("p");note.className="small";
     note.textContent="店鋪庫存 "+stock.quantity+" 件｜每件進貨原價 "+money(stock.unitPrice);
+    if(spouseHome){tile.append(name,note);warehouse.append(tile);continue;}
     const qtyLabel=document.createElement("label");
     qtyLabel.textContent="退貨數量（0 表示全部）";
     const qty=document.createElement("input");
@@ -4147,7 +4150,7 @@ el("wholesale-shop-save").addEventListener("click",async()=>{
   const houseId=selectedWholesaleHouseId;
   const category=el("wholesale-category").value;
   const title=el("wholesale-shop-title").value.trim();
-  const previous=(state.myShops??[]).find(x=>x.houseId===houseId);
+  const previous=[...(state.myShops??[]),...(state.spouseShopHomes??[]).filter(h=>h.category)].find(x=>x.houseId===houseId);
   const changed=previous&&previous.category!==category&&previous.inventory.length>0;
   const confirmClear=Boolean(changed)&&window.confirm(
     "原版切換商店類別會永久清空現有的 "+previous.inventory.length+

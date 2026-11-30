@@ -3,7 +3,7 @@
 import {recordBankEntry} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
-import {getRoomSlots,roomCapacity} from "./rooms.mjs";
+import {getRoomSlots,roomCapacity,spouseHomeAccess} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
 
 export const PLAYER_STORE_ORIGIN="__web_store__";
@@ -119,7 +119,7 @@ export function setPlayerStorePrice(db,userId,{
   db.exec("BEGIN IMMEDIATE");
   try{
     const store=requireStore(db,userId,houseId);
-    if(store.owner_user_id!==userId)throw new Error("只有店主可設定商品售價");
+    if(store.owner_user_id!==userId&&!spouseHomeAccess(db,userId,{id:store.house_id,owner_user_id:store.owner_user_id}))throw new Error("只有店主或配偶可設定商品售價");
     const item=db.prepare([
       "SELECT unit_price,quantity,manufactured FROM player_shop_all_stock",
       "WHERE house_id=? AND sku=?"

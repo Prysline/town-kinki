@@ -3,7 +3,7 @@
 import {randomInt} from "node:crypto";
 import {LEGACY_ITEM_FIELDS} from "./legacy-inventory.mjs";
 import {recordBankEntry} from "./banking.mjs";
-import {getRoomSlots,roomCapacity} from "./rooms.mjs";
+import {getRoomSlots,roomCapacity,spouseHomeAccess} from "./rooms.mjs";
 
 export const WHOLESALE_SYMBOL="問屋";
 export const WHOLESALE_MAX_GOODS=120;
@@ -135,18 +135,18 @@ export function listWholesaleGoods(db,catalog){
         price:item.basePrice,stock:row.remaining,note:item.note};
     });
 }
-function requireShop(db,userId,houseId,{sameTown=true}={}){
+function requireShop(db,userId,houseId,{sameTown=true,allowSpouse=false}={}){
   if(!Number.isSafeInteger(houseId)||houseId<1)throw new Error("請選擇本人住宅商店");
   const row=db.prepare([
     "SELECT h.*,s.category,s.title,c.town_id AS current_town,c.bank",
     "FROM houses h JOIN player_shops s ON s.house_id=h.id",
-    "JOIN characters c ON c.user_id=h.owner_user_id",
-    "WHERE h.id=? AND h.owner_user_id=?"
-  ].join(" ")).get(houseId,userId);
-  if(!row)throw new Error("必須先擁有並設定住宅商店，才可進貨或退貨");
+    "JOIN characters c ON c.user_id=?",
+    "WHERE h.id=?"
+  ].join(" ")).get(userId,houseId);
+  if(!row||(row.owner_user_id!==userId&&!(allowSpouse&&spouseHomeAccess(db,userId,row))))throw new Error("必須先擁有並設定住宅商店，才可進貨或退貨");
   if(sameTown&&row.town_id!==row.current_town)
     throw new Error("必須先抵達本人住宅商店所在城鎮");
-  if(!getRoomSlots(db,userId).slice(0,roomCapacity(row.interior_rank))
+  if(!getRoomSlots(db,row.owner_user_id).slice(0,roomCapacity(row.interior_rank))
     .some(slot=>slot.type==="1"))
     throw new Error("住宅室內未啟用「お店」內容，無法經營商店");
   return row;
@@ -160,12 +160,15 @@ export function listMyShops(db,userId){
   return rows.map(x=>({houseId:x.house_id,category:x.category,title:x.title,
     houseName:x.house_name,townId:x.town_id}));
 }
+// Only a reciprocal live spouse and only their primary residence.
+export function listSpouseShopHomes(db,userId){
+ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_spouses'").get())return [];
+ return db.prepare("SELECT h.*,s.category,s.title FROM family_spouses a JOIN family_spouses b ON b.relation_id=a.relation_id AND b.user_id<>a.user_id JOIN houses h ON h.owner_user_id=b.user_id LEFT JOIN player_shops s ON s.house_id=h.id WHERE a.user_id=? ORDER BY h.id").all(userId).filter(h=>spouseHomeAccess(db,userId,h)).map(h=>({houseId:h.id,houseName:h.name,townId:h.town_id,category:h.category??null,title:h.title??null,spouse:true,inventory:listShopInventory(db,userId,h.id)}));
+}
 export function listShopInventory(db,userId,houseId){
   if(!Number.isSafeInteger(houseId)||houseId<1)return [];
-  if(!db.prepare([
-    "SELECT 1 FROM houses h JOIN player_shops s ON s.house_id=h.id",
-    "WHERE h.id=? AND h.owner_user_id=?"
-  ].join(" ")).get(houseId,userId))return [];
+  const h=db.prepare("SELECT h.* FROM houses h JOIN player_shops s ON s.house_id=h.id WHERE h.id=?").get(houseId);
+  if(!h||(h.owner_user_id!==userId&&!spouseHomeAccess(db,userId,h)))return [];
   return db.prepare([
     "SELECT sku,category,name,unit_price,quantity,sale_price,manufactured FROM player_shop_all_stock",
     "WHERE house_id=? ORDER BY category,name"
@@ -187,12 +190,12 @@ export function configurePlayerShop(db,userId,houseId,{category,title,confirmCle
   try{
     const h=db.prepare([
       "SELECT h.*,c.town_id AS current_town FROM houses h",
-      "JOIN characters c ON c.user_id=h.owner_user_id",
-      "WHERE h.id=? AND h.owner_user_id=?"
-    ].join(" ")).get(houseId,userId);
-    if(!h)throw new Error("找不到本人住宅，不能假造商店");
+      "JOIN characters c ON c.user_id=?",
+      "WHERE h.id=?"
+    ].join(" ")).get(userId,houseId);
+    if(!h||(h.owner_user_id!==userId&&!spouseHomeAccess(db,userId,h)))throw new Error("找不到本人住宅，不能假造商店");
     if(h.town_id!==h.current_town)throw new Error("請先到住宅所在城鎮設定商店");
-    if(!getRoomSlots(db,userId).slice(0,roomCapacity(h.interior_rank))
+    if(!getRoomSlots(db,h.owner_user_id).slice(0,roomCapacity(h.interior_rank))
       .some(slot=>slot.type==="1"))
       throw new Error("請先在住宅室內設定「お店」欄位");
     const before=db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId);
@@ -201,7 +204,7 @@ export function configurePlayerShop(db,userId,houseId,{category,title,confirmCle
       .get(houseId).n:0;
     const isPrimary=!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enterprise_buildings'").get()||
       !db.prepare("SELECT 1 FROM enterprise_buildings WHERE house_id=?").get(houseId);
-    const orphanMismatch=isPrimary?db.prepare("SELECT COUNT(*) n FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").get(userId,category).n:0;
+    const orphanMismatch=isPrimary?db.prepare("SELECT COUNT(*) n FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").get(h.owner_user_id,category).n:0;
     if((stock||orphanMismatch)&&!confirmClear)throw new Error("變更商店類別會清空全部進貨，請明確確認");
     if(changed){
       db.prepare("DELETE FROM player_shop_stock WHERE house_id=?").run(houseId);
@@ -211,10 +214,10 @@ export function configurePlayerShop(db,userId,houseId,{category,title,confirmCle
       "INSERT INTO player_shops(house_id,owner_user_id,category,title,created_at)",
       "VALUES(?,?,?,?,?) ON CONFLICT(house_id) DO UPDATE SET",
       "category=excluded.category,title=excluded.title"
-    ].join(" ")).run(houseId,userId,category,title.trim(),now);
+    ].join(" ")).run(houseId,h.owner_user_id,category,title.trim(),now);
     if(isPrimary){
-      if(orphanMismatch)db.prepare("DELETE FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").run(userId,category);
-      db.prepare("UPDATE player_manufactured_stock SET house_id=? WHERE owner_user_id=? AND house_id IS NULL AND category=?").run(houseId,userId,category);
+      if(orphanMismatch)db.prepare("DELETE FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").run(h.owner_user_id,category);
+      db.prepare("UPDATE player_manufactured_stock SET house_id=? WHERE owner_user_id=? AND house_id IS NULL AND category=?").run(houseId,h.owner_user_id,category);
     }
     db.exec("COMMIT");
     return {houseId,category,title:title.trim(),stockCleared:stock>0||orphanMismatch>0};
@@ -266,7 +269,7 @@ export function buyWholesale(db,userId,catalog,{
   const item=catalog.find(x=>x.sku===sku);
   if(!item)throw new Error("問屋不存在這項商品");
   return tx(db,userId,requestId,now,"buy",houseId,sku,quantity,()=>{
-    const shop=requireShop(db,userId,houseId);
+    const shop=requireShop(db,userId,houseId,{allowSpouse:true});
     if(!hasBuilding(WHOLESALE_SYMBOL,shop.current_town))
       throw new Error("目前城鎮沒有原版問屋建築");
     ensureWholesaleDay(db,catalog,day);

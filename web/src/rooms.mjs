@@ -84,7 +84,7 @@ function houseForVisitor(db, visitorId, houseId) {
 }
 
 // Original primary-home spouse management; never impersonate the owner's account.
-function spouseHomeAccess(db,actor,house){
+export function spouseHomeAccess(db,actor,house){
  if(actor===house.owner_user_id)return false;
  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_spouses'").get())return false;
  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enterprise_buildings'").get()&&

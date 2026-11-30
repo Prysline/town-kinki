@@ -54,7 +54,7 @@ import {initPrivateMailTables,initFamilyMailTables,sendPrivateMail,listMailbox,d
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
-  listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory}
+  listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory,listSpouseShopHomes}
   from "./wholesale.mjs";
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,
   buyPlayerStore,listPlayerShopSales} from "./player-store.mjs";
@@ -536,6 +536,7 @@ function snapshot(user) {
     myShops:myShops.map(s=>({
       ...s,inventory:listShopInventory(db,user.id,s.houseId)
     })),
+    spouseShopHomes:updated&&MODE==="multi"?listSpouseShopHomes(db,user.id):[],
     wholesaleHistory:updated?listWholesaleHistory(db,user.id):[],
     playerShopSales:updated?listPlayerShopSales(db,user.id):[],
     legacyItemActions: updated ? listLegacyItemActions(db,user.id,updated,now) : [],
