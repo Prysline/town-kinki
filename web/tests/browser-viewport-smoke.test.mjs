@@ -462,6 +462,9 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(trip.pending.vehicleSourceLine,line);
     assert.equal(trip.money,before.money);
     assert.equal(trip.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
   }finally{
     await chrome?.stop();
     await web?.stop();
