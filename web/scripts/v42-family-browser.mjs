@@ -294,11 +294,13 @@ test("V42 true Chrome two-account family profile, consent inbox, retry, date and
   assert.equal((await overview(a)).ownProfile.comment,"瀏覽登錄1");assert.equal((await overview(b)).ownProfile.comment,"瀏覽登錄2");
   await click(ca,"#family-refresh");await until(ca,"Array.from(document.querySelectorAll('#family-content h3')).some(x=>x.textContent==='家庭瀏覽2')","recipient directory");
   await fill(ca,"#family-content > section:nth-of-type(2) > label input","家庭瀏覽2");
+  await evaluate(ca,"window.v42BeforeSearch=document.querySelector('#family-content > section:nth-of-type(2)');true");
   await press(ca,"#family-content","搜尋");
-  await until(ca,"document.querySelector('#family-content').textContent.includes('符合 1 人')","exact search");
+  await until(ca,"window.v42BeforeSearch&&!window.v42BeforeSearch.isConnected&&document.querySelector('#family-content').textContent.includes('符合 1 人')","exact search has replaced directory DOM");
   const message="<b>真瀏覽器告白</b>";
   await fill(ca,"#family-content > section:nth-of-type(2) section input",message);
   await loseBattleResponse(ca,"family/action");
+  assert.equal(await evaluate(ca,"document.querySelector('#family-content > section:nth-of-type(2) section input').value"),message,"告白前須確認新名冊輸入框保有訊息");
   await press(ca,"#family-content","寄出告白");
   try{await until(ca,"!document.querySelector('#family-retry').hidden&&!document.querySelector('#family-retry').disabled","lost consent request");}catch(e){console.log("V42_RETRY_DIAGNOSTIC "+JSON.stringify(await evaluate(ca,`({record:window.hRetry,retry:{hidden:document.querySelector('#family-retry').hidden,disabled:document.querySelector('#family-retry').disabled},dialog:document.querySelector('#result-dialog')?.textContent,feedback:[...document.querySelectorAll('[role="alert"]')].map(x=>x.textContent),inputs:[...document.querySelectorAll('#family-content input')].map(x=>({label:x.parentElement.textContent,value:x.value}))})`)));throw e;}
   assert.equal((await state(b)).mailbox.length,1);
