@@ -4829,7 +4829,7 @@ async function action(path, data, message) {
         "\n目前現金："+money(result.money)+"\n普通銀行存款："+money(result.bank)+"。",
         false,{title:result.action==="deposit"?"存款完成":"提款完成"});
     } else if (message) notify(message,false,{inline:path==="job/payment"});
-    if (path === "login" || path === "register") closeRoom();
+    if (path === "login" || path === "register"){closeRoom();familyUI.resume();}
     render();
   } catch (error) { notify(error.message, true); }
 }
@@ -5000,14 +5000,19 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
+  familyUI.suspend();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
-    render();
+    familyUI.resume();render();
     notify("已登出多人模式帳號");
-  }catch(error){notify(error.message,true);}
+  }catch(error){
+    // Only resume after the actual account is known; never apply a stale family response.
+    try{state=await api("state");familyUI.resume();render();}catch{}
+    notify(error.message,true);
+  }
 });
 el("solo-continue").addEventListener("click",()=>{
   soloAtHome=false;

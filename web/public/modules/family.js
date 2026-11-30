@@ -3,11 +3,11 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
  const el=id=>document.getElementById(id),node=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
  const labels={age:"年齡",address:"居住地",p1:"自我介紹",p2:"個人資料 2",p3:"個人資料 3",p4:"個人資料 4",p5:"個人資料 5",p6:"個人資料 6"};
  const kinds={lover:"戀人",spouse:"配偶",affair:"婚外交往","lover-accepted":"接受告白","spouse-accepted":"接受求婚",naming:"子女命名"};
- let scope=null,pending=null,busy=false,version=0,readVersion=0,query={};
+ let scope=null,pending=null,busy=false,version=0,readVersion=0,query={},suspended=false;
  const storageKey=()=> "town-family-pending-"+scope;
  function retryState(){el("family-retry").hidden=!pending;el("family-retry").disabled=busy;}
  function sync(){
-  const s=getState(),next=s?.mode==="multi"&&s?.character?s.enterpriseReceiptScope:null;
+  const s=getState(),next=!suspended&&s?.mode==="multi"&&s?.character?s.enterpriseReceiptScope:null;
   el("family-panel").hidden=!next;el("home-family").hidden=!next;
   if(next===scope)return;
   scope=next;version++;pending=null;busy=false;query={};
@@ -15,11 +15,13 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
   if(scope)try{pending=JSON.parse(sessionStorage.getItem(storageKey())||"null");}catch{}
   retryState();
  }
+ function suspend(){suspended=true;sync();}
+ function resume(){suspended=false;sync();}
  function remember(v){pending=v;try{if(v)sessionStorage.setItem(storageKey(),JSON.stringify(v));else sessionStorage.removeItem(storageKey());}catch{}retryState();}
- function field(parent,label,values,value=""){const l=node("label",label+" "),s=node("select");for(const [v,title] of values){const o=node("option",title);o.value=String(v);s.append(o);}s.value=String(value);l.append(s);parent.append(l);return s;}
- function input(parent,label,value="",max=1000){const l=node("label",label+" "),i=node("input");i.maxLength=max;i.value=value;l.append(i);parent.append(l);return i;}
- function button(parent,title,fn,disabled=false){const n=node("button",title);n.type="button";n.disabled=disabled;n.addEventListener("click",fn);parent.append(n);return n;}
- function section(parent,title){const s=node("section");s.className="family-section";s.append(node("h3",title));parent.append(s);return s;}
+ function field(parent,label,values,value=""){const l=node("label",label+" "),s=node("select");s.dataset.familyField=label;for(const [v,title] of values){const o=node("option",title);o.value=String(v);s.append(o);}s.value=String(value);l.append(s);parent.append(l);return s;}
+ function input(parent,label,value="",max=1000){const l=node("label",label+" "),i=node("input");i.dataset.familyInput=label;i.maxLength=max;i.value=value;l.append(i);parent.append(l);return i;}
+ function button(parent,title,fn,disabled=false){const n=node("button",title);n.type="button";n.dataset.familyButton=title;n.disabled=disabled;n.addEventListener("click",fn);parent.append(n);return n;}
+ function section(parent,title){const s=node("section");s.className="family-section";s.dataset.familySection=title;s.append(node("h3",title));parent.append(s);return s;}
  function gift(parent){return field(parent,"附禮", [["","不附禮"],...(getState().giftSources??[]).filter(g=>g.canSend===true).map(g=>[g.sourceLine,displayRetailItemName(g.name)])]);}
  function payment(parent){return field(parent,"付款", [["cash","現金"],...(getState().classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,displayRetailItemName(c.name)+"（銀行付款）"])],"cash");}
  function pay(s){return s.value==="cash"?{payment:"cash"}:{payment:"credit",cardSourceLine:Number(s.value.split(":")[1])};}
@@ -28,7 +30,7 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
  async function open(q=query){
   sync();if(!scope)return;
   const v=version,n=++readVersion;query=q;
-  try{const o=await api("family/overview?"+new URLSearchParams(q));if(v!==version||n!==readVersion)return;draw(o);el("family-status").textContent="已讀取媒合所。";}catch(e){if(v===version)notify(e.message,true);}
+  try{const o=await api("family/overview?"+new URLSearchParams(q));if(v!==version||n!==readVersion)return;draw(o);el("family-status").textContent="已讀取媒合所。";}catch(e){if(v===version&&n===readVersion)notify(e.message,true);}
  }
  async function write(args,retry=false){
   sync();if(!scope||busy)return;
@@ -57,7 +59,7 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
   for(const p of o.profiles){const box=section(dir,p.name);box.append(node("p",Object.keys(o.options).map(k=>(labels[k]??k)+"："+(p[k]||"未填寫")).join("｜")),node("p","職業："+p.job+"｜登錄資產："+money(p.assets)),node("p",p.comment));if(o.canRegister&&o.ownProfile)inviteForm(box,p.userId,"lover");}
   if(o.page>0)button(dir,"上一頁",()=>open({...query,page:o.page-o.pageSize}));if(o.page+o.pageSize<o.totalProfiles)button(dir,"下一頁",()=>open({...query,page:o.page+o.pageSize}));
   const relations=section(root,"交往與婚姻");
-  for(const r of o.relations){const box=section(relations,r.partnerName+"（"+kinds[r.kind]+"）");box.append(node("p","回憶："+r.memories.join("／")+"；合計 "+r.total),node("p","上次："+r.lastMessage+"｜前次："+r.previousMessage),node("p","下次約會："+new Date(r.nextDate*1000).toLocaleString("zh-TW")));
+  for(const r of o.relations){const box=section(relations,r.partnerName+"（"+kinds[r.kind]+"）");box.append(node("p","回憶："+r.memories.join("／")+"；合計 "+r.total),node("p","上次："+r.lastMessage+"｜前次："+r.previousMessage),node("p","下次約會："+new Date(r.nextDate*1000).toLocaleString("zh-TW",{timeZone:getState().gameTimeZone||"Asia/Taipei"})));
    const date=field(box,"約會項目",o.dates.map(d=>[d.name,d.name+"｜"+money(d.cost)+"｜"+d.hours+" 小時｜回憶 "+d.memories.join("/")]),o.dates[0]?.name),p=payment(box);button(box,"邀約",()=>write({action:"date",relationId:r.id,name:date.value,...pay(p)}),!r.canDate);
    if(r.canPropose)inviteForm(box,r.partnerId,"spouse");button(box,"分手／離婚",()=>{if(confirm("確定結束關係？原版會移除共同子女。"))write({action:"break",relationId:r.id});});
   }
@@ -76,5 +78,5 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
   if(["lover","spouse"].includes(m.familyKind)){const msg=input(parent,"回覆"),g=gift(parent);button(parent,"接受",()=>write({action:"accept",inviteId:m.familySubjectId,message:msg.value,...giftArgs(g)}));}
   if(m.familyKind==="naming"){const name=input(parent,"子女姓名","",20);button(parent,"命名",()=>write({action:"name",childId:m.familySubjectId,name:name.value}));button(parent,"拒絕命名",()=>{if(confirm("確定拒絕？子女將移除。"))write({action:"name",childId:m.familySubjectId,decline:true});});}
  }
- el("family-refresh").addEventListener("click",()=>open());el("family-retry").addEventListener("click",()=>write(null,true));return {sync,open,mailActions};
+ el("family-refresh").addEventListener("click",()=>open());el("family-retry").addEventListener("click",()=>write(null,true));return {sync,open,mailActions,suspend,resume};
 }

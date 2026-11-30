@@ -257,7 +257,7 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome測試居民");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","建角後遊戲主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","建角後遊戲主畫面");
     // 原版單機 Web 建角後通常自動任職「日薪打工」，不能把「無其他可應徵職缺」當成沒工作。
     const alreadyWorking=await evaluate(chrome,"Boolean(document.querySelector('#jobs .job.active'))&&"+
       "!document.querySelector('#work').disabled");
@@ -354,9 +354,9 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     }
     await viewport(chrome,1440,900);
     await click(chrome,"#logout");
-    await until(chrome,"!document.querySelector('#solo-lobby')?.hidden","返回單機首頁");
+    await until(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","返回單機首頁");
     await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","重新繼續遊戲");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","重新繼續遊戲");
     const continued=await evaluate(chrome,"(async()=>{const j=await(await fetch('/api/state')).json();"+
       "return {name:j.character.name,bank:j.character.bank,purchases:j.retailPurchases.length}})()");
     assert.equal(continued.name,"Chrome測試居民");
@@ -389,7 +389,7 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome券獎交通居民");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","角色已建立");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","角色已建立");
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true",
       "原版優惠券兌換所所在的 Web 試玩街區已建立");
@@ -487,7 +487,7 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome禮品載具居民");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","單機角色建立完成");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","單機角色建立完成");
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","Web 試玩街區已建立");
     const catalog=parseLegacyRetailCatalog(decodeLegacyText(
@@ -574,7 +574,7 @@ test("Chrome：健身房減重→真實百貨寵物／信用卡→背包使用�
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome近期驗收");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","建立單機角色");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","建立單機角色");
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","單機試玩街區已建立");
 
@@ -708,9 +708,9 @@ test("Chrome：健身房減重→真實百貨寵物／信用卡→背包使用�
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
     await until(chrome,"Boolean(document.querySelector('#game')&&!document.querySelector('#game').hidden)||Boolean(document.querySelector('#solo-lobby')&&!document.querySelector('#solo-lobby').hidden)","重啟後已找到原角色");
-    const lobby=await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden");
+    const lobby=await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)");
     if(lobby)await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","重啟後繼續既有單機角色");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","重啟後繼續既有單機角色");
     await click(chrome,"#profile-tab-status");
     assert.match(await evaluate(chrome,"document.querySelector('#measurements')?.textContent"),/59\.92/);
     const resumed=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return {bank:s.character.bank,money:s.character.money,stats:s.character.stats,weight:s.character.weight,bmi:s.character.bmi,purchases:s.retailPurchases.length,pet:s.legacyItemActions.find(x=>x.sourceLine==="+petLine+"),card:s.classroomCreditCards.find(x=>x.sourceLine==="+cardLine+")}})()");
@@ -759,7 +759,7 @@ test("Chrome 多人街頭格鬥：真實按鈕送出戰鬥、展開戰報、手�
     };
     setCash(14999);
     await chrome.send("Page.reload");
-    await until(chrome,"!document.querySelector('#game')?.hidden && document.querySelector('#street-fight-status')?.textContent?.includes('參戰現金不足')","低於門檻顯示原因");
+    await until(chrome,"document.querySelector('#game')?.hidden===false && document.querySelector('#street-fight-status')?.textContent?.includes('參戰現金不足')","低於門檻顯示原因");
     await click(chrome,"#home-street-fight");
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),false);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').hidden"),true);
@@ -768,7 +768,7 @@ test("Chrome 多人街頭格鬥：真實按鈕送出戰鬥、展開戰報、手�
     assert.match(await evaluate(chrome,"document.querySelector('#street-fight-panel').textContent"),/不是固定入場費/);
     setCash(15000);
     await chrome.send("Page.reload");
-    await until(chrome,"!document.querySelector('#game')?.hidden && document.querySelector('#street-fight-play')?.disabled===false","恰好 15,000 元格鬥入口可使用");
+    await until(chrome,"document.querySelector('#game')?.hidden===false && document.querySelector('#street-fight-play')?.disabled===false","恰好 15,000 元格鬥入口可使用");
     await click(chrome,"#home-street-fight");
     await evaluate(chrome,"window.confirm=()=>true");
     await loseBattleResponse(chrome,"street-fight/play");
@@ -797,14 +797,14 @@ test("Chrome 多人街頭格鬥：真實按鈕送出戰鬥、展開戰報、手�
     assert.equal(saved,1);
     await web.stop();web=await startWeb(join(workspace,"sqlite"),"multi");
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#game')?.hidden&&document.querySelector('#character-name')?.textContent==='格鬥居民乙'","多人重啟保留登入與本人資料");
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='格鬥居民乙'","多人重啟保留登入與本人資料");
     assert.deepEqual(await browserBattleState(chrome,"streetFight"),streetCommitted);
     await click(chrome,"#logout");
     await until(chrome,"!document.querySelector('#auth')?.hidden","真正登出");
     await fill(chrome,'#login-form [name="username"]',"chrome_street_a");
     await fill(chrome,'#login-form [name="password"]',"chrome-street-pass");
     await click(chrome,"#login-form button[type=submit]");
-    await until(chrome,"!document.querySelector('#game')?.hidden&&document.querySelector('#character-name')?.textContent==='格鬥居民甲'","另一帳號實際登入");
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='格鬥居民甲'","另一帳號實際登入");
     const other=await browserBattleState(chrome,"streetFight");
     assert.equal(other.history.length,0);
     assert.equal(other.money,100000);
@@ -823,7 +823,7 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"聯賽測試居民");await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await click(chrome,"#home-c-league");
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),false);
     await click(chrome,"#c-league-open");await until(chrome,"document.querySelector('#c-league-result')?.textContent?.includes('已進入第 1 季')","明確進入聯賽");
@@ -869,9 +869,9 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
     }
     await web.stop();web=await startWeb(join(workspace,"sqlite"));
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","C重啟保留居民");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","C重啟主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","C重啟保留居民");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","C重啟主畫面");
     assert.deepEqual(await browserBattleState(chrome,"cLeague"),cCommitted);
     await click(chrome,"#home-c-league");
     assert.match(await evaluate(chrome,"document.querySelector('#c-league-history summary').textContent"),/模仿者/);
@@ -886,7 +886,7 @@ test("Chrome 戰鬥事件 #38：真實事件結算後的彈窗與375px背包",{t
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"戰鬥事件居民");await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     const state=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
     const db=new DatabaseSync(join(dataDir,"solo.sqlite"));
     try{
@@ -894,8 +894,8 @@ test("Chrome 戰鬥事件 #38：真實事件結算後的彈窗與375px背包",{t
       db.prepare("UPDATE characters SET stats_json=?,last_event_day='2000-01-01' WHERE user_id=?").run(JSON.stringify({...JSON.parse(actor.stats_json),power:1000}),actor.user_id);
       const rolls=[0,(38-.5)/44,0,.55];settleDailyIllnessEvent(db,actor.user_id,actor.last_event_day,state.gameTimeMs,()=>rolls.shift());
     }finally{db.close();}
-    await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重載角色");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+    await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重載角色");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
     await until(chrome,"!document.querySelector('#event-popup')?.hidden&&document.querySelector('#event-popup-body').textContent.includes('聖誕老人戰鬥')","原版戰鬥事件彈窗");
     const eventText=await evaluate(chrome,"document.querySelector('#event-popup-body').textContent");
     assert.equal(eventText,"聖誕老人戰鬥：擊敗聖誕老人，獲得真人大小聖誕老人玩偶，耐久增加 10 次。");
@@ -949,7 +949,7 @@ test("階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應�
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome聯合戰鬥");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","建角完成");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","建角完成");
     await click(chrome,"#facility-tab-shops");
     assert.equal(await evaluate(chrome,"Array.from(document.querySelectorAll('#b-league-ranks button')).every(b=>b.disabled)"),true);
     await click(chrome,"#facility-tab-games");
@@ -976,9 +976,9 @@ test("階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應�
       insert.run(actor.user_id,"chrome-arena-magic","魔法","Chrome魔法",before.gameTimeMs);
     }finally{db.close();}
     await chrome.send("Page.reload");
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重載測試居民");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重載測試居民");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await evaluate(chrome,"window.confirm=()=>true");
     await enter("A1","b-league-panel","shops");
     await until(chrome,"document.querySelectorAll('#b-league-ranks button:not(:disabled)').length===5","B五級可操作");
@@ -1053,8 +1053,8 @@ test("階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應�
       assert.equal(again.checked,false);
     }finally{eventDb.close();}
     await chrome.send("Page.reload");
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","事件重載");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","事件重載");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
     await until(chrome,"!document.querySelector('#event-popup').hidden&&document.querySelector('#event-popup-body').textContent.includes('聖誕老人戰鬥')","同角色戰鬥後事件通知");
     await click(chrome,"#event-popup-close");
     await click(chrome,"#profile-tab-inventory");
@@ -1070,9 +1070,9 @@ test("階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應�
     // Real server process restart plus browser navigation, not just state JSON reload.
     await web.stop();web=await startWeb(dataDir);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重啟保留角色");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","重啟主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重啟保留角色");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","重啟主畫面");
     const restored=await state();
     assert.equal(restored.character.money,beforeRestart.character.money);
     assert.equal(restored.character.kpoint,beforeRestart.character.kpoint);
@@ -1113,7 +1113,7 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
     await chrome.send("Page.navigate",{url:web.url});
     await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"街區動線驗收");await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').nextElementSibling.classList.contains('map-scroll')"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-palette').disabled"),true);
@@ -1167,9 +1167,9 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),true);
     await web.stop();web=await startWeb(dataDir);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重啟街區");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","重啟主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重啟街區");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","重啟主畫面");
     const saved=await evaluate(chrome,`(async()=>{const s=await(await fetch("/api/state")).json();return ${JSON.stringify(edits.map(e=>e.row*16+e.column))}.map(i=>s.map.cells[i].raw);})()`);
     assert.deepEqual(saved,edits.map(e=>e.symbol));
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),true);
@@ -1185,7 +1185,7 @@ test("Chrome：三棟訓練共用付款列、各自保存選擇、信用扣款�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"訓練付款驗收");await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     const state=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
     const initial=await state();
     const purchased=Math.floor(initial.gameTimeMs/1000)-60;
@@ -1216,9 +1216,9 @@ test("Chrome：三棟訓練共用付款列、各自保存選擇、信用扣款�
     assert.equal(await evaluate(chrome,"document.querySelector('#school-lessons button').disabled"),false);
     assert.equal(await evaluate(chrome,"document.querySelector('#classroom-lessons button').disabled"),true);
     await select("gym","credit:1");await select("classroom","credit:1");
-    await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重新整理");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","重新整理主畫面");
+    await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重新整理");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","重新整理主畫面");
     assert.deepEqual(await values(),["credit:1","credit:1","credit:1"]);
     await click(chrome,"#facility-tab-training");
     for(const [type,index,key,width] of [["school",1,"school-2",1440],["gym",2,"gym-3",768],["classroom",1,"classroom-2",375]]){
@@ -1262,7 +1262,7 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"溫泉畫面驗收");await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
     await click(chrome,'#town-map button[aria-label^="B5："]');
@@ -1278,9 +1278,9 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     assert.equal(bath.character.money,before.character.money-500);
     await viewport(chrome,768,900);await viewport(chrome,375,812);
     await chrome.send("Page.reload");
-    await until(chrome,"!document.querySelector('#onsen-active-screen')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重載");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#onsen-active-screen')?.hidden","重載續浴");
+    await until(chrome,"document.querySelector('#onsen-active-screen')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重載");
+    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+    await until(chrome,"document.querySelector('#onsen-active-screen')?.hidden===false","重載續浴");
     const reload=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
     assert.equal(reload.onsen.active.id,bath.onsen.active.id);
     assert.equal(reload.character.money,bath.character.money);
@@ -1303,7 +1303,7 @@ test("HS-03 Chrome enterprise: real additional remodel, committed response lost,
   await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
   await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
   await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"企業回執驗收");await click(chrome,"#create-submit");
-  await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+  await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
   // Controlled preconditions only: fund character and supply original buildable map.
   const db=new DatabaseSync(join(dataDir,"solo.sqlite"));
   try{
@@ -1317,9 +1317,9 @@ test("HS-03 Chrome enterprise: real additional remodel, committed response lost,
   })()`);
   const id=built.houseId;
   await chrome.send("Page.reload");
-  await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重新載入");
-  if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-  await until(chrome,"!document.querySelector('#game')?.hidden","住宅畫面已載入");
+  await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","重新載入");
+  if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+  await until(chrome,"document.querySelector('#game')?.hidden===false","住宅畫面已載入");
   await evaluate(chrome,"window.confirm=()=>true");await click(chrome,"#facility-tab-house");
   const visit='#owned-houses button[data-house-id="'+id+'"]';
   const form='#owned-houses .owned-house:has(button[data-house-id="'+id+'"]) .house-remodel-form';
@@ -1334,9 +1334,9 @@ test("HS-03 Chrome enterprise: real additional remodel, committed response lost,
   const committed=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
   assert.equal(committed.character.money,before.character.money-1000000);
   await chrome.send("Page.reload");
-  await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","交易後重新載入");
-  if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-  await until(chrome,"!document.querySelector('#game')?.hidden","重載住宅");
+  await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","交易後重新載入");
+  if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
+  await until(chrome,"document.querySelector('#game')?.hidden===false","重載住宅");
   await click(chrome,"#facility-tab-house");
   await until(chrome,"!document.querySelector('#enterprise-retry-pending')?.disabled&&Boolean(document.querySelector('#enterprise-retry-pending'))","跨頁未確認回執");
   await evaluate(chrome,`(()=>{const real=window.fetch.bind(window);window.enterpriseReplay=null;window.fetch=async(input,init)=>{const r=await real(input,init);if(String(input)==='/api/enterprise/remodel')window.enterpriseReplay={request:JSON.parse(init.body),response:await r.clone().json()};return r;};return true;})()`);
@@ -1350,5 +1350,50 @@ test("HS-03 Chrome enterprise: real additional remodel, committed response lost,
   await viewport(chrome,768,1024);
   assert.equal(await evaluate(chrome,"document.querySelector('#enterprise-visit-panel').hidden"),false);
   console.log("UI_ENTERPRISE "+JSON.stringify({widths:[1440,375,768],reloaded:true,replayed:true,charged:1000000}));
+ }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("SC-02 Chrome 家庭媒合、實際通知接受、回應遺失重送與跨帳號隔離",{timeout:120000},async()=>{
+ const workspace=mkdtempSync(join(tmpdir(),"town-chrome-family-"));let web=null,chrome=null;
+ try{
+  web=await startWeb(join(workspace,"sqlite"),"multi");chrome=await openChrome(join(workspace,"chrome"));
+  await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+  await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#auth')?.hidden===false","多人登入");
+  const seeded=await evaluate(chrome,`(async()=>{
+   const post=(path,data)=>fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+   const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+   const results=[];for(const [username,name,gender] of [["chrome_family_a","家庭甲","male"],["chrome_family_b","家庭乙","female"]]){
+    results.push((await post("register",{username,password:"chrome-family-pass"})).status);
+    results.push((await post("character",{name,gender,stats})).status);
+   }return results;
+  })()`);
+  assert.deepEqual(seeded,[200,200,200,200]);
+  const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
+  try{for(const row of db.prepare("SELECT user_id,stats_json FROM characters").all())db.prepare("UPDATE characters SET stats_json=?,money=1000000 WHERE user_id=?").run(JSON.stringify({...JSON.parse(row.stats_json),love:200}),row.user_id);}finally{db.close();}
+  await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='家庭乙'","乙登入");
+  const has=selector=>"Boolean(document.querySelector("+JSON.stringify(selector)+"))";
+  const btn=title=>'[data-family-button='+JSON.stringify(title)+']';
+  const sec=title=>'[data-family-section='+JSON.stringify(title)+']';
+  const inp=title=>'[data-family-input='+JSON.stringify(title)+']';
+  const family=async()=>{await click(chrome,"#home-family");await until(chrome,"document.querySelector('#family-status')?.textContent==='已讀取媒合所。'&&"+has(btn("登錄／更新")),"家庭已讀取");};
+  const register=async(comment)=>{await family();await fill(chrome,'#family-content '+inp("留言"),comment);await click(chrome,'#family-content '+btn("登錄／更新"));await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&"+has(btn("刪除登錄")),"媒合登錄完成");};
+  const switchTo=async(account,name)=>{await click(chrome,"#logout");await until(chrome,"document.querySelector('#auth')?.hidden===false","登出");assert.equal(await evaluate(chrome,"document.querySelector('#family-content').childElementCount"),0);await fill(chrome,'#login-form [name="username"]',account);await fill(chrome,'#login-form [name="password"]',"chrome-family-pass");await click(chrome,"#login-form button[type=submit]");await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==="+JSON.stringify(name),"帳號切換");};
+  await register("乙的資料");await switchTo("chrome_family_a","家庭甲");await register("甲的資料");
+  await until(chrome,has(sec("家庭乙")+" "+btn("寄出告白")),"乙的名冊");
+  await fill(chrome,sec("家庭乙")+" "+inp("告白內容"),"一起打網球");
+  await loseBattleResponse(chrome,"family/action");await click(chrome,sec("家庭乙")+" "+btn("寄出告白"));
+  await until(chrome,"window.hRetry?.lost&&document.querySelector('#family-retry')?.disabled===false","告白已提交但回應遺失");
+  await click(chrome,"#family-retry");await until(chrome,"document.querySelector('#family-retry')?.hidden===true","告白重送完成");await verifyBattleRetry(chrome);
+  await switchTo("chrome_family_b","家庭乙");await viewport(chrome,768,1024);
+  await click(chrome,'[data-facility="mail-panel"]');
+  await until(chrome,has('#mail-messages '+btn("接受")),"收到真正家庭通知");
+  await fill(chrome,'#mail-messages '+inp("回覆"),"同意");await click(chrome,'#mail-messages '+btn("接受"));
+  await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&"+has(sec("家庭甲（戀人）")),"接受通知建立關係");
+  await viewport(chrome,375,812);await family();
+  await until(chrome,has(sec("家庭甲（戀人）")+" "+btn("邀約")+":not(:disabled)"),"戀人約會入口");
+  await click(chrome,sec("家庭甲（戀人）")+" "+btn("邀約"));
+  await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&document.querySelector("+JSON.stringify(sec("家庭甲（戀人）"))+")?.textContent.includes('合計 5')","原版約會回憶");
+  const result=await evaluate(chrome,"(async()=>await(await fetch('/api/family/overview')).json())()");assert.equal(result.relations[0].total,5);
+  console.log("SC02_CHROME "+JSON.stringify({registration:true,typedConsent:true,retry:true,accountIsolation:true,memories:5,widths:[1440,768,375]}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
