@@ -1,12 +1,14 @@
 name: V44 family settlement and rank independent (validation only)
 on:
   push:
-    branches: ['validation/v44-family-daily-ranking-20261201']
+    branches: [validation/v44-family-daily-ranking-20261201]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
