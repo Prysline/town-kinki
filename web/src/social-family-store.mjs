@@ -5,6 +5,7 @@ import {marriageEligible,coupleExpired,dateOutcome,childRankingOutcome,independe
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
+import {sendFamilyGiftInTransaction} from "./gift-shop.mjs";
 const safe=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("無效家庭數值");return n;};
 function id(n){if(!Number.isSafeInteger(n)||n<1)throw Error("無效角色或紀錄");return n;}
 export function initFamilyTables(db){
@@ -65,17 +66,18 @@ function checkPair(db,rules,actor,target,kind){
  }else throw Error("無效關係類別");
  return rel;
 }
-export function familyInvite(db,rules,actor,{target,kind,message,requestId,now}){
- return tx(db,()=>receipt(db,actor,requestId,[target,kind,message],()=>{
+export function familyInvite(db,rules,actor,{target,kind,message,giftSourceLine=null,requestId,now}){
+ return tx(db,()=>receipt(db,actor,requestId,giftSourceLine===null?[target,kind,message]:[target,kind,message,giftSourceLine],()=>{
   safe(now);const rel=checkPair(db,rules,actor,target,kind);const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
   const row=db.prepare("INSERT INTO family_invites(sender_id,recipient_id,kind,message,created_at,relation_id) VALUES(?,?,?,?,?,?)").run(actor,target,kind,body,now,rel?.id??null);
   const inviteId=Number(row.lastInsertRowid);
-  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:target,kind,subjectId:inviteId,message:body,now});
+  const giftEventId=giftSourceLine===null?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:target,message:body,kind,inviteId,now});
+  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:target,kind,subjectId:inviteId,message:body,now,giftEventId});
   return {inviteId};
  }));
 }
-export function acceptFamilyInvite(db,rules,actor,{inviteId,message,requestId,now}){
- return tx(db,()=>receipt(db,actor,requestId,[inviteId,message],()=>{
+export function acceptFamilyInvite(db,rules,actor,{inviteId,message,giftSourceLine=null,requestId,now}){
+ return tx(db,()=>receipt(db,actor,requestId,giftSourceLine===null?[inviteId,message]:[inviteId,message,giftSourceLine],()=>{
   safe(now);const v=db.prepare("SELECT * FROM family_invites WHERE id=? AND recipient_id=?").get(id(inviteId),actor);
   if(!v||v.accepted_at!==null)throw Error("找不到本人可接受的邀請");
   requireFamilyInbox(db,actor,v.kind,v.id);
@@ -91,7 +93,9 @@ export function acceptFamilyInvite(db,rules,actor,{inviteId,message,requestId,no
    const q=db.prepare("INSERT INTO family_spouses VALUES(?,?)");q.run(actor,relationId);q.run(v.sender_id,relationId);
   }
   db.prepare("UPDATE family_invites SET accepted_at=?,reply=?,relation_id=? WHERE id=?").run(now,body,relationId,v.id);
-  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:v.sender_id,kind:v.kind+"-accepted",subjectId:v.id,message:body,now});
+  const kind=v.kind+"-accepted";
+  const giftEventId=giftSourceLine===null?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:v.sender_id,message:body,kind,inviteId:v.id,now});
+  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:v.sender_id,kind,subjectId:v.id,message:body,now,giftEventId});
   return {relationId,kind:v.kind};
  }));
 }

@@ -5,6 +5,8 @@ import {readFileSync} from "node:fs";
 import {parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/banking.mjs";
 import {initGiftTables} from "../src/gift-shop.mjs";
+import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
+import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox,deletePrivateMailboxEntry,sendPrivateMail} from "../src/private-mail.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
 import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild} from "../src/social-family-store.mjs";
@@ -15,7 +17,7 @@ const stats=Object.fromEntries(FAMILY_STATS.map(k=>[k,10000]));
 function setup(){
  const db=new DatabaseSync(":memory:");db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);CREATE TABLE characters(id INTEGER PRIMARY KEY,user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,name TEXT,gender TEXT,money INTEGER,bank INTEGER,stats_json TEXT);");
  for(let i=1;i<=7;i++){db.prepare("INSERT INTO users VALUES(?)").run(i);db.prepare("INSERT INTO characters VALUES(?,?,?,?,?,?,?)").run(i,i,"居民"+i,i%2?"male":"female",1000000,0,JSON.stringify(stats));}
- initBankTables(db);initFamilyTables(db);initGiftTables(db);initPrivateMailTables(db);initFamilyMailTables(db);
+ initBankTables(db);initFamilyTables(db);initLegacyInventoryTables(db);initLegacyItemUseTables(db);initGiftTables(db);initPrivateMailTables(db);initFamilyMailTables(db);
  for(let i=1;i<=7;i++)writeFamilyProfile(db,rules,options,i,{action:"register",input:{p1:options.p1[1]},requestId:"register_"+i,now});
  return db;
 }
@@ -148,6 +150,32 @@ test("SC-02 shared typed mailbox, actual inbox consent, pruning and atomic recei
   for(let i=0;i<50;i++)sendPrivateMail(db,7,{recipientName:"居民6",message:"普通信"+i,requestId:"plain_"+String(i).padStart(3,"0"),now:now+i+1});
   assert.equal(listMailbox(db,6).length,50);assert.equal(listMailbox(db,6).every(m=>m.type==="plain"),true);
   assert.throws(()=>acceptFamilyInvite(db,rules,6,{inviteId:pruned.inviteId,message:"同意",requestId:"mail_pruned_accept",now}),/有效家庭通知/);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("SC-02 whole attached gift shares consent mail and rolls back inventory on failed receipt",()=>{
+ const db=setup();try{
+  const f=Array(33).fill("0");f[0]="ギフト";f[1]="測試禮品";f[9]="無";f[17]="100";f[21]="4";f[22]="回";f[23]="10";f[29]="原備註";f[30]=String(Math.floor(now/1000)-100);
+  db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(1,'__web_gift__',3000000,?,?,?,?,?,?,0,?)").run(f[0],f[1],f[9],4,"回",Number(f[30]),JSON.stringify(f));
+  const args={target:2,kind:"lover",message:"一起玩",giftSourceLine:3000000,requestId:"with_gift",now};
+  assert.throws(()=>familyInvite(db,rules,3,args),/本人/);
+  db.exec("CREATE TRIGGER reject_family_gift BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>familyInvite(db,rules,1,args),/fault/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,0);
+  assert.equal(listMailbox(db,2).length,0);
+  db.exec("DROP TRIGGER reject_family_gift");
+  const sent=familyInvite(db,rules,1,args);
+  assert.equal(familyInvite(db,rules,1,args).replayed,true);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,0);
+  const received=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2").get();
+  assert.equal(received.category,"ギフト商品");assert.equal(received.durability,4);
+  const inbox=listMailbox(db,2);assert.equal(inbox.length,1);assert.equal(inbox[0].familySubjectId,sent.inviteId);
+  assert.equal(inbox[0].giftName,f[1]);assert.equal(inbox[0].quantity,4);
+  assert.equal(acceptFamilyInvite(db,rules,2,{inviteId:sent.inviteId,message:"同意",requestId:"gift_accept",now}).kind,"lover");
+  assert.equal(listMailbox(db,2).length,2);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM gift_events").get().n,1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

@@ -114,10 +114,18 @@ export function initFamilyMailTables(db){
   db.exec("CREATE TABLE IF NOT EXISTS family_mail_links(mail_id INTEGER PRIMARY KEY REFERENCES gift_mail_messages(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('lover','spouse','lover-accepted','spouse-accepted','naming')),subject_id INTEGER NOT NULL CHECK(subject_id>0));");
 }
 // Caller owns the family transaction. Reserved key contains ':' (ordinary mail cannot submit it).
-export function recordFamilyMailInTransaction(db,{senderId,recipientId,kind,subjectId,message,now,inboxOnly=false}){
+export function recordFamilyMailInTransaction(db,{senderId,recipientId,kind,subjectId,message,now,inboxOnly=false,giftEventId=null}){
   const sender=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(senderId);
   const recipient=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(recipientId);
   if(!sender||!recipient||senderId===recipientId||!Number.isSafeInteger(subjectId)||subjectId<1)throw Error("無效家庭信件");
+  if(giftEventId!==null){
+    if(inboxOnly)throw Error("無效家庭禮品信");
+    const rows=db.prepare("SELECT id,user_id,direction FROM gift_mail_messages WHERE event_id=?").all(giftEventId);
+    if(rows.length!==2||!rows.some(r=>r.user_id===senderId&&r.direction==="sent")||!rows.some(r=>r.user_id===recipientId&&r.direction==="inbox"))throw Error("家庭禮品信不一致");
+    const add=db.prepare("INSERT INTO family_mail_links VALUES(?,?,?)");
+    for(const row of rows)add.run(row.id,kind,subjectId);
+    return;
+  }
   const ev=db.prepare("INSERT INTO private_mail_events(user_id,request_id,recipient_user_id,recipient_name,message,created_at) VALUES(?,?,?,?,?,?)").run(senderId,"family:"+kind+":"+subjectId,recipientId,recipient.name,message,now);
   const insert=db.prepare("INSERT INTO gift_mail_messages(user_id,event_id,private_event_id,direction,other_name,message,gift_name,quantity,created_at) VALUES(?,NULL,?,?,?,?,NULL,NULL,?)");
   const link=db.prepare("INSERT INTO family_mail_links VALUES(?,?,?)");

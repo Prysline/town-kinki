@@ -258,7 +258,9 @@ export function sendGift(db,userId,{
   if(!recipient)throw new Error("找不到指定的收件角色");
   if(recipient.user_id===userId)throw new Error("不能將禮品寄給自己");
   if(!Number.isSafeInteger(quantity)||quantity<=0)throw new Error("寄送份數必須大於 0");
-  return transact(db,userId,requestId,now,"send",sourceLine,quantity,recipient.user_id,()=>{
+  return transact(db,userId,requestId,now,"send",sourceLine,quantity,recipient.user_id,()=>transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now),mailBody);
+}
+function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
     const sender=db.prepare("SELECT name FROM characters WHERE user_id=?").get(userId);
     if(!sender)throw new Error("請先建立角色");
     const row=sourceRow(db,userId,sourceLine);
@@ -291,7 +293,25 @@ export function sendGift(db,userId,{
     }
     addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now);
     return {giftSourceLine,name:row.original_name,fee:0,recipientName:recipient.name};
-  },mailBody);
+
+}
+// kekkon.cgi::gift_souhu_syori2 sends the whole selected normal gift, not a
+// client-specified quantity. Caller owns the consent transaction/receipt.
+export function sendFamilyGiftInTransaction(db,userId,{sourceLine,recipientId,message,kind,inviteId,now}){
+  if(!Number.isSafeInteger(sourceLine)||sourceLine<1||!Number.isSafeInteger(inviteId)||inviteId<1||
+     !["lover","spouse","lover-accepted","spouse-accepted"].includes(kind))
+    throw Error("無效家庭禮品");
+  const recipient=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(recipientId);
+  if(!recipient||recipientId===userId)throw Error("無效家庭收件人");
+  const row=sourceRow(db,userId,sourceLine);
+  rawFields(row);
+  const quantity=rest(row,now);
+  if(!Number.isSafeInteger(quantity)||quantity<=0)throw Error("禮品已過期或耐久不足");
+  const result=transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now);
+  const event=db.prepare("INSERT INTO gift_events(user_id,request_id,action,source_line,quantity,recipient_user_id,result_source_line,fee,name,created_at,message) VALUES(?,?,'send',?,?,?,?,0,?,?,?)").run(userId,"family:"+kind+":"+inviteId,sourceLine,quantity,recipientId,result.giftSourceLine,result.name,now,message);
+  const eventId=Number(event.lastInsertRowid);
+  recordGiftMail(db,eventId,db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(userId),recipient,result.name,quantity,message,now);
+  return eventId;
 }
 export function listGiftMail(db,userId,limit=GIFT_MAIL_LIMIT){
   if(!Number.isSafeInteger(userId)||userId<1)throw new Error("無效的收件角色帳號");
