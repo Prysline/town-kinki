@@ -11,7 +11,8 @@ import {parseResaleRules} from "../src/enterprise-resale-source.mjs";
 import {initLegacyInventoryTables,listLegacyInventoryItems} from "../src/legacy-inventory.mjs";
 import {initGiftTables,listGiftSources,convertToGift} from "../src/gift-shop.mjs";
 import {initRecycleTables,listRecycleSellable} from "../src/recycle.mjs";
-import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {initLegacyItemUseTables,supportsLegacyItemUse} from "../src/legacy-item-use.mjs";
+import {retailItemDetails} from "../src/retail.mjs";
 import {initWholesaleTables} from "../src/wholesale.mjs";
 import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale,manufacturingOverview,previewManufacturing,produceManufacturing} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
@@ -346,5 +347,30 @@ test("HS-03 resale received gift and ordinary item origins, credit exact debit, 
   const row=db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(recovered.itemId);
   assert.equal(row.category,"ギフト商品");assert.equal(JSON.parse(row.raw_fields_json)[29],"備考。");
   assert.equal(recovered.cashDebit,0);
+ }finally{db.close();}
+});
+
+test("HS-03 resale price change preserves exact original item effect price provenance, including repeated transfer",()=>{
+ const db=setup();try{
+  initLegacyInventoryTables(db);initLegacyItemUseTables(db);
+  const h=build(db,"resale",1,"resale_provenance_build");
+  const rr=parseResaleRules(src("basic.cgi"),src("mothimonohanbai.cgi"),src("town_ini.cgi"));
+  const raw=src("dat_dir/syouhin.cgi").split(/\r?\n/).map(l=>l.split("<>")).find(f=>f[0]==="薬"&&f[1]==="ランダム品").slice(0,33);
+  raw[30]=String(Math.floor(now/1000)-120);raw[31]="100";
+  const id=Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(1,'__web_retail__',6200001,?,?,?,?,?,?,0,?)").run(raw[0],raw[1],raw[9],Number(raw[21]),raw[22],Number(raw[30]),JSON.stringify(raw)).lastInsertRowid);
+  const run=(uid,args,time=now)=>mutateResale(db,rr,uid,{houseId:h.houseId,now:time,today,...args});
+  const listing=run(1,{action:"list",itemId:id,price:12345,requestId:"resale_prov_list"});
+  const bought=run(1,{action:"buy",listingId:listing.listingId,requestId:"resale_prov_retrieve"});
+  const row=db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(bought.itemId);
+  assert.equal(row.resale_source_price,2000000);
+  assert.equal(JSON.parse(row.raw_fields_json)[17],"12345");
+  assert.equal(supportsLegacyItemUse(JSON.parse(row.raw_fields_json)),false);
+  assert.equal(listLegacyInventoryItems(db,1,50,retailItemDetails,now).find(x=>x.sourceLine===bought.sourceLine).details.randomizedEffects,true);
+  const listedAgain=run(1,{action:"list",itemId:bought.itemId,price:54321,requestId:"resale_prov_list2"},now+60000);
+  const buyAgain=run(2,{action:"buy",listingId:listedAgain.listingId,requestId:"resale_prov_buy2"},now+60000);
+  const next=db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(buyAgain.itemId);
+  assert.equal(next.resale_source_price,2000000);
+  assert.equal(JSON.parse(next.raw_fields_json)[17],"54321");
+  assert.equal(listLegacyInventoryItems(db,2,50,retailItemDetails,now+60000).find(x=>x.sourceLine===buyAgain.sourceLine).details.randomizedEffects,true);
  }finally{db.close();}
 });

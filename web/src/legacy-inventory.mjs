@@ -112,6 +112,8 @@ export function initLegacyInventoryTables(db) {
     "UNIQUE(user_id,source_line));",
     "CREATE INDEX IF NOT EXISTS legacy_inventory_items_user_idx ON legacy_inventory_items(user_id,id);"
   ].join("\n"));
+  if(!db.prepare("PRAGMA table_info(legacy_inventory_items)").all().some(c=>c.name==="resale_source_price"))
+    db.exec("ALTER TABLE legacy_inventory_items ADD COLUMN resale_source_price INTEGER");
 }
 export function importLegacyInventory(db,parsed,{originalId,sourceFile,now=Date.now()}={}){
   validId(originalId);
@@ -197,7 +199,7 @@ export function listLegacyInventoryItems(db,userId,limit=50,toDetails=null,now=D
         if(Array.isArray(rawFields)&&rawFields.length===33&&
            rawFields[0]===x.category&&rawFields[1]===x.original_name)
           details=toDetails({rawFields,effect:rawFields[9],
-            category:x.category,name:x.original_name,durabilityUnit:x.durability_unit});
+            category:x.category,name:x.original_name,durabilityUnit:x.durability_unit,originalId:x.original_id,resaleSourcePrice:x.resale_source_price});
       }catch{ /* 歷史來源欄位無法辨識時，仍顯示名稱與耐久；不虛構效果。 */ }
     }
     return {

@@ -25,6 +25,8 @@ export function initEnterpriseTables(db){
  "CREATE TABLE IF NOT EXISTS enterprise_income_days(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,day TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(owner_user_id,day));",
  "CREATE TABLE IF NOT EXISTS enterprise_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));"
  ].join("\n"));
+ if(!db.prepare("PRAGMA table_info(enterprise_resale_items)").all().some(c=>c.name==="source_price"))
+  db.exec("ALTER TABLE enterprise_resale_items ADD COLUMN source_price INTEGER");
 }
 function tx(db,fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r;}catch(e){db.exec("ROLLBACK");throw e;}}
 function character(db,id){const c=db.prepare("SELECT * FROM characters WHERE user_id=?").get(id);if(!c)throw Error("請先建立角色");return c;}
@@ -279,7 +281,7 @@ function resaleSource(row,now,rules,price=0,storage=false){
  const last=row.last_used_at_ms??(row.last_used_at??0)*1000;
  safe(last);
  result.fields[26]=String(Math.floor(last/1000));
- return {...result,lastUsedAtMs:last};
+ return {...result,lastUsedAtMs:last,sourcePrice:row.original_id==="__web_resale__"?row.resale_source_price??null:safe(Number(f[17]))};
 }
 export function resaleOverview(db,rules,userId,houseId,now){
  const {owner}=resaleVisit(db,userId,houseId),isOwner=userId===owner;
@@ -301,7 +303,7 @@ export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listing
    if(db.prepare("SELECT COUNT(*) n FROM enterprise_resale_items WHERE owner_user_id=? AND status='active'").get(owner).n>=rules.listingLimit)throw Error("販賣及倉庫已達上限");
    const row=heldInventoryRows(db,userId,now).find(x=>x.id===itemId);
    const q=resaleSource(row,now,rules,price,action==="store");
-   const put=db.prepare("INSERT INTO enterprise_resale_items(owner_user_id,raw_fields_json,storage,listed_at,last_used_at_ms,origin,status) VALUES(?,?,?,?,?,?,'active')").run(owner,JSON.stringify(q.fields),q.storage?1:0,now,q.lastUsedAtMs,row.original_id);
+   const put=db.prepare("INSERT INTO enterprise_resale_items(owner_user_id,raw_fields_json,storage,listed_at,last_used_at_ms,origin,status,source_price) VALUES(?,?,?,?,?,?,'active',?)").run(owner,JSON.stringify(q.fields),q.storage?1:0,now,q.lastUsedAtMs,row.original_id,q.sourcePrice);
    if(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=?").run(userId,itemId).changes!==1)throw Error("物品已不存在");
    return {listingId:Number(put.lastInsertRowid),price:q.price,storage:q.storage};
   }
@@ -332,7 +334,7 @@ export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listing
   const seq=db.prepare("SELECT seq FROM sqlite_sequence WHERE name='legacy_inventory_items'").get()?.seq??0;
   const max=db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
   const line=safe(Math.max(max+1,8000000+seq+1));
-  const result=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(userId,"__web_resale__",line,f[0],f[1],f[9],safe(Number(f[21])),f[22],Number(f[30]),Number(f[26]),JSON.stringify(f));
+  const result=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json,resale_source_price) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(userId,"__web_resale__",line,f[0],f[1],f[9],safe(Number(f[21])),f[22],Number(f[30]),Number(f[26]),JSON.stringify(f),item.source_price);
   if(item.last_used_at_ms>0)db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,?,?)").run(userId,line,Number(f[21]),item.last_used_at_ms);
   if(db.prepare("UPDATE enterprise_resale_items SET status='transferred' WHERE id=? AND status='active'").run(listingId).changes!==1)throw Error("商品已被領取");
   refreshBankTaxSnapshot(db,userId,today);

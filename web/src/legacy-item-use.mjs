@@ -88,10 +88,18 @@ const VERIFIED_RECLASSIFIED_FOODS=new Map([
     body:"0",brain:"0",bonuses:[0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0]
   }]
 ]);
+// A resale may change field 17 (the displayed shop price). Keep the verified
+// source price in a separate server-written column; do not weaken the checks
+// for arbitrary imported, fabricated or other ordinary item rows.
+function sourcePriceMatches(row,raw,price){
+ return raw[17]===price||(row.original_id==="__web_resale__"&&
+  Number.isSafeInteger(row.resale_source_price)&&row.resale_source_price===Number(price)&&
+  /^\d+$/.test(raw[17])&&Number.isSafeInteger(Number(raw[17])));
+}
 function isVerifiedReclassifiedFood(row,raw){
   const source=VERIFIED_RECLASSIFIED_FOODS.get(row.category+"\t"+row.original_name);
   return Boolean(source&&raw[9]===source.marker&&raw[22]==="回"&&
-    raw[17]===source.price&&raw[23]===source.interval&&
+    sourcePriceMatches(row,raw,source.price)&&raw[23]===source.interval&&
     raw[24]===source.stock&&raw[25]===source.calories&&
     raw[27]===source.body&&raw[28]===source.brain&&
     STATS_INDEX.every((index,i)=>raw[index]===String(source.bonuses[i])));
@@ -126,7 +134,7 @@ const VERIFIED_EDGE_ITEMS=new Map([
 function isVerifiedEdgeItem(row,raw){
   const item=VERIFIED_EDGE_ITEMS.get(row.category+"\t"+row.original_name);
   return Boolean(item&&
-    raw[9]===item.effect&&raw[17]===item.price&&raw[22]===item.unit&&
+    raw[9]===item.effect&&sourcePriceMatches(row,raw,item.price)&&raw[22]===item.unit&&
     raw[23]===item.interval&&raw[24]===item.stock&&
     raw[25]===item.calories&&raw[27]===item.body&&
     raw[28]===item.brain&&raw[29]===item.comment&&
@@ -138,7 +146,7 @@ const ID_RE=/^[a-zA-Z0-9_-]{8,80}$/;
 // 只接受 syouhin.cgi 真實「薬」商品的固定效果欄；已購物品的耐久、購買日及單價可改動。
 function isVerifiedRandomItem(row,raw){
   return row.category==="薬"&&row.original_name==="ランダム品"&&
-    raw[9]==="無"&&raw[17]==="2000000"&&raw[22]==="回"&&
+    raw[9]==="無"&&sourcePriceMatches(row,raw,"2000000")&&raw[22]==="回"&&
     raw[23]==="3"&&raw[25]==="0"&&
     raw[27]==="0"&&raw[28]==="0"&&raw[29]==="ランダム品"&&
     STATS_INDEX.every(index=>raw[index]==="10");
@@ -245,7 +253,7 @@ function parseArchivedItem(row){
     durabilityUnit:unit,purchasedAt,expiresAt,food,randomBonuses:verifiedRandom};
 }
 // 供商店在「購入前」顯示目前 Web 是否支援直接使用；使用與否仍由正式交易驗證。
-export function supportsLegacyItemUse(rawFields){
+export function supportsLegacyItemUse(rawFields,{originalId,resaleSourcePrice}={}){
   if(!Array.isArray(rawFields)||rawFields.length!==33)return false;
   try {
     // 原版商品目錄尚未買入，購入時間為 0；這裡只預檢「買入後能否操作」。
@@ -255,7 +263,7 @@ export function supportsLegacyItemUse(rawFields){
     // 並非購入時間。預覽只檢查可否支援，購入時會由買賣邏輯覆寫為真實時間。
     if(preview[22]==="日")preview[30]="1";
     return Boolean(parseArchivedItem({
-      category:preview[0],original_name:preview[1],
+      category:preview[0],original_name:preview[1],original_id:originalId,resale_source_price:resaleSourcePrice,
       durability:Number(preview[21]),durability_unit:preview[22],
       purchased_at:Number(preview[30]),
       raw_fields_json:JSON.stringify(preview)
