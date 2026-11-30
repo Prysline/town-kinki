@@ -269,9 +269,10 @@ function resaleVisit(db,userId,houseId){
  return {h,c,owner:h.owner_user_id};
 }
 function resaleSource(row,now,rules,price=0,storage=false){
- if(!row||!resaleOrigins.has(row.original_id)||["ギフト","ギフト商品","MB"].includes(row.category)||row.original_name==="健康保険")
+ if(!row||!resaleOrigins.has(row.original_id)||["ギフト","MB","乗り物","武器","防具","魔法","御守","魚","幻の魚","餌"].includes(row.category)||["健康保険","クーポン"].includes(row.original_name))
   throw Error("此物品來源或特殊狀態尚未接通販賣");
  const f=JSON.parse(row.raw_fields_json);
+ if(f[29]?.includes("※移動手段です。"))throw Error("載具來源回執尚未接通販賣");
  if(f[0]!==row.category||f[1]!==row.original_name||f[9]!==row.effect||f[21]!==String(row.durability)||f[22]!==row.durability_unit||Number(f[30])!==row.purchased_at)
   throw Error("物品持有資料與原版欄位不一致");
  const result=prepareResaleFields(rules,f,{remaining:inventoryLife(row,now).remaining,nowSeconds:Math.floor(now/1000),price,storage});
@@ -308,7 +309,10 @@ export function mutateResale(db,rules,userId,{houseId,action,itemId=null,listing
   const item=db.prepare("SELECT * FROM enterprise_resale_items WHERE owner_user_id=? AND id=? AND status='active'").get(owner,listingId);
   if(!item||(!isOwner&&item.storage))throw Error("找不到可購入的販賣商品");
   const f=JSON.parse(item.raw_fields_json),quote=quoteResalePurchase({price:Number(f[17]),owner:isOwner,storage:Boolean(item.storage),payment});
-  if(inventorySlotUsage(db,userId,now).general.used>=rules.inventoryLimit)throw Error("一般持有物已達上限");
+  const capacity=inventorySlotUsage(db,userId,now);
+  if(f[0]==="ギフト商品"){
+   if(capacity.receivedGift.used>=rules.receivedGiftLimit)throw Error("已收禮品已達上限");
+  }else if(capacity.general.used>=rules.inventoryLimit)throw Error("一般持有物已達上限");
   settleActorBankInterestInTransaction(db,userId,today,now);
   if(!isOwner&&payment==="credit")requireClassroomCreditCard(db,userId,cardSourceLine,now);
   const buyer=character(db,userId),seller=character(db,owner);

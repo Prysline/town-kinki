@@ -34,7 +34,7 @@ test("HS-04 manufacturing original Perl confirmed arithmetic and three incorrect
 });
 test("HS-03 resale original source limits, duration and price field, actual Perl double charge",()=>{
  const source=src("mothimonohanbai.cgi"),rules=parseResaleRules(src("basic.cgi"),source,src("town_ini.cgi"));
- assert.deepEqual(rules,{waitSeconds:60,valueCap:100000000,listingLimit:25,inventoryLimit:25});
+ assert.deepEqual(rules,{waitSeconds:60,valueCap:100000000,listingLimit:25,inventoryLimit:25,receivedGiftLimit:10});
  const fields=Array(33).fill("0");fields[0]="書籍";fields[1]="本";fields[9]="無";fields[17]="1000";fields[21]="10";fields[22]="回";fields[30]="1000";fields[31]="500";
  assert.throws(()=>prepareResaleFields(rules,fields,{remaining:5,nowSeconds:1059}),/間隔/);
  const listing=prepareResaleFields(rules,fields,{remaining:5,nowSeconds:1060,price:2000,storage:true});

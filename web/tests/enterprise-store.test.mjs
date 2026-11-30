@@ -8,7 +8,9 @@ import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs
 import {initBankTables,setBankActorDailyHook,settleBankInterest,settleBankInterestInTransaction} from "../src/banking.mjs";
 import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
 import {parseResaleRules} from "../src/enterprise-resale-source.mjs";
-import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
+import {initLegacyInventoryTables,listLegacyInventoryItems} from "../src/legacy-inventory.mjs";
+import {initGiftTables,listGiftSources,convertToGift} from "../src/gift-shop.mjs";
+import {initRecycleTables,listRecycleSellable} from "../src/recycle.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {initWholesaleTables} from "../src/wholesale.mjs";
 import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale,manufacturingOverview,previewManufacturing,produceManufacturing} from "../src/enterprise-store.mjs";
@@ -292,5 +294,57 @@ test("HS-04 production persistence: source stock above 100, daily, receipt, roll
   assert.throws(()=>produceManufacturing(db,1,{...args,requestId:"manufacture_again"}),/本日/);
   assert.equal(manufacturingOverview(db,1,h.houseId,today).canProduce,false);
   assert.equal(manufacturingOverview(db,1,h.houseId,"2026-11-29").nextSequence,2);
+ }finally{db.close();}
+});
+
+test("HS-03 resale received gift and ordinary item origins, credit exact debit, owner card check, private warehouse lifecycle",()=>{
+ const db=setup();try{
+  initLegacyInventoryTables(db);initLegacyItemUseTables(db);initGiftTables(db);initRecycleTables(db);
+  const h=build(db,"resale",1,"resale_special_build");
+  const rr=parseResaleRules(src("basic.cgi"),src("mothimonohanbai.cgi"),src("town_ini.cgi"));
+  const put=(id,line,{name="書本",category="書籍",effect="無",unit="回",days=10,elapsed=120,note="備考",origin="__web_store__"}={})=>{
+   const f=Array(33).fill("0");
+   f[0]=category;f[1]=name;f[9]=effect;f[17]="1000";f[21]=String(days);f[22]=unit;f[23]="10";f[29]=note;f[30]=String(Math.floor(now/1000)-elapsed);f[31]="100";
+   return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id,origin,line,f[0],f[1],f[9],days,unit,Number(f[30]),0,JSON.stringify(f)).lastInsertRowid);
+  };
+  const normal=put(1,6100001),received=put(1,6100002,{name:"禮物",category:"ギフト商品",origin:"__web_gift__",note:"備考。贈り物です。"});
+  const outgoing=put(1,6100003,{name:"未寄",category:"ギフト"});
+  const car=put(1,6100004,{name:"自転車",category:"乗り物",note:"※移動手段です。",origin:"__web_retail__"});
+  const insured=put(1,6100005,{name:"健康保険",category:"日用品",unit:"日",elapsed:86400});
+  const coupon=put(1,6100006,{name:"クーポン"});
+  const otherCard=put(3,6100007,{name:"クレジットカード",category:"日用品",effect:"クレジット",unit:"日"});
+  put(2,6100008,{name:"クレジットカード",category:"日用品",effect:"クレジット",unit:"日"});
+  put(2,6100009,{name:"金卡",category:"日用品",effect:"クレジット",unit:"日",days:1,elapsed:86400});
+  const run=(id,args,houseId=h.houseId,time=now)=>mutateResale(db,rr,id,{houseId,now:time,today,...args});
+  const sources=resaleOverview(db,rr,1,h.houseId,now).sources;
+  assert.deepEqual(sources.map(x=>x.itemId),[normal,received]);
+  for(const itemId of [outgoing,car,insured,coupon])assert.throws(()=>run(1,{action:"list",itemId,requestId:"resale_special_"+itemId}),/尚未接通/);
+  const listing=run(1,{action:"list",itemId:normal,price:3000,requestId:"resale_card_listing"});
+  const stored=run(1,{action:"store",itemId:received,requestId:"resale_gift_storage"});
+  const cash=id=>db.prepare("SELECT money FROM characters WHERE user_id=?").get(id).money;
+  const bank=id=>db.prepare("SELECT bank FROM characters WHERE user_id=?").get(id).bank;
+  const b=cash(2),bb=bank(2),sb=bank(1);
+  const args={action:"buy",listingId:listing.listingId,payment:"credit"};
+  for(const cardSourceLine of [6100007,6100009,999])assert.throws(()=>run(2,{...args,cardSourceLine,requestId:"resale_card_no_"+cardSourceLine}),/信用卡/);
+  assert.equal(cash(2),b);assert.equal(bank(2),bb);assert.equal(bank(1),sb);
+  const good={...args,cardSourceLine:6100008,requestId:"resale_card_yes"};
+  const bought=run(2,good);assert.equal(bought.bankDebit,3000);assert.equal(bought.cashDebit,0);
+  assert.equal(cash(2),b);assert.equal(bank(2),bb-3000);assert.equal(bank(1),sb+3000);
+  assert.equal(run(2,good).replayed,true);assert.equal(bank(2),bb-3000);
+  const held=listLegacyInventoryItems(db,2,50,null,now).find(x=>x.sourceLine===bought.sourceLine);
+  assert.equal(held.readOnly,false);assert.equal(held.origin,"resale");
+  assert.ok(listGiftSources(db,2,now).some(x=>x.sourceLine===bought.sourceLine&&x.canConvert));
+  assert.ok(listRecycleSellable(db,2,now).some(x=>x.sourceLine===bought.sourceLine));
+  const converted=convertToGift(db,2,{sourceLine:bought.sourceLine,quantity:0,requestId:"resale_convert_gift",now,hasBuilding:()=>true});
+  assert.equal(converted.giftSourceLine,bought.sourceLine);
+  sellHouse(db,catalog,1,h.houseId,now+1);
+  const rebuilt=build(db,"resale",1,"resale_rebuild");
+  assert.notEqual(h.houseId,rebuilt.houseId);
+  assert.equal(resaleOverview(db,rr,1,rebuilt.houseId,now).items.length,1);
+  assert.equal(resaleOverview(db,rr,2,rebuilt.houseId,now).items.length,0);
+  const recovered=run(1,{action:"buy",listingId:stored.listingId,requestId:"resale_recover_gift"},rebuilt.houseId);
+  const row=db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(recovered.itemId);
+  assert.equal(row.category,"ギフト商品");assert.equal(JSON.parse(row.raw_fields_json)[29],"備考。");
+  assert.equal(recovered.cashDebit,0);
  }finally{db.close();}
 });

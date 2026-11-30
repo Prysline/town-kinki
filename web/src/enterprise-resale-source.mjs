@@ -2,7 +2,7 @@
 const nat=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("販賣數值超出安全整數範圍");return n;};
 export function parseResaleRules(basic,source,town){
  const read=(s,key)=>{const m=s.match(new RegExp("\\$"+key+"\\s*=\\s*['\"]?(\\d+)['\"]?\\s*;"));if(!m)throw Error("找不到原版販賣設定 "+key);return nat(Number(m[1]));};
- return Object.freeze({waitSeconds:read(basic,"uritobasi_kisei"),valueCap:read(basic,"uritobasi_jyougen"),listingLimit:read(source,"mothi_jougen"),inventoryLimit:read(town,"syoyuu_gendosuu")});
+ return Object.freeze({waitSeconds:read(basic,"uritobasi_kisei"),valueCap:read(basic,"uritobasi_jyougen"),listingLimit:read(source,"mothi_jougen"),inventoryLimit:read(town,"syoyuu_gendosuu"),receivedGiftLimit:read(town,"gift_gendo")});
 }
 export function prepareResaleFields(rules,fields,{remaining,nowSeconds,price=0,storage=false}){
  if(!Array.isArray(fields)||fields.length!==33||fields.some(f=>typeof f!=="string")||!fields[0]||!fields[1]||!["回","日"].includes(fields[22]))throw Error("原版持有物欄位不正確");
