@@ -998,6 +998,8 @@ test("第65階段：真實百貨車輛顯示來源與耐久，仍使用原安全
 });
 
 test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒絕虛構漁獲",()=>{
+  const view=readFileSync(new URL("../public/modules/fishing-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes('renderFishingView({state,el,text,money,displayRetailItemName,submitFishingAction})'));
   for(const key of ["釣り","販売1"])
     assert.deepEqual(townCellAction(describeTile(key)),{
       kind:"facility",panelId:"fishing-panel"
@@ -1011,15 +1013,15 @@ test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒�
   assert.match(html,/int\(rand\(3\)\)/);
   assert.match(script,/function renderFishing\(\)/);
   assert.match(script,/renderFishing\(\);/);
-  assert.match(script,/state\.fishing\?\?/);
-  assert.match(script,/submitFishingAction\("bait\/buy"/);
-  assert.match(script,/submitFishingAction\("cast"/);
-  assert.match(script,/submitFishingAction\("sell"/);
+  assert.match(view,/state\.fishing\?\?/);
+  assert.match(view,/submitFishingAction\("bait\/buy"/);
+  assert.match(view,/submitFishingAction\("cast"/);
+  assert.match(view,/submitFishingAction\("sell"/);
   assert.match(script,/await api\("fishing\/"\+actionName,data\)/);
   assert.match(script,/crypto\.randomUUID\(\)/);
-  assert.match(script,/button\.disabled|buy\.disabled=!canBuy/);
+  assert.match(view,/button\.disabled|buy\.disabled=!canBuy/);
   assert.match(script,/item\.origin==="fishing"/);
-  assert.doesNotMatch(script,/innerHTML\s*=\s*item\.name/);
+  assert.doesNotMatch(view,/innerHTML\s*=\s*item\.name/);
 });
 
 test("IT-02 本人優惠券與一般類別合法載具在背包可進入公路，其他物品不冒充載具",()=>{
