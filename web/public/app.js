@@ -1100,6 +1100,7 @@ function renderHouses() {
     const visit = document.createElement("button");
     visit.type = "button";
     visit.className = "secondary";
+    visit.dataset.houseId=String(house.id);
     visit.textContent = "進入室內／設定";
     visit.addEventListener("click", () => openRoom(house.id));
     const renameForm = document.createElement("form");

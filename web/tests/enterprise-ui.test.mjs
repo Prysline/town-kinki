@@ -25,3 +25,12 @@ test("HS-03/04 resale and manufacture UI use the dedicated runtime endpoints",()
  assert.match(app,/\["operation","corporation","resale"\]\.includes\(kind\)/);
  for(const token of ["enterprise/resale","enterprise/manufacture","action:\"preview\"","action:\"produce\"","makePending"])assert.ok(mod.includes(token));
 });
+
+test("enterprise retry is stable per server account scope and persists before dispatch",()=>{
+ const mod=src("modules/enterprise.js");
+ assert.match(mod,/enterpriseReceiptScope/);
+ assert.match(mod,/sessionStorage\.setItem\(storageKey\(actor\)/);
+ assert.match(mod,/pending\.set\(key,id\);savePending\(actor\)/);
+ assert.match(mod,/enterprise-retry-pending/);
+ assert.match(mod,/pending\.size&&!pending\.has\(key\)/);
+});

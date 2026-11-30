@@ -555,6 +555,7 @@ function snapshot(user) {
     houseEvents: updated ? listHouseEvents(db, user.id) : [],
     houseRemodelEvents: updated ? listHouseRemodelEvents(db, user.id) : [],
     townHouses,
+    enterpriseReceiptScope:updated?createHash("sha256").update(JSON.stringify([MODE,user.id,user.created_at,user.password_salt])).digest("hex"):null,
     enterpriseCatalog:updated?{kinds:EXTRA_KINDS,appearanceMultiplier:enterpriseRules.appearanceMultiplier,extraWan:enterpriseRules.extraWan,maxBuildings:enterpriseRules.maxBuildings}:null,
     roomTypes: updated ? ROOM_TYPES : [],
     houseCatalog: updated ? publicHouseCatalog(houseCatalog, updated.townId, ownedHouses.length) : null,

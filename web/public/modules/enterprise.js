@@ -14,8 +14,31 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
  const button=label=>{const n=node("button",label);n.type="button";return n;};
  let busy=false,view=null,scope=null,makeView=null,makePending=null;
  const pending=new Map();
- function identity(){const s=getState();return JSON.stringify([s?.mode,s?.user?.username,s?.character?.name]);}
- function checkScope(){const next=identity();if(scope!==next){pending.clear();view=null;makeView=null;makePending=null;scope=next;}}
+ const routes=new Set(["enterprise/build","enterprise/remodel","enterprise/action","enterprise/resale","enterprise/manufacture"]);
+ const storageKey=actor=>"town-enterprise-receipt-v1:"+actor;
+ function identity(){return getState()?.enterpriseReceiptScope??null;}
+ function checkScope(){
+  const next=identity();
+  if(scope===next)return;
+  pending.clear();view=null;makeView=null;makePending=null;scope=next;
+  if(!scope)return;
+  try{
+   const entry=JSON.parse(sessionStorage.getItem(storageKey(scope))??"null");
+   if(entry&&routes.has(entry.path)&&entry.data&&typeof entry.data==="object"&&!Array.isArray(entry.data)&&
+      /^[A-Za-z0-9_-]{8,96}$/.test(entry.id)){
+    pending.set(JSON.stringify([entry.path,entry.data]),entry.id);
+   }
+  }catch{}
+ }
+ function savePending(actor){
+  if(!actor)return;
+  try{
+   const entry=pending.entries().next().value;
+   if(!entry){sessionStorage.removeItem(storageKey(actor));return;}
+   const [path,data]=JSON.parse(entry[0]);
+   sessionStorage.setItem(storageKey(actor),JSON.stringify({path,data,id:entry[1]}));
+  }catch{}
+ }
  function close(){view=null;makeView=null;el("enterprise-visit-panel").hidden=true;}
  function paymentOptions(){
   return [["cash","現金"],...(getState()?.classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,c.name+"（本人信用卡）"])];
@@ -24,14 +47,18 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
  async function mutate(path,data){
   checkScope();
   const actor=scope,key=JSON.stringify([path,data]);
-  let id=pending.get(key);if(!id){id=crypto.randomUUID();pending.set(key,id);}
+  if(!actor||!routes.has(path))throw Error("企業操作缺少有效角色");
+  if(pending.size&&!pending.has(key))throw Error("請先確認上一筆未完成的企業交易");
+  let id=pending.get(key);if(!id){id=crypto.randomUUID();pending.set(key,id);savePending(actor);}
   try{
    const next=await api(path,{...data,requestId:id});
    if(identity()!==actor)throw Error("登入狀態已變更，請重新查詢");
-   pending.delete(key);setState(next);render();return next.enterpriseResult;
+   pending.delete(key);savePending(actor);setState(next);render();return next.enterpriseResult;
   }catch(e){
-   if(e.status>=400&&e.status<500)pending.delete(key);
-   else notify("尚未確認交易結果；請以相同選項重送確認。",true);
+   // 400 comes from enterprise transaction rejection (rollback, or invalid
+   // request). Authentication/bathing/transport errors do not resolve a receipt.
+   if(identity()===actor&&e.status===400){pending.delete(key);savePending(actor);}
+   else notify("尚未確認交易結果；請回住宅頁重送原請求。",true);
    throw e;
   }
  }
@@ -39,8 +66,24 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   checkScope();
   const root=el("enterprise-build-panel"),s=getState(),rules=s?.enterpriseCatalog,catalog=s?.houseCatalog;
   const oldKind=root.querySelector("select[name=kind]")?.value,oldImage=root.querySelector("select[name=image]")?.value,oldPayment=root.querySelector("select[name=payment]")?.value;
-  root.replaceChildren();root.hidden=!rules||!catalog||!s.houses?.length;
+  root.replaceChildren();root.hidden=!rules||!catalog||(!s.houses?.length&&!pending.size);
   if(root.hidden)return;
+  if(pending.size){
+   const [key]=pending.keys(),[path,data]=JSON.parse(key);
+   const resume=button("重送未確認的企業交易");resume.id="enterprise-retry-pending";resume.disabled=busy;
+   const label=path+" / "+(data.action??data.kind??"");
+   root.append(node("p","尚有未確認交易："+label+"。重送沿用原識別碼及原參數，不建立另一筆交易。"),resume);
+   resume.addEventListener("click",async()=>{
+    if(busy)return;
+    busy=true;resume.disabled=true;
+    try{
+     const result=await mutate(path,data);makePending=null;
+     notify(result.replayed?"已確認先前交易完成，未重複執行。":"已確認原企業交易完成。");
+     if(view)await loadView(view.houseId,view.kind);
+    }catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
+   });
+   return;
+  }
   root.append(node("h3","追加建物"),node("p","每種類一棟；外觀價格依原版倍率，股份有限公司及持有物販賣店另需通過基本能力審查。"));
   const available=rules.kinds.filter(k=>!s.houses.some(h=>h.kind===k));
   if(s.houses.length>=rules.maxBuildings||!available.length){root.append(node("p","已達追加建物上限。"));return;}
@@ -92,11 +135,12 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
  async function open(houseId,kind){
   checkScope();if(busy)return;closeRoom();
   busy=true;
-  try{if(kind!=="resale")await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId,kind);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
+  try{if(kind!=="resale"&&!pending.size)await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId,kind);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
   catch(e){notify(e.message,true);}finally{busy=false;render();renderVisit();}
  }
  async function operate(data){
   if(busy||!view)return;
+  if(pending.size){notify("請先在住宅頁確認未完成交易。",true);return;}
   const {houseId,kind}=view;busy=true;renderVisit();
   try{
    const result=await mutate(kind==="resale"?"enterprise/resale":"enterprise/action",{houseId,...data});await loadView(houseId,kind);
@@ -109,7 +153,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   panel.hidden=false;body.replaceChildren();el("enterprise-visit-title").textContent=enterpriseLabels[view.kind];
   if(view.kind==="resale"){renderResale(body);return;}
   body.append(node("p","員工 "+view.employees.length+" / "+view.employeeLimit+"；每日收益投影 "+money(view.income.ownerTotal)));
-  const reload=button("重新訪問");reload.disabled=busy;reload.addEventListener("click",()=>open(view.houseId));body.append(reload);
+  const reload=button("重新訪問");reload.disabled=busy;reload.addEventListener("click",()=>open(view.houseId,view.kind));body.append(reload);
   if(view.owner&&view.employees.length<view.employeeLimit){const hire=button("新增員工");hire.disabled=busy;hire.addEventListener("click",()=>operate({action:"hire"}));body.append(hire);}
   for(const [i,e] of view.employees.entries()){
    const p=node("p","員工 "+(i+1)+"｜"+displayJobName(e.job||"浮浪者")+"｜綜合能力 "+e.score+"｜畫面收益 "+money(e.displayIncome??0));
@@ -148,7 +192,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
    notify("生產完成："+result.productName+"，庫存 "+result.quote.stock+"，耐久 "+result.quote.durability+"。");
    await fetchManufacturing();
   }catch(e){
-   if(e.status>=400&&e.status<500)makePending=null;
+   if(e.status===400)makePending=null;
    throw e;
   }
  }
@@ -156,7 +200,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   const section=node("section"),title=node("h3","原創商品製造");
   section.append(title,node("p","依員工能力、食材及人數決定製造上限；每天一次。產品加入本人一般住宅商店。"));
   const reload=button("查閱製造材料");reload.disabled=busy;reload.addEventListener("click",openManufacturing);section.append(reload);
-  if(makePending&&makePending.houseId===view.houseId){
+  if(makePending&&!pending.size&&makePending.houseId===view.houseId){
    const retry=button("重送未確認的生產請求");retry.disabled=busy;
    retry.addEventListener("click",async()=>{
     if(busy)return;busy=true;
@@ -180,7 +224,7 @@ export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,
   const stock=number("預設 1"),durability=number("預設最大耐久"),price=number("預設耐久×1000");
   const interval=number(10),body=number(0),brain=number(0);
   section.append(field("熱量（kcal）",calories),field("庫存",stock),field("耐久",durability),field("原價（問屋價）",price),field("使用間隔（分鐘）",interval),field("身體消耗",body),field("頭腦消耗",brain));
-  const submit=button("查詢製造報價並生產");submit.disabled=busy||Boolean(makePending);
+  const submit=button("查詢製造報價並生產");submit.disabled=busy||pending.size>0||Boolean(makePending);
   submit.addEventListener("click",async()=>{
    if(busy)return;
    const nat=n=>{if(n.value==="")return undefined;const value=Number(n.value);if(!Number.isSafeInteger(value)||value<0)throw Error("請輸入非負整數");return value;};
