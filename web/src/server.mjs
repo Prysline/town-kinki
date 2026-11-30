@@ -21,7 +21,8 @@ import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuot
 import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getCouponBalance } from "./events.mjs";
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
 import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview,buyFishingBait,castFishing,sellFishingCatch} from "./fishing.mjs";
-import {parseOriginalCrafting,initCraftingTables,craftingOverview,craftItem} from "./crafting.mjs";
+import {parseOriginalCrafting,initCraftingTables,craftingOverview} from "./crafting.mjs";
+import {createCraftingRoutes} from "./routes/crafting.mjs";
 import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview,playArcadeDice} from "./arcade-dice.mjs";
 import {parseOriginalArcadeHighLow,initArcadeHighLowTables,arcadeHighLowOverview,playArcadeHighLow} from "./arcade-highlow.mjs";
 import {parseOriginalArcadeDonuts,initArcadeDonutTables,arcadeDonutsOverview,playArcadeDonut} from "./arcade-donuts.mjs";
@@ -585,6 +586,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -890,16 +893,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),fishingResult});
     }
 
-    if(path==="/api/crafting/make"){
-      let craftingResult;
-      try{
-        craftingResult=craftItem(db,user.id,craftingCatalog,{
-          recipeKey:data.recipeKey,quantity:data.quantity,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),craftingResult});
-    }
+    if(path==="/api/crafting/make") return handleCraftingMake(res,user,data);
 
     if(path==="/api/osaka/play"){
       if(!data||typeof data!=="object"||Array.isArray(data)||Object.keys(data).some(k=>!["mode","requestId"].includes(k)))
