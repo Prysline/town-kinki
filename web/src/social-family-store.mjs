@@ -141,13 +141,14 @@ export function breakFamilyRelation(db,actor,{relationId,requestId}){
  }));
 }
 // Only the original couple ranking entry may call this sweep, not a read overview.
-export function rankFamilyRelations(db,rules,now){
- return tx(db,()=>{const removed=[];for(const rel of db.prepare("SELECT * FROM family_relations ORDER BY id").all()){
+function sweepFamilyRelations(db,rules,now){
+ const removed=[];for(const rel of db.prepare("SELECT * FROM family_relations ORDER BY id").all()){
   if(coupleExpired(rules,rel.kind,rel.next_date,Math.floor(now/1000))){
    db.prepare("DELETE FROM family_relations WHERE id=?").run(rel.id);removed.push(rel.id);
   }
- }return {removed};});
+ }return {removed};
 }
+export function rankFamilyRelations(db,rules,now){return tx(db,()=>sweepFamilyRelations(db,rules,now));}
 function ownChild(db,actor,childId){
  const row=db.prepare("SELECT * FROM family_children WHERE id=? AND (a_id=? OR b_id=?)").get(id(childId),actor,actor);
  if(!row)throw Error("找不到本人子女");return row;
@@ -165,12 +166,23 @@ export function nameFamilyChild(db,actor,{childId,name,decline=false,requestId,n
   return {childId,name:value};
  }));
 }
-export function rankFamilyChildren(db,rules,jobs,now){
- return tx(db,()=>{const removed=[],independent=[];for(const row of db.prepare("SELECT * FROM family_children ORDER BY id").all()){
+function sweepFamilyChildren(db,rules,jobs,now){
+ const removed=[],independent=[];for(const row of db.prepare("SELECT * FROM family_children ORDER BY id").all()){
   const child=JSON.parse(row.data_json),out=childRankingOutcome(rules,child,Math.floor(now/1000));
   if(out.startsWith("remove-")){db.prepare("DELETE FROM family_children WHERE id=?").run(row.id);removed.push({id:row.id,reason:out});}
   else if(out==="independence"){const job=independentJob(rules,child,jobs);saveChild(db,row,{...child,independent:true,job});independent.push({id:row.id,job});}
- }return {removed,independent};});
+ }return {removed,independent};
+}
+export function rankFamilyChildren(db,rules,jobs,now){return tx(db,()=>sweepFamilyChildren(db,rules,jobs,now));}
+// Ranking is an original mutation entry: sweep and returned snapshot share one receipt.
+export function rankFamilyWithReceipt(db,rules,jobs,actor,{kind,requestId,now}){
+ requireEnabled(db,rules,actor);
+ return tx(db,()=>receipt(db,actor,requestId,["rank",kind],()=>{
+  if(kind==="couples")sweepFamilyRelations(db,rules,now);
+  else if(kind==="children")sweepFamilyChildren(db,rules,jobs,now);
+  else throw Error("無效排行");
+  return familyRanking(db,rules,kind,now);
+ }));
 }
 // Called in the same transaction as actor banking and before enterprise income.
 // First access establishes baseline, no catch-up multiplier, no passive payee settlement.

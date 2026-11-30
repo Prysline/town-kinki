@@ -122,8 +122,11 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal(fed.result.familyResult.consumed[0].remaining,0);
   assert.deepEqual((await read(a)).result.feedingFoods,[]);
   assert.equal((await run(a,feed)).result.familyResult.replayed,true);
-  const ranks=await run(a,{action:"rank-couples"});
+  const rank={action:"rank-couples",requestId:"http_rank"};
+  const ranks=await run(a,rank);
   assert.equal(ranks.status,200);assert.equal(ranks.result.familyResult.couples[0].total,5);
+  assert.equal((await run(a,rank)).result.familyResult.replayed,true);
+  assert.equal((await run(a,{...rank,action:"rank-children"})).status,400);
   const cross=await fetch(srv.url+"/api/family/action",{method:"POST",headers:{"Content-Type":"application/json",Cookie:a.cookie,Origin:"https://invalid.example"},body:JSON.stringify(date)});
   assert.equal(cross.status,403);
   await srv.stop({preserveData:true});srv=await start("multi",null,directory);
@@ -133,6 +136,7 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal((await read(b)).result.relations[0].total,5);
   assert.equal((await run(b,{action:"break",relationId,requestId:"http_break"})).status,200);
   assert.equal((await read(a)).result.relations.length,0);
+  assert.equal((await run(a,rank)).result.familyResult.couples[0].total,5);
   assert.equal((await run(b,accept)).result.familyResult.replayed,true);
   assert.equal((await read(a)).result.relations.length,0);
  }finally{await srv.stop();}

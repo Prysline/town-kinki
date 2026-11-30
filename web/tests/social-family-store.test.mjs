@@ -10,7 +10,7 @@ import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {heldInventoryRows,inventorySlotUsage} from "../src/inventory-life.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox,deletePrivateMailboxEntry,sendPrivateMail} from "../src/private-mail.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
-import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild,feedFamilyChild,familyOverview} from "../src/social-family-store.mjs";
+import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild,feedFamilyChild,familyOverview,rankFamilyWithReceipt} from "../src/social-family-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi")),options=parseProfileOptions(ini,kekkon),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
 const now=1795996800000,today="2026-11-30",day=86400000;
@@ -217,5 +217,21 @@ test("SC-02 feeding all same-name rows, immediate exhausted removal, age, no ord
   assert.throws(()=>feedFamilyChild(db,rules,1,{...args,requestId:"feed_turn",now:now+10800000}),/另一親方/);
   assert.equal(feedFamilyChild(db,rules,2,{...args,requestId:"feed_other",now:now+10800000},()=>0).rows,1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("SC-02 rank receipt is atomic, replay does not sweep at a later clock",()=>{
+ const db=setup();try{
+  const rel=link(db,1,2),arg={kind:"couples",requestId:"rank_once",now};
+  const first=rankFamilyWithReceipt(db,rules,jobs,1,arg);assert.equal(first.couples.length,1);
+  const later=now+12*day;
+  assert.deepEqual(rankFamilyWithReceipt(db,rules,jobs,1,{...arg,now:later}),{...first,replayed:true});
+  assert.ok(db.prepare("SELECT id FROM family_relations WHERE id=?").get(rel));
+  assert.throws(()=>rankFamilyWithReceipt(db,rules,jobs,1,{...arg,kind:"children"}),/衝突/);
+  db.exec("CREATE TRIGGER reject_rank BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>rankFamilyWithReceipt(db,rules,jobs,1,{...arg,requestId:"rank_next",now:later}),/fault/);
+  assert.ok(db.prepare("SELECT id FROM family_relations WHERE id=?").get(rel));
+  db.exec("DROP TRIGGER reject_rank");
+  assert.equal(rankFamilyWithReceipt(db,rules,jobs,1,{...arg,requestId:"rank_next",now:later}).couples.length,0);
  }finally{db.close();}
 });
