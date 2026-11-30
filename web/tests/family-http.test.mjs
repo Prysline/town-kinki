@@ -66,6 +66,7 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
  let srv=await start("multi");const directory=srv.directory;
  try{
   assert.equal((await api(srv.url,"family/overview")).status,401);
+  assert.equal((await api(srv.url,"town/news")).status,401);
   const accounts=[];
   for(let i=1;i<=3;i++){
    const a=await api(srv.url,"register",{username:"family_http_"+i,password:"family-pass-123"});
@@ -74,6 +75,8 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
    accounts.push(a);
   }
   const [a,b,c]=accounts;
+  const news=async who=>{const n=await api(srv.url,"town/news",undefined,who.cookie);assert.equal(n.status,200);return n.result.news;};
+  assert.deepEqual(await news(c),[]);
   const run=(who,data)=>api(srv.url,"family/action",data,who.cookie);
   const read=(who,query="")=>api(srv.url,"family/overview"+query,undefined,who.cookie);
   assert.equal((await run(a,{action:"register",input:{},requestId:"low_love"})).status,400);
@@ -99,6 +102,8 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal((await run(c,accept)).status,400);
   const accepted=await run(b,accept);assert.equal(accepted.status,200,JSON.stringify(accepted.result));
   const relationId=accepted.result.familyResult.relationId;
+  assert.equal((await news(c))[0].originalMessage,"家庭居民2さんと家庭居民1さんが恋人になりました。");
+  assert.deepEqual(await news(a),await news(c));
   const date={action:"date",relationId,name:"テニスをする",payment:"cash",requestId:"http_date",cost:1,now:0};
   assert.equal((await run(c,date)).status,400);
   const dated=await run(a,date);assert.equal(dated.status,200,JSON.stringify(dated.result));
@@ -136,9 +141,11 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal((await read(b)).result.relations[0].total,5);
   assert.equal((await run(b,{action:"break",relationId,requestId:"http_break"})).status,200);
   assert.equal((await read(a)).result.relations.length,0);
+  assert.deepEqual((await news(c)).map(n=>n.category),["別れ","恋人"]);
   assert.equal((await run(a,rank)).result.familyResult.couples[0].total,5);
   assert.equal((await run(b,accept)).result.familyResult.replayed,true);
   assert.equal((await read(a)).result.relations.length,0);
+  assert.deepEqual((await news(c)).map(n=>n.category),["別れ","恋人"]);
  }finally{await srv.stop();}
 });
 test("SC-02 solo cannot manufacture another player or family through routes",async()=>{

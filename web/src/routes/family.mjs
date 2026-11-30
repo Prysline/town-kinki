@@ -16,7 +16,7 @@ export function familyWrite({db,rules,options,jobs,userId,data,now,today}){
  case "accept":return acceptFamilyInvite(db,rules,userId,{...base,inviteId,message,giftSourceLine});
  case "date":return familyDate(db,rules,userId,{...base,relationId,name,payment,cardSourceLine});
  case "break":return breakFamilyRelation(db,userId,{...base,relationId});
- case "name":return nameFamilyChild(db,userId,{...base,childId,name,decline});
+ case "name":return nameFamilyChild(db,userId,{...base,childId,name,decline,randomSex:rules.randomSex});
  case "educate":return educateFamilyChild(db,rules,userId,{...base,childId,key,amount,payment,cardSourceLine});
  case "feed":return feedFamilyChild(db,rules,userId,{...base,childId,name});
  case "contact":return updateFamilyContact(db,userId,{...base,childId,first,second});

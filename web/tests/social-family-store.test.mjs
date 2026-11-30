@@ -10,6 +10,7 @@ import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {heldInventoryRows,inventorySlotUsage} from "../src/inventory-life.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox,deletePrivateMailboxEntry,sendPrivateMail} from "../src/private-mail.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
+import {readTownNews,recordTownNewsInTransaction,TOWN_NEWS_LIMIT} from "../src/town-news.mjs";
 import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild,feedFamilyChild,familyOverview,rankFamilyWithReceipt} from "../src/social-family-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi")),options=parseProfileOptions(ini,kekkon),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
@@ -35,6 +36,7 @@ test("SC-02 SQLite registration, genuine bilateral consent, five partners, atomi
   const args={inviteId:inv.inviteId,message:"同意",requestId:"first_accept",now};
   assert.throws(()=>acceptFamilyInvite(db,rules,2,args),/fault/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM family_relations").get().n,0);
+  assert.deepEqual(readTownNews(db),[]);
   assert.equal(db.prepare("SELECT accepted_at FROM family_invites WHERE id=?").get(inv.inviteId).accepted_at,null);
   db.exec("DROP TRIGGER fail_receipt");
   assert.equal(acceptFamilyInvite(db,rules,2,args).kind,"lover");assert.equal(acceptFamilyInvite(db,rules,2,args).replayed,true);
@@ -62,7 +64,7 @@ test("SC-02 SQLite marriage uniqueness, actual date transaction, newborn and bre
   assert.throws(()=>nameFamilyChild(db,2,{childId:out.childId,name:"孩子",requestId:"name_wrong",now}),/命名權限/);
   nameFamilyChild(db,1,{childId:out.childId,name:"孩子",requestId:"name_right",now});
   assert.equal(JSON.parse(db.prepare("SELECT data_json FROM family_children WHERE id=?").get(out.childId).data_json).bornAt,Math.floor(now/1000));
-  breakFamilyRelation(db,1,{relationId:rel,requestId:"break_12"});
+  breakFamilyRelation(db,1,{relationId:rel,requestId:"break_12",now});
   assert.equal(db.prepare("SELECT COUNT(*) n FROM family_children").get().n,0);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM family_spouses").get().n,0);
   assert.ok(db.prepare("SELECT id FROM family_relations WHERE id=?").get(other));
@@ -233,5 +235,54 @@ test("SC-02 rank receipt is atomic, replay does not sweep at a later clock",()=>
   assert.ok(db.prepare("SELECT id FROM family_relations WHERE id=?").get(rel));
   db.exec("DROP TRIGGER reject_rank");
   assert.equal(rankFamilyWithReceipt(db,rules,jobs,1,{...arg,requestId:"rank_next",now:later}).couples.length,0);
+ }finally{db.close();}
+});
+
+test("SC-02 town-wide news: source acceptance, naming, independence, active spouse expiry and receipt rollback",()=>{
+ const db=setup();try{
+  assert.equal(TOWN_NEWS_LIMIT,Number(ini.match(/\$news_kensuu\s*=\s*'(\d+)'/)[1]));
+  assert.match(src("town_lib.pl"),/unshift \(@town_news,\$new_news_kizi\)/);
+  const rel=link(db,1,2),other=link(db,3,4);
+  assert.deepEqual(readTownNews(db).map(n=>n.category),["恋人","恋人"]);
+  assert.equal(readTownNews(db)[1].originalMessage,"居民2さんと居民1さんが恋人になりました。");
+  db.prepare("UPDATE family_relations SET memories_json='[10000,10000,10000,10000,10000]' WHERE id=?").run(rel);
+  const inv=familyInvite(db,rules,1,{target:2,kind:"spouse",message:"求婚",requestId:"news_propose",now});
+  const accept={inviteId:inv.inviteId,message:"同意",requestId:"news_marry",now};
+  assert.equal(acceptFamilyInvite(db,rules,2,accept).kind,"spouse");
+  assert.equal(acceptFamilyInvite(db,rules,2,accept).replayed,true);
+  const date=familyDate(db,rules,1,{relationId:rel,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"news_date",now,today},()=>0.5);
+  assert.ok(date.childId);assert.equal(readTownNews(db).length,3);
+  const naming={childId:date.childId,name:"新聞子",requestId:"news_name",now};
+  db.exec("CREATE TRIGGER news_fault BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>nameFamilyChild(db,1,naming),/fault/);
+  assert.equal(readTownNews(db).length,3);
+  assert.equal(JSON.parse(db.prepare("SELECT data_json FROM family_children WHERE id=?").get(date.childId).data_json).name,"");
+  db.exec("DROP TRIGGER news_fault");
+  nameFamilyChild(db,1,naming);assert.equal(nameFamilyChild(db,1,naming).replayed,true);
+  assert.equal(readTownNews(db)[0].category,"女出産");
+  assert.equal(readTownNews(db)[0].originalMessage,"居民1さんと居民2さんとの間に可愛い女の子が産まれました。「新聞子」ちゃんと命名したようです。");
+  const row=db.prepare("SELECT data_json FROM family_children WHERE id=?").get(date.childId);
+  const data={...JSON.parse(row.data_json),bornAt:Math.floor(now/1000)-19*86400,lastFedAt:Math.floor(now/1000),height:175,weight:65,stats,total:500};
+  db.prepare("UPDATE family_children SET data_json=? WHERE id=?").run(JSON.stringify(data),date.childId);
+  rankFamilyChildren(db,rules,jobs,now);rankFamilyChildren(db,rules,jobs,now);
+  assert.equal(readTownNews(db)[0].category,"就職");
+  assert.equal(readTownNews(db)[0].details.child,"新聞子");
+  const later=now+(Math.max(rules.loverExpiryDays,rules.spouseExpiryDays)+10)*day;
+  rankFamilyRelations(db,rules,later);rankFamilyRelations(db,rules,later);
+  assert.equal(readTownNews(db)[0].originalMessage,"居民2さんと居民1さんが別れました。");
+  assert.equal(readTownNews(db).filter(n=>n.category==="別れ").length,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM family_relations").get().n,0);
+  assert.ok(db.prepare("SELECT id FROM family_children WHERE id=?").get(date.childId));
+  assert.ok(other);
+ }finally{db.close();}
+});
+test("town news retains latest 100 insertion-ordered entries, pruning rolls back with caller",()=>{
+ const db=setup();try{
+  const add=i=>recordTownNewsInTransaction(db,{now:now-i,category:"入居",message:"source "+i,details:{}});
+  db.exec("BEGIN IMMEDIATE");for(let i=0;i<101;i++)add(i);db.exec("COMMIT");
+  const rows=readTownNews(db);
+  assert.equal(rows.length,100);assert.equal(rows[0].originalMessage,"source 100");assert.equal(rows.at(-1).originalMessage,"source 1");
+  db.exec("BEGIN IMMEDIATE");add(101);db.exec("ROLLBACK");
+  assert.deepEqual(readTownNews(db),rows);
  }finally{db.close();}
 });

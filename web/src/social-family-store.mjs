@@ -1,15 +1,16 @@
-// SC-02 isolated persistence candidate. Not registered as a public route.
-// Stable user IDs, one relationship authority, typed consent records.
-// Mail/gift/news/house ACL adapters are still required before production exposure.
+// SC-02 persistence. Stable user IDs, one relationship authority, typed consent records.
+// Shared mailbox, gift, town news and spouse house adapters use the same transactions.
 import {AMOUNTS,marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,feedingOutcome,childRemittance,FAMILY_STATS} from "./social-family-source.mjs";
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
 import {sendFamilyGiftInTransaction} from "./gift-shop.mjs";
 import {heldInventoryRows,inventoryLife} from "./inventory-life.mjs";
+import {initTownNewsTables,recordTownNewsInTransaction} from "./town-news.mjs";
 const safe=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("無效家庭數值");return n;};
 function id(n){if(!Number.isSafeInteger(n)||n<1)throw Error("無效角色或紀錄");return n;}
 export function initFamilyTables(db){
+ initTownNewsTables(db);
  db.exec([
  "CREATE TABLE IF NOT EXISTS family_profiles(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,profile_json TEXT NOT NULL,updated_at INTEGER NOT NULL);",
  "CREATE TABLE IF NOT EXISTS family_relations(id INTEGER PRIMARY KEY AUTOINCREMENT,a_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,b_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('lover','spouse')),memories_json TEXT NOT NULL,next_date INTEGER NOT NULL,last_actor INTEGER,last_message TEXT NOT NULL DEFAULT '',previous_message TEXT NOT NULL DEFAULT '',CHECK(a_id<b_id),UNIQUE(a_id,b_id));",
@@ -31,6 +32,30 @@ function receipt(db,actor,requestId,args,fn){
 }
 function character(db,actor){const c=db.prepare("SELECT * FROM characters WHERE user_id=?").get(id(actor));if(!c)throw Error("請先建立角色");return c;}
 function love(db,rules,actor){const c=character(db,actor);if(!rules.enabled||JSON.parse(c.stats_json).love<rules.needLove)throw Error("LOVE不足或系統未啟用");return c;}
+// Original couple records order the accepting player first. Older imported/controlled
+// rows without accepted consent have no recoverable source order; use stable ID order.
+function relationshipNewsIds(db,rel){
+ const v=db.prepare("SELECT recipient_id,sender_id FROM family_invites WHERE relation_id=? AND kind='lover' AND accepted_at IS NOT NULL ORDER BY id LIMIT 1").get(rel.id);
+ return v?[v.recipient_id,v.sender_id]:[rel.a_id,rel.b_id];
+}
+function childNewsIds(row){return [row.naming_actor,row.naming_actor===row.a_id?row.b_id:row.a_id];}
+function familyNews(db,category,ids,now,extra={}){
+ const names=ids.map(actor=>character(db,actor).name),[a,b]=names;
+ const pairText=a+"さんと"+b+"さん";
+ let message;
+ switch(category){
+ case "恋人":message=pairText+"が恋人になりました。";break;
+ case "結婚":message=pairText+"が結婚しました。";break;
+ case "別れ":message=pairText+"が別れました。";break;
+ case "男出産":case "女出産":case "出産":{
+  const description=category==="男出産"?"元気な男の子":category==="女出産"?"可愛い女の子":"子供";
+  message=pairText+"との間に"+description+"が産まれました。「"+extra.child+"」ちゃんと命名したようです。";break;
+ }
+ case "就職":message=pairText+"の子供「"+extra.child+"」さんが自立して"+extra.job+"になりました。";break;
+ default:throw Error("未知家庭新聞");
+ }
+ recordTownNewsInTransaction(db,{now,category,message,details:{names,...extra}});
+}
 function pair(a,b){id(a);id(b);if(a===b)throw Error("不能對自己操作");return a<b?[a,b]:[b,a];}
 function relation(db,a,b){return db.prepare("SELECT * FROM family_relations WHERE a_id=? AND b_id=?").get(...pair(a,b));}
 function count(db,actor){return db.prepare("SELECT COUNT(*) n FROM family_relations WHERE a_id=? OR b_id=?").get(actor,actor).n;}
@@ -103,6 +128,7 @@ export function acceptFamilyInvite(db,rules,actor,{inviteId,message,giftSourceLi
   const kind=v.kind+"-accepted";
   const giftEventId=giftSourceLine===null?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:v.sender_id,message:body,kind,inviteId:v.id,now});
   recordFamilyMailInTransaction(db,{senderId:actor,recipientId:v.sender_id,kind,subjectId:v.id,message:body,now,giftEventId});
+  familyNews(db,v.kind==="lover"?"恋人":"結婚",[actor,v.sender_id],now);
   return {relationId,kind:v.kind};
  }));
 }
@@ -132,9 +158,10 @@ export function familyDate(db,rules,actor,{relationId,name,payment,cardSourceLin
   return {...out,childId};
  }));
 }
-export function breakFamilyRelation(db,actor,{relationId,requestId}){
+export function breakFamilyRelation(db,actor,{relationId,requestId,now}){
  return tx(db,()=>receipt(db,actor,requestId,[relationId],()=>{
   const rel=ownRelation(db,actor,relationId);
+  familyNews(db,"別れ",relationshipNewsIds(db,rel),now);
   db.prepare("DELETE FROM family_children WHERE a_id=? AND b_id=?").run(rel.a_id,rel.b_id);
   db.prepare("DELETE FROM family_relations WHERE id=?").run(rel.id);
   return {removed:true};
@@ -142,8 +169,11 @@ export function breakFamilyRelation(db,actor,{relationId,requestId}){
 }
 // Only the original couple ranking entry may call this sweep, not a read overview.
 function sweepFamilyRelations(db,rules,now){
- const removed=[];for(const rel of db.prepare("SELECT * FROM family_relations ORDER BY id").all()){
+ const removed=[];for(const rel of db.prepare("SELECT * FROM family_relations ORDER BY id DESC").all()){
   if(coupleExpired(rules,rel.kind,rel.next_date,Math.floor(now/1000))){
+   // The direct expiry news call is commented out, but spouse-ID cleanup still writes it.
+   const ids=relationshipNewsIds(db,rel);
+   if(rel.kind==="spouse"&&db.prepare("SELECT 1 FROM family_spouses WHERE user_id=? AND relation_id=?").get(ids[0],rel.id))familyNews(db,"別れ",ids,now);
    db.prepare("DELETE FROM family_relations WHERE id=?").run(rel.id);removed.push(rel.id);
   }
  }return {removed};
@@ -154,7 +184,7 @@ function ownChild(db,actor,childId){
  if(!row)throw Error("找不到本人子女");return row;
 }
 function saveChild(db,row,data){db.prepare("UPDATE family_children SET data_json=? WHERE id=?").run(JSON.stringify(data),row.id);}
-export function nameFamilyChild(db,actor,{childId,name,decline=false,requestId,now}){
+export function nameFamilyChild(db,actor,{childId,name,decline=false,requestId,now,randomSex=true}){
  return tx(db,()=>receipt(db,actor,requestId,[childId,name,decline],()=>{
   const row=ownChild(db,actor,childId),child=JSON.parse(row.data_json);
   if(row.naming_actor!==actor||child.name||child.independent)throw Error("沒有命名權限或已命名");
@@ -163,14 +193,16 @@ export function nameFamilyChild(db,actor,{childId,name,decline=false,requestId,n
   const value=textValue(name,20).trim();
   if(!value||Array.from(value).reduce((n,ch)=>n+(ch.codePointAt(0)<128?1:2),0)>20)throw Error("無效子女名稱");
   saveChild(db,row,{...child,name:value,bornAt:Math.floor(now/1000)});
+  const category=randomSex&&child.sex==="m"?"男出産":randomSex&&child.sex==="f"?"女出産":"出産";
+  familyNews(db,category,childNewsIds(row),now,{child:value});
   return {childId,name:value};
  }));
 }
 function sweepFamilyChildren(db,rules,jobs,now){
- const removed=[],independent=[];for(const row of db.prepare("SELECT * FROM family_children ORDER BY id").all()){
+ const removed=[],independent=[];for(const row of db.prepare("SELECT * FROM family_children ORDER BY id DESC").all()){
   const child=JSON.parse(row.data_json),out=childRankingOutcome(rules,child,Math.floor(now/1000));
   if(out.startsWith("remove-")){db.prepare("DELETE FROM family_children WHERE id=?").run(row.id);removed.push({id:row.id,reason:out});}
-  else if(out==="independence"){const job=independentJob(rules,child,jobs);saveChild(db,row,{...child,independent:true,job});independent.push({id:row.id,job});}
+  else if(out==="independence"){const job=independentJob(rules,child,jobs);saveChild(db,row,{...child,independent:true,job});familyNews(db,"就職",childNewsIds(row),now,{child:child.name,job});independent.push({id:row.id,job});}
  }return {removed,independent};
 }
 export function rankFamilyChildren(db,rules,jobs,now){return tx(db,()=>sweepFamilyChildren(db,rules,jobs,now));}

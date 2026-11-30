@@ -20,6 +20,7 @@ import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
 import {initFamilyTables,settleFamilyAccessInTransaction,parseProfileOptions} from "./social-family-store.mjs";
 import {parseFamilyRules} from "./social-family-source.mjs";
 import {familyRead,familyWrite} from "./routes/family.mjs";
+import {readTownNews} from "./town-news.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
 import { parseLegacyMeals, eatMeal, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
@@ -683,6 +684,13 @@ async function handle(req, res) {
           }))
         }
       });
+    }
+    if(req.method==="GET"&&path==="/api/town/news"){
+      const visitor=getUser(req);
+      if(!visitor)throw new HttpError(401,"請先登入");
+      if(!db.prepare("SELECT 1 FROM characters WHERE user_id=?").get(visitor.id))throw new HttpError(400,"請先建立角色");
+      if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      return sendJson(res,200,{news:readTownNews(db)});
     }
     if(req.method==="GET"&&path==="/api/family/overview"){
       const visitor=getUser(req);

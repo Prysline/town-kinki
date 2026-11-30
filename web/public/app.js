@@ -1,6 +1,7 @@
 import { townCellAction } from "./town-home.js";
 import { createEnterpriseUI } from "./modules/enterprise.js";
 import { createFamilyUI } from "./modules/family.js";
+import { createTownNewsUI } from "./modules/town-news.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
 import { displayJobName,displayGameError,displayBankLedgerAction } from "./game-display-translations.js";
 import { displayRetailItemName,displayRetailItemCategory } from "./retail-item-translations.js";
@@ -155,6 +156,7 @@ let selectedMapTown = null;
 let mapEditBusy = false;
 let activeRoom = null;
 const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName,displayJobName});
+const townNewsUI=createTownNewsUI({getState:()=>state,api,displayJobName});
 const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
@@ -330,6 +332,7 @@ function goToFacility(panelId) {
   target.focus({preventScroll:true});
   target.addEventListener("blur",()=>target.classList.remove("facility-focused"),{once:true});
   if(panelId==="family-panel")familyUI.open();
+  if(panelId==="town-news-panel")townNewsUI.open();
 }
 function renderPublicPreview() {
   if(!publicPreview)return;
@@ -4653,7 +4656,7 @@ el("onsen-time-advance").addEventListener("click",async event=>{
 
 function render() {
   if (!state) return;
-  familyUI.sync();
+  familyUI.sync();townNewsUI.sync();
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();
@@ -4832,7 +4835,7 @@ async function action(path, data, message) {
         "\n目前現金："+money(result.money)+"\n普通銀行存款："+money(result.bank)+"。",
         false,{title:result.action==="deposit"?"存款完成":"提款完成"});
     } else if (message) notify(message,false,{inline:path==="job/payment"});
-    if (path === "login" || path === "register"){closeRoom();familyUI.resume();}
+    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();}
     render();
   } catch (error) { notify(error.message, true); }
 }
@@ -5003,17 +5006,17 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
-  familyUI.suspend();
+  familyUI.suspend();townNewsUI.suspend();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
-    familyUI.resume();render();
+    familyUI.resume();townNewsUI.resume();render();
     notify("已登出多人模式帳號");
   }catch(error){
     // Only resume after the actual account is known; never apply a stale family response.
-    try{state=await api("state");familyUI.resume();render();}catch{}
+    try{state=await api("state");familyUI.resume();townNewsUI.resume();render();}catch{}
     notify(error.message,true);
   }
 });
