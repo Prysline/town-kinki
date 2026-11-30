@@ -221,11 +221,12 @@ async function fill(cdp,selector,value){
 // actual UI-generated request payloads; do not synthesize a replay through HTTP.
 async function loseBattleResponse(cdp,path){
   await evaluate(cdp,`(()=>{const real=window.fetch.bind(window);
-    window.hRetry={lost:false,requests:[]};
+    window.hRetry={lost:false,requests:[],responses:[]};
     window.fetch=async(input,init)=>{
       const matches=String(input)===${JSON.stringify("/api/"+path)};
       if(matches)window.hRetry.requests.push(JSON.parse(init.body));
       const response=await real(input,init);
+      if(matches)window.hRetry.responses.push({status:response.status,body:response.ok?null:await response.clone().text()});
       if(matches&&response.ok&&!window.hRetry.lost){window.hRetry.lost=true;throw Error("H測試：交易已完成但回應遺失");}
       return response;
     };return true;})()`);
@@ -299,7 +300,7 @@ test("V42 true Chrome two-account family profile, consent inbox, retry, date and
   await fill(ca,"#family-content > section:nth-of-type(2) section input",message);
   await loseBattleResponse(ca,"family/action");
   await press(ca,"#family-content","寄出告白");
-  await until(ca,"!document.querySelector('#family-retry').hidden&&!document.querySelector('#family-retry').disabled","lost consent request");
+  try{await until(ca,"!document.querySelector('#family-retry').hidden&&!document.querySelector('#family-retry').disabled","lost consent request");}catch(e){console.log("V42_RETRY_DIAGNOSTIC "+JSON.stringify(await evaluate(ca,`({record:window.hRetry,retry:{hidden:document.querySelector('#family-retry').hidden,disabled:document.querySelector('#family-retry').disabled},dialog:document.querySelector('#result-dialog')?.textContent,feedback:[...document.querySelectorAll('[role="alert"]')].map(x=>x.textContent),inputs:[...document.querySelectorAll('#family-content input')].map(x=>({label:x.parentElement.textContent,value:x.value}))})`)));throw e;}
   assert.equal((await state(b)).mailbox.length,1);
   await click(ca,"#family-retry");await until(ca,"document.querySelector('#family-retry').hidden","retry completed");
   await verifyBattleRetry(ca);assert.equal((await state(b)).mailbox.length,1);
