@@ -300,6 +300,10 @@ test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, ac
    assert.deepEqual(detached.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{detached.close();}
   await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  // command.pl L143-216: with ANY remaining building, original offers only additional kinds.
+  const blocked=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(blocked.status,400);assert.match(blocked.result.error,/第一筆一般住宅/);
+  assert.equal((await api(srv.url,"house/sell",{houseId:id},a.cookie)).status,200);
   const rebuilt=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
   assert.equal(rebuilt.status,200,JSON.stringify(rebuilt.result));
   const rebuiltId=rebuilt.result.houseResult.houseId;assert.notEqual(rebuiltId,homeId);
@@ -308,7 +312,10 @@ test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, ac
   const restored=await api(srv.url,"shop/visit?houseId="+rebuiltId,undefined,b.cookie);
   assert.equal(restored.status,200,JSON.stringify(restored.result));
   assert.equal(restored.result.items.find(x=>x.sku===sku).stock,149);
-  const overview=await get(a.cookie);assert.equal(overview.status,200);
+  const newCompany=await api(srv.url,"enterprise/build",{kind:"corporation",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"maker_corp_rebuild"},a.cookie);
+  assert.equal(newCompany.status,200,JSON.stringify(newCompany.result));
+  const newId=newCompany.result.enterpriseResult.houseId;assert.notEqual(newId,id);
+  const overview=await api(srv.url,"enterprise/manufacture?houseId="+newId,undefined,a.cookie);assert.equal(overview.status,200);
   assert.equal(overview.result.shopHouseId,rebuiltId);assert.equal(overview.result.canProduce,false);
   assert.equal((await run(a.cookie,args)).result.enterpriseResult.replayed,true);
   const verify=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
