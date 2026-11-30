@@ -125,7 +125,7 @@ export function retailItemDetails(item){
     item.effect==="無"&&item.durabilityUnit==="日";
   const payment=item.effect==="クレジット"&&item.durabilityUnit==="日";
   const gift=adjusted[0]==="ギフト";
-  const useSupported=supportsLegacyItemUse(adjusted);
+  const useSupported=supportsLegacyItemUse(adjusted,{originalId:item.originalId,resaleSourcePrice:item.resaleSourcePrice});
   return {
     effects:bonuses,effectCode:item.effect,comment:f[29]||"",
     randomizedEffects:item.category==="薬"&&item.name==="ランダム品"&&useSupported,
