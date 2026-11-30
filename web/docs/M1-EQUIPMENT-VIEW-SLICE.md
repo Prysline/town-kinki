@@ -7,3 +7,6 @@
 - 原靜態測試斷言依責任改讀新模組、保留同名拒買及鍛造選項。追加真 Chrome 合法建角/地圖、購入、鍛造、出售、再購入/換裝、交易收據、三視埠、移除建築仍保留裝備；不直接寫SQLite，非真人。預期117檔993項，實際CI待核。
 - 不混入 A/V 及其他 M 候選，無 schema/HTML/CSS/交易公式改動；合併前重核同檔測試及 import。
 - 回滾：不合併或經授權 revert。
+
+## 首版 CI 補正
+PR46401131953/job141787589592 實際991/993，兩失敗是 i18n-new-battle-rewards 原裝備屋缺建築繁中文字、item-translation 原裝備購入 SKU/name 載荷斷言仍查 app.js。新 Chrome 案通過。僅將兩斷言的讀取位置轉至真 equipment-view.js，原條件原文保留，runtime 未變；新CI待核，舊Push仍排隊的結果不可代替最新候選。

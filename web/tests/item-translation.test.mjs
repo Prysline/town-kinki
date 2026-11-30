@@ -70,7 +70,7 @@ test("商店、背包、裝備與購買紀錄使用中文顯示，提交 API 保
   assert.match(equipmentView,/displayEquipmentName\(tx\.name\)/);
   assert.match(app,/displayEquipmentName\(result\.name\)/);
   assert.match(app,/displayKnownItemCategory\(category\)/);
-  assert.match(app,/sku:item\.sku,itemId:null,name:item\.name/);
+  assert.match(equipmentView,/sku:item\.sku,itemId:null,name:item\.name/);
   assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
 });
