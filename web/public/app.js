@@ -318,6 +318,7 @@ function selectFacilityTab(name,{focusTab=false,scroll=false}={}) {
   return true;
 }
 function goToFacility(panelId) {
+  if(panelId==="family-panel"&&state?.mode!=="multi"){notify("媒合與家庭需要其他真實玩家。",true);return;}
   const target=el(panelId);
   if(!target||!state?.character)return;
   const pane=target.closest(".facility-pane");

@@ -141,7 +141,7 @@ export function viewRoom(db, visitorId, houseId, requestedSlot = null) {
         "WHERE p.owner_user_id=? AND p.board_type=? ORDER BY p.id DESC LIMIT 50"
       ].join(" ")).all(house.owner_user_id, type)
       .map(p => ({ id:p.id,body:p.body,authorName:p.author_name,createdAt:p.created_at,
-        canDelete:owner || p.author_user_id === visitorId }))
+        canDelete:type==="3" ? manage&&p.author_user_id===visitorId : owner || p.author_user_id === visitorId }))
     : [];
   return {
     houseId: house.id, houseName: house.name, ownerName: house.owner_name,
@@ -189,7 +189,7 @@ export function deleteRoomPost(db, visitorId, houseId, postId) {
     ).get(postId);
     if (!post || post.owner_user_id !== house.owner_user_id)
       throw new Error("找不到留言");
-    if (post.author_user_id !== visitorId && house.owner_user_id !== visitorId)
+    if (post.board_type==="3" ? (post.author_user_id!==visitorId || (house.owner_user_id!==visitorId&&!spouseHomeAccess(db,visitorId,house))) : (post.author_user_id!==visitorId&&house.owner_user_id!==visitorId))
       throw new Error("沒有刪除這篇留言的權限");
     const slots = getRoomSlots(db, house.owner_user_id).slice(0, roomCapacity(house.interior_rank));
     if (!slots.some(slot => slot.type === post.board_type))

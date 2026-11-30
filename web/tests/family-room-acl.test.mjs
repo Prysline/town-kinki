@@ -19,8 +19,9 @@ test("SC-02 primary spouse room configuration preserves real owner, actor and re
  const p=addRoomPost(db,2,1,0,"配偶本人",10000);
  assert.equal(viewRoom(db,2,1,0).posts[0].authorName,"配偶");
  assert.throws(()=>deleteRoomPost(db,2,1,ownerPost.postId),/權限/);
- deleteRoomPost(db,2,1,p.postId);
+ assert.throws(()=>deleteRoomPost(db,1,1,p.postId),/權限/);
  db.exec("DELETE FROM family_relations WHERE id=1");
+ assert.throws(()=>deleteRoomPost(db,2,1,p.postId),/權限/);
  assert.equal(viewRoom(db,2,1,0).editableSlots,null);assert.equal(viewRoom(db,2,1,0).canPost,false);
  assert.throws(()=>setRoomSlots(db,2,1,slots),/只有屋主/);
  }finally{db.close();}

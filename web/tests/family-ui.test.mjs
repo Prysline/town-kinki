@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createFamilyUI} from "../public/modules/family.js";
+const src=name=>readFileSync(new URL("../public/"+name,import.meta.url),"utf8");
+test("SC-02 family UI connects actual routes, typed mailbox, server account and retry; static contract not browser",()=>{
+ const app=src("app.js"),html=src("index.html"),mod=src("modules/family.js");
+ assert.equal(typeof createFamilyUI,"function");
+ for(const id of ["family-panel","home-family","family-content","family-refresh","family-retry","family-status"])assert.ok(html.includes('id="'+id+'"'));
+ assert.match(app,/familyUI\.mailActions\(item,mail\)/);
+ assert.match(app,/familyUI\.sync\(\)/);
+ assert.match(app,/if\(panelId==="family-panel"\)familyUI\.open\(\)/);
+ for(const action of ["register","delete-profile","invite","accept","date","break","name","educate","contact","rank-couples","rank-children"])assert.ok(mod.includes('"'+action+'"'));
+ assert.match(mod,/api\("family\/action",body\)/);
+ assert.match(mod,/api\("family\/overview\?"/);
+ assert.match(mod,/enterpriseReceiptScope/);
+ assert.match(mod,/busy=true;remember\(body\)/);
+ assert.match(mod,/const v=version,body=retry\?pending/);
+ assert.match(mod,/textContent/);
+ assert.doesNotMatch(mod,/\.innerHTML\s*=/);
+});
