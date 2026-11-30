@@ -9,6 +9,7 @@ import { displayLoto6DrawReason,formatLoto6DrawNotice } from "../public/loto6-di
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const script=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const stationView=readFileSync(new URL("../public/modules/station-view.js",import.meta.url),"utf8");
 const shopEffects=readFileSync(new URL("../public/shop-effects.js",import.meta.url),"utf8");
 
 test("原版兩間食堂每日菜單與共用庫存呈現完整且售完時不可下單",()=>{
@@ -136,12 +137,13 @@ test("城鎮快捷工作只切到工作頁籤，不會自動出勤或受工作�
 });
 
 test("地圖車站接回原版六組票價與真實跨城操作而非免費切換",()=>{
+  assert.match(script,/renderStationTowns\(\{state,el,text,money,action\}\)/);
   assert.match(html,/id="station-heading"/);
   assert.match(html,/id="station-status"/);
-  assert.match(script,/state\.trainDestinations/);
-  assert.match(script,/fare=fares\.get\(town\.id\)/);
-  assert.match(script,/button\.disabled = current \|\| !affordable/);
-  assert.match(script,/action\("move", \{ townId: town\.id \}\)/);
+  assert.match(stationView,/state\.trainDestinations/);
+  assert.match(stationView,/fare=fares\.get\(town\.id\)/);
+  assert.match(stationView,/button\.disabled = current \|\| !affordable/);
+  assert.match(stationView,/action\("move", \{ townId: town\.id \}\)/);
   assert.match(script,/result\.fare/);
   assert.match(script,/destination\.kind==="station"/);
   assert.deepEqual(townCellAction(describeTile("駅")),{kind:"station"});
@@ -1180,4 +1182,28 @@ test("溫泉具有原版設施入口與獨立入浴畫面，使用伺服器入�
   assert.match(script,/api\("onsen\/enter",\{bathKey,requestId:pendingOnsenEntry.requestId\}\)/);
   assert.match(script,/api\("onsen\/leave",\{visitId\}\)/);
   assert.match(script,/el\("game"\)\.hidden = !state.character \|\| lobby \|\| bathing/);
+});
+
+test("車站顯示模組保留票價、現金門檻、公路禁用與原 move 參數",()=>{
+  const nodes=[];
+  const target={replaceChildren(){nodes.length=0;},append(x){nodes.push(x);}};
+  const document={createElement(tag){return {tag,append(...children){this.children=children;},addEventListener(name,fn){this[name]=fn;}};}};
+  const calls=[],status=[];
+  const ctx={document};
+  runInNewContext(stationView.replace("export function","function")+"\nthis.renderTowns=renderTowns;",ctx);
+  const state={character:{townId:1,money:500},towns:[{id:1,name:"甲"},{id:2,name:"乙"},{id:3,name:"丙"},{id:4,name:"丁"}],trainDestinations:[{townId:2,fare:500},{townId:3,fare:501}]};
+  const render=()=>ctx.renderTowns({state,el:id=>{assert.equal(id,"towns");return target;},text:(id,value)=>status.push([id,value]),money:n=>n+" 元",action:(name,data)=>calls.push([name,data.townId])});
+  render();
+  assert.deepEqual(nodes.map(x=>x.disabled),[true,false,true,true]);
+  assert.equal(nodes[0].className,"town active");
+  assert.equal(nodes[1].children[1].textContent,"車票 500 元 · 搭乘電車");
+  assert.equal(nodes[2].children[1].textContent,"車票 501 元 · 現金不足");
+  assert.equal(nodes[3].children[1].textContent,"暫無票價資訊");
+  assert.equal(status[0][0],"station-status");
+  assert.match(status[0][1],/從甲出發/);
+  nodes[1].click();
+  assert.deepEqual(calls,[["move",2]]);
+  state.roadTravel={pending:true};
+  render();
+  assert.deepEqual(nodes.map(x=>x.disabled),[true,true,true,true]);
 });
