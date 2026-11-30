@@ -823,7 +823,8 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"!document.querySelector('#create')?.hidden","建角入口");
+    await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"Boolean(document.querySelector('#create')&&!document.querySelector('#create').hidden&&document.querySelector('#create-submit')&&!document.querySelector('#create-submit').disabled&&document.querySelector('#create-submit').getBoundingClientRect().width&&document.querySelector('#create-submit').getBoundingClientRect().height)","建角入口及實際可見提交按鈕");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"聯賽測試居民");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
     await click(chrome,"#home-c-league");
