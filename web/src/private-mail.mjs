@@ -109,19 +109,48 @@ export function sendPrivateMail(db,userId,{recipientName,message,requestId,now}=
   }
 }
 
+// Additive metadata; the existing mailbox remains the single retention authority.
+export function initFamilyMailTables(db){
+  db.exec("CREATE TABLE IF NOT EXISTS family_mail_links(mail_id INTEGER PRIMARY KEY REFERENCES gift_mail_messages(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('lover','spouse','lover-accepted','spouse-accepted','naming')),subject_id INTEGER NOT NULL CHECK(subject_id>0));");
+}
+// Caller owns the family transaction. Reserved key contains ':' (ordinary mail cannot submit it).
+export function recordFamilyMailInTransaction(db,{senderId,recipientId,kind,subjectId,message,now,inboxOnly=false}){
+  const sender=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(senderId);
+  const recipient=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(recipientId);
+  if(!sender||!recipient||senderId===recipientId||!Number.isSafeInteger(subjectId)||subjectId<1)throw Error("無效家庭信件");
+  const ev=db.prepare("INSERT INTO private_mail_events(user_id,request_id,recipient_user_id,recipient_name,message,created_at) VALUES(?,?,?,?,?,?)").run(senderId,"family:"+kind+":"+subjectId,recipientId,recipient.name,message,now);
+  const insert=db.prepare("INSERT INTO gift_mail_messages(user_id,event_id,private_event_id,direction,other_name,message,gift_name,quantity,created_at) VALUES(?,NULL,?,?,?,?,NULL,NULL,?)");
+  const link=db.prepare("INSERT INTO family_mail_links VALUES(?,?,?)");
+  const eventId=Number(ev.lastInsertRowid);
+  const add=(id,direction,other)=>{const row=insert.run(id,eventId,direction,other,message,now);link.run(Number(row.lastInsertRowid),kind,subjectId);};
+  add(recipientId,"inbox",sender.name);if(!inboxOnly)add(senderId,"sent",recipient.name);
+  const prune=db.prepare("DELETE FROM gift_mail_messages WHERE user_id=? AND id NOT IN (SELECT id FROM gift_mail_messages WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)");
+  for(const id of inboxOnly?[recipientId]:[senderId,recipientId])prune.run(id,id,MAIL_LIMIT);
+}
+export function requireFamilyInbox(db,userId,kind,subjectId){
+  if(!db.prepare("SELECT 1 FROM family_mail_links l JOIN gift_mail_messages m ON m.id=l.mail_id WHERE m.user_id=? AND m.direction='inbox' AND l.kind=? AND l.subject_id=?").get(userId,kind,subjectId))
+    throw Error("找不到本人的有效家庭通知");
+}
+
 export function listMailbox(db,userId,limit=MAIL_LIMIT){
   if(!Number.isSafeInteger(userId)||userId<=0)
     throw new Error("無效的收件角色帳號");
   const count=Number.isSafeInteger(limit)?Math.max(1,Math.min(limit,MAIL_LIMIT)):MAIL_LIMIT;
+  const hasFamily=Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_mail_links'").get());
+  const family=hasFamily?db.prepare("SELECT kind,subject_id FROM family_mail_links WHERE mail_id=?"):null;
   return db.prepare([
     "SELECT id,event_id,direction,other_name,message,gift_name,quantity,created_at",
     "FROM gift_mail_messages WHERE user_id=?",
     "ORDER BY created_at DESC,id DESC LIMIT ?"
-  ].join(" ")).all(userId,count).map(row=>({
-    id:row.id,type:row.event_id===null?"plain":"gift",
-    direction:row.direction,otherName:row.other_name,message:row.message,
-    giftName:row.gift_name,quantity:row.quantity,createdAt:row.created_at
-  }));
+  ].join(" ")).all(userId,count).map(row=>{
+    const linked=family?.get(row.id);
+    return {
+      id:row.id,type:linked?"family":row.event_id===null?"plain":"gift",
+      direction:row.direction,otherName:row.other_name,message:row.message,
+      giftName:row.gift_name,quantity:row.quantity,createdAt:row.created_at,
+      ...(linked?{familyKind:linked.kind,familySubjectId:linked.subject_id}:{})
+    };
+  });
 }
 
 export function deletePrivateMailboxEntry(db,userId,mailId){

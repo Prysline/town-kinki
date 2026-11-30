@@ -4,6 +4,7 @@
 import {marriageEligible,coupleExpired,dateOutcome,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
+import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
 const safe=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("無效家庭數值");return n;};
 function id(n){if(!Number.isSafeInteger(n)||n<1)throw Error("無效角色或紀錄");return n;}
 export function initFamilyTables(db){
@@ -68,13 +69,16 @@ export function familyInvite(db,rules,actor,{target,kind,message,requestId,now})
  return tx(db,()=>receipt(db,actor,requestId,[target,kind,message],()=>{
   safe(now);const rel=checkPair(db,rules,actor,target,kind);const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
   const row=db.prepare("INSERT INTO family_invites(sender_id,recipient_id,kind,message,created_at,relation_id) VALUES(?,?,?,?,?,?)").run(actor,target,kind,body,now,rel?.id??null);
-  return {inviteId:Number(row.lastInsertRowid)};
+  const inviteId=Number(row.lastInsertRowid);
+  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:target,kind,subjectId:inviteId,message:body,now});
+  return {inviteId};
  }));
 }
 export function acceptFamilyInvite(db,rules,actor,{inviteId,message,requestId,now}){
  return tx(db,()=>receipt(db,actor,requestId,[inviteId,message],()=>{
   safe(now);const v=db.prepare("SELECT * FROM family_invites WHERE id=? AND recipient_id=?").get(id(inviteId),actor);
   if(!v||v.accepted_at!==null)throw Error("找不到本人可接受的邀請");
+  requireFamilyInbox(db,actor,v.kind,v.id);
   const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
   const rel=checkPair(db,rules,actor,v.sender_id,v.kind);
   if(v.kind==="spouse"&&rel.id!==v.relation_id)throw Error("求婚已失效");
@@ -87,6 +91,7 @@ export function acceptFamilyInvite(db,rules,actor,{inviteId,message,requestId,no
    const q=db.prepare("INSERT INTO family_spouses VALUES(?,?)");q.run(actor,relationId);q.run(v.sender_id,relationId);
   }
   db.prepare("UPDATE family_invites SET accepted_at=?,reply=?,relation_id=? WHERE id=?").run(now,body,relationId,v.id);
+  recordFamilyMailInTransaction(db,{senderId:actor,recipientId:v.sender_id,kind:v.kind+"-accepted",subjectId:v.id,message:body,now});
   return {relationId,kind:v.kind};
  }));
 }
@@ -107,7 +112,12 @@ export function familyDate(db,rules,actor,{relationId,name,payment,cardSourceLin
   refreshBankTaxSnapshot(db,actor,today);
   db.prepare("UPDATE family_relations SET memories_json=?,next_date=?,last_actor=?,previous_message=last_message,last_message=? WHERE id=?").run(JSON.stringify(out.memories),out.nextDate,actor,out.message,rel.id);
   let childId=null;
-  if(out.child){const row=db.prepare("INSERT INTO family_children(a_id,b_id,naming_actor,data_json) VALUES(?,?,?,?)").run(rel.a_id,rel.b_id,actor,JSON.stringify(out.child));childId=Number(row.lastInsertRowid);}
+  if(out.child){
+   const row=db.prepare("INSERT INTO family_children(a_id,b_id,naming_actor,data_json) VALUES(?,?,?,?)").run(rel.a_id,rel.b_id,actor,JSON.stringify(out.child));
+   childId=Number(row.lastInsertRowid);
+   const other=rel.a_id===actor?rel.b_id:rel.a_id;
+   recordFamilyMailInTransaction(db,{senderId:other,recipientId:actor,kind:"naming",subjectId:childId,message:"請決定子女的名字。",now,inboxOnly:true});
+  }
   return {...out,childId};
  }));
 }
@@ -136,6 +146,7 @@ export function nameFamilyChild(db,actor,{childId,name,decline=false,requestId,n
  return tx(db,()=>receipt(db,actor,requestId,[childId,name,decline],()=>{
   const row=ownChild(db,actor,childId),child=JSON.parse(row.data_json);
   if(row.naming_actor!==actor||child.name||child.independent)throw Error("沒有命名權限或已命名");
+  requireFamilyInbox(db,actor,"naming",childId);
   if(decline===true){db.prepare("DELETE FROM family_children WHERE id=?").run(row.id);return {removed:true};}
   const value=textValue(name,20).trim();
   if(!value||Array.from(value).reduce((n,ch)=>n+(ch.codePointAt(0)<128?1:2),0)>20)throw Error("無效子女名稱");

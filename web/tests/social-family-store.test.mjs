@@ -4,6 +4,8 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/banking.mjs";
+import {initGiftTables} from "../src/gift-shop.mjs";
+import {initPrivateMailTables,initFamilyMailTables,listMailbox,deletePrivateMailboxEntry,sendPrivateMail} from "../src/private-mail.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
 import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild} from "../src/social-family-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
@@ -13,7 +15,7 @@ const stats=Object.fromEntries(FAMILY_STATS.map(k=>[k,10000]));
 function setup(){
  const db=new DatabaseSync(":memory:");db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);CREATE TABLE characters(id INTEGER PRIMARY KEY,user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,name TEXT,gender TEXT,money INTEGER,bank INTEGER,stats_json TEXT);");
  for(let i=1;i<=7;i++){db.prepare("INSERT INTO users VALUES(?)").run(i);db.prepare("INSERT INTO characters VALUES(?,?,?,?,?,?,?)").run(i,i,"居民"+i,i%2?"male":"female",1000000,0,JSON.stringify(stats));}
- initBankTables(db);initFamilyTables(db);
+ initBankTables(db);initFamilyTables(db);initGiftTables(db);initPrivateMailTables(db);initFamilyMailTables(db);
  for(let i=1;i<=7;i++)writeFamilyProfile(db,rules,options,i,{action:"register",input:{p1:options.p1[1]},requestId:"register_"+i,now});
  return db;
 }
@@ -115,5 +117,37 @@ test("SC-02 SQLite education transfer, alternate caregiver, exact fee and rollba
   assert.throws(()=>educateFamilyChild(db,rules,1,{...args,requestId:"edu_repeat",now:now+10800000}),/另一親方/);
   assert.equal(educateFamilyChild(db,rules,2,{...args,requestId:"edu_other",now:now+10800000}).gain,10);
   assert.equal(JSON.parse(child().data_json).stats.kokugo,20);
+ }finally{db.close();}
+});
+
+test("SC-02 shared typed mailbox, actual inbox consent, pruning and atomic receipt",()=>{
+ const db=setup();try{
+  const inv=familyInvite(db,rules,1,{target:2,kind:"lover",message:"<b>告白</b>",requestId:"mail_invite",now});
+  const a=listMailbox(db,1),b=listMailbox(db,2);
+  assert.equal(a.length,1);assert.equal(b.length,1);
+  assert.equal(a[0].direction,"sent");assert.equal(b[0].direction,"inbox");
+  assert.equal(b[0].type,"family");assert.equal(b[0].familyKind,"lover");assert.equal(b[0].familySubjectId,inv.inviteId);
+  assert.equal(b[0].message,"<b>告白</b>");assert.deepEqual(listMailbox(db,3),[]);
+  assert.throws(()=>deletePrivateMailboxEntry(db,3,b[0].id),/本人/);
+  db.exec("CREATE TRIGGER fail_mail_receipt BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>acceptFamilyInvite(db,rules,2,{inviteId:inv.inviteId,message:"同意",requestId:"mail_accept",now}),/fault/);
+  assert.deepEqual(listMailbox(db,1),a);assert.deepEqual(listMailbox(db,2),b);
+  db.exec("DROP TRIGGER fail_mail_receipt");
+  const arg={inviteId:inv.inviteId,message:"同意",requestId:"mail_accept",now};
+  const result=acceptFamilyInvite(db,rules,2,arg);
+  assert.equal(acceptFamilyInvite(db,rules,2,arg).replayed,true);
+  assert.equal(listMailbox(db,1).length,2);
+  assert.equal(listMailbox(db,1)[0].familyKind,"lover-accepted");
+  const born=familyDate(db,rules,1,{relationId:result.relationId,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"mail_birth",now,today},()=>0.5);
+  assert.equal(listMailbox(db,1)[0].familyKind,"naming");assert.equal(listMailbox(db,1)[0].familySubjectId,born.childId);
+  assert.equal(listMailbox(db,2).some(m=>m.familyKind==="naming"),false);
+  const v=familyInvite(db,rules,3,{target:4,kind:"lover",message:"告白",requestId:"mail_delete",now});
+  deletePrivateMailboxEntry(db,4,listMailbox(db,4)[0].id);
+  assert.throws(()=>acceptFamilyInvite(db,rules,4,{inviteId:v.inviteId,message:"同意",requestId:"mail_removed",now}),/有效家庭通知/);
+  const pruned=familyInvite(db,rules,5,{target:6,kind:"lover",message:"告白",requestId:"mail_prune",now});
+  for(let i=0;i<50;i++)sendPrivateMail(db,7,{recipientName:"居民6",message:"普通信"+i,requestId:"plain_"+String(i).padStart(3,"0"),now:now+i+1});
+  assert.equal(listMailbox(db,6).length,50);assert.equal(listMailbox(db,6).every(m=>m.type==="plain"),true);
+  assert.throws(()=>acceptFamilyInvite(db,rules,6,{inviteId:pruned.inviteId,message:"同意",requestId:"mail_pruned_accept",now}),/有效家庭通知/);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
