@@ -66,8 +66,8 @@ function checkPair(db,rules,actor,target,kind){
 }
 export function familyInvite(db,rules,actor,{target,kind,message,requestId,now}){
  return tx(db,()=>receipt(db,actor,requestId,[target,kind,message],()=>{
-  safe(now);checkPair(db,rules,actor,target,kind);const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
-  const row=db.prepare("INSERT INTO family_invites(sender_id,recipient_id,kind,message,created_at) VALUES(?,?,?,?,?)").run(actor,target,kind,body,now);
+  safe(now);const rel=checkPair(db,rules,actor,target,kind);const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
+  const row=db.prepare("INSERT INTO family_invites(sender_id,recipient_id,kind,message,created_at,relation_id) VALUES(?,?,?,?,?,?)").run(actor,target,kind,body,now,rel?.id??null);
   return {inviteId:Number(row.lastInsertRowid)};
  }));
 }
@@ -77,6 +77,7 @@ export function acceptFamilyInvite(db,rules,actor,{inviteId,message,requestId,no
   if(!v||v.accepted_at!==null)throw Error("找不到本人可接受的邀請");
   const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
   const rel=checkPair(db,rules,actor,v.sender_id,v.kind);
+  if(v.kind==="spouse"&&rel.id!==v.relation_id)throw Error("求婚已失效");
   let relationId;
   if(v.kind==="lover"){
    const row=db.prepare("INSERT INTO family_relations(a_id,b_id,kind,memories_json,next_date) VALUES(?,?,'lover','[0,0,0,0,0]',?)").run(...pair(actor,v.sender_id),Math.floor(now/1000));
@@ -169,4 +170,27 @@ export function settleFamilyAccessInTransaction(db,jobs,actor,today,now){
  db.prepare("UPDATE family_access_days SET last_access_day=? WHERE user_id=?").run(today,actor);
  refreshBankTaxSnapshot(db,actor,today);
  return {total};
+}
+
+function careChild(db,rules,actor,childId,now){
+ const row=ownChild(db,actor,childId),child=JSON.parse(row.data_json),seconds=Math.floor(now/1000);
+ if(!child.name||child.independent)throw Error("子女不在可育兒階段");
+ if(seconds-child.lastCareAt<rules.careHours*3600)throw Error("尚未達育兒間隔");
+ if(child.lastCareActor===actor)throw Error("下次須由另一親方育兒");
+ return {row,child,seconds};
+}
+export function educateFamilyChild(db,rules,actor,{childId,key,amount,payment,cardSourceLine=null,requestId,now,today}){
+ return tx(db,()=>receipt(db,actor,requestId,[childId,key,amount,payment,cardSourceLine],()=>{
+  const {row,child,seconds}=careChild(db,rules,actor,childId,now);
+  if(!["cash","credit"].includes(payment))throw Error("無效付款");
+  settleActorBankInterestInTransaction(db,actor,today,now);
+  if(payment==="credit")requireClassroomCreditCard(db,actor,cardSourceLine,now);
+  const c=character(db,actor),field=payment==="credit"?"bank":"money";
+  const out=educationOutcome(rules,{parentStats:JSON.parse(c.stats_json),childStats:child.stats,key,amount,balance:c[field],height:child.height,weight:child.weight});
+  db.prepare("UPDATE characters SET "+field+"=?,stats_json=? WHERE user_id=?").run(out.balance,JSON.stringify(out.parentStats),actor);
+  if(payment==="credit"&&out.cost)recordBankEntry(db,actor,"ordinary","育兒教育費",out.cost,0,out.balance,now);
+  refreshBankTaxSnapshot(db,actor,today);
+  saveChild(db,row,{...child,stats:out.childStats,total:out.total,lastCareAt:seconds,lastCareActor:actor,lastCareMessage:{kind:"education",key,gain:out.gain,at:seconds}});
+  return {childId,gain:out.gain,cost:out.cost,total:out.total};
+ }));
 }

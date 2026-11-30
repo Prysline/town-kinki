@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/banking.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
-import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction} from "../src/social-family-store.mjs";
+import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild} from "../src/social-family-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi")),options=parseProfileOptions(ini,kekkon),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
 const now=1795996800000,today="2026-11-30",day=86400000;
@@ -88,5 +88,32 @@ test("SC-02 SQLite ranking independence and actor daily remittance, not passive 
   // Expiry by ranking does not delete shared child; manual breakup does.
   assert.deepEqual(rankFamilyRelations(db,rules,now+12*day).removed,[rel]);
   assert.ok(db.prepare("SELECT id FROM family_children WHERE id=?").get(childId));
+ }finally{db.close();}
+});
+
+test("SC-02 SQLite education transfer, alternate caregiver, exact fee and rollback",()=>{
+ const db=setup();try{
+  const rel=link(db,1,2),childId=familyDate(db,rules,1,{relationId:rel,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"date_educate",now,today},()=>0.5).childId;
+  const args={childId,key:"kokugo",amount:10,payment:"cash",requestId:"educate_once",now,today};
+  assert.throws(()=>educateFamilyChild(db,rules,1,args),/階段/);
+  nameFamilyChild(db,1,{childId,name:"子",requestId:"edu_name",now});
+  const read=()=>db.prepare("SELECT money,bank,stats_json FROM characters WHERE user_id=1").get();
+  const child=()=>db.prepare("SELECT data_json FROM family_children WHERE id=?").get(childId);
+  const old=read(),before=child();
+  assert.throws(()=>educateFamilyChild(db,rules,3,args),/本人/);
+  assert.throws(()=>educateFamilyChild(db,rules,1,{...args,amount:1000}),/不足/);
+  db.exec("CREATE TRIGGER fail_child BEFORE UPDATE ON family_children BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>educateFamilyChild(db,rules,1,args),/fault/);
+  assert.deepEqual(read(),old);assert.deepEqual(child(),before);
+  db.exec("DROP TRIGGER fail_child");
+  const result=educateFamilyChild(db,rules,1,args);
+  assert.equal(result.cost,200000);assert.equal(result.gain,10);assert.equal(result.total,10);
+  assert.equal(read().money,old.money-200000);assert.equal(JSON.parse(read().stats_json).kokugo,9990);
+  assert.equal(JSON.parse(child().data_json).stats.kokugo,10);
+  assert.equal(educateFamilyChild(db,rules,1,args).replayed,true);
+  assert.throws(()=>educateFamilyChild(db,rules,2,{...args,requestId:"edu_early",now:now+10799999}),/間隔/);
+  assert.throws(()=>educateFamilyChild(db,rules,1,{...args,requestId:"edu_repeat",now:now+10800000}),/另一親方/);
+  assert.equal(educateFamilyChild(db,rules,2,{...args,requestId:"edu_other",now:now+10800000}).gain,10);
+  assert.equal(JSON.parse(child().data_json).stats.kokugo,20);
  }finally{db.close();}
 });
