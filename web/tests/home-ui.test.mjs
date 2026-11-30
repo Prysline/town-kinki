@@ -187,7 +187,8 @@ test("IT-02／MP-06：只將後端核實的ギフト類公路載具顯示為可�
   assert.match(script,/goToFacility\("road-travel-panel"\)/);
   assert.match(script,/select\.value=String\(vehicle\.sourceLine\)/);
   assert.match(script,/select\.dispatchEvent\(new Event\("change",\{bubbles:true\}\)\)/);
-  assert.match(script,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
+  const roadView=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
+  assert.match(roadView,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
   assert.match(css,/\.inventory-gift-row\{display:flex;/);
   assert.match(html,/id="road-travel-panel"/);
 });
