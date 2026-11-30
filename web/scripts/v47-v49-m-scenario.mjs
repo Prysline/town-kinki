@@ -348,7 +348,16 @@ test("V48 road three-way actual Chrome bus start, replay, pending guard, restart
   await srv.stop({preserveData:true});srv=await start("multi",null,dir);assert.deepEqual((await get()).roadTravel.pending,pending);
   clock(srv,t0+6000);await login(ch,srv,a.cookie);
   await until(ch,"!document.querySelector('#road-travel-arrive').disabled","arrival available after server clock");
-  await click(ch,"#road-travel-arrive");await until(ch,"document.querySelectorAll('#road-travel-history li').length===1&&!document.querySelector('#road-travel-to').disabled","arrival complete");
+  // Record the real arrival response and controls without retrying, refreshing, or relaxing the original assertion.
+  await evaluate(ch,`(()=>{const real=window.fetch.bind(window);window.v48Arrival=null;window.fetch=async(input,init)=>{const res=await real(input,init);if(String(input)==="/api/road/arrive"){const r=await res.clone().json();window.v48Arrival={status:res.status,request:JSON.parse(init.body),trip:r.roadArrivalResult,pending:r.roadTravel?.pending,townId:r.character?.townId,error:r.error};}return res;};return true;})()`);
+  await click(ch,"#road-travel-arrive");
+  try{
+   await until(ch,"document.querySelectorAll('#road-travel-history li').length===1&&!document.querySelector('#road-travel-to').disabled","arrival complete");
+  }finally{
+   const diag=await evaluate(ch,`({http:window.v48Arrival,history:document.querySelectorAll('#road-travel-history li').length,destinationDisabled:document.querySelector('#road-travel-to')?.disabled,vehicleDisabled:document.querySelector('#road-travel-vehicle')?.disabled,startDisabled:document.querySelector('#road-travel-start')?.disabled,arriveDisabled:document.querySelector('#road-travel-arrive')?.disabled,status:document.querySelector('#road-travel-status')?.textContent})`);
+   const actual=await get();console.log("V48_ARRIVAL_DIAGNOSTIC "+JSON.stringify({ui:diag,server:{townId:actual.character.townId,pending:actual.roadTravel.pending,history:actual.roadTravel.history},db:records(srv,tables).rows.arcade_road_trips}));
+  }
+  assert.equal((await evaluate(ch,"window.v48Arrival")).status,200);
   const arrived=await get();assert.equal(arrived.character.townId,2);assert.equal(arrived.character.money,before.character.money-500);assert.equal(arrived.roadTravel.pending,null);
   const trip=arrived.roadTravel.history[0];assert.equal(trip.byBus,true);assert.equal(trip.lost,false);assert.equal(trip.accident,false);assert.deepEqual(trip.exercise,{});
   assert.equal((await call(a,"road/arrive",{tripId:pending.id})).result.roadArrivalResult.replayed,true);

@@ -12,6 +12,10 @@ function run(root){
   assert.equal(r.status,0,root);const result=lines.filter(l=>l.includes("# V_DIFF ")).map(l=>JSON.parse(Buffer.from(l.split("# V_DIFF ")[1],"base64").toString("utf8")));assert.equal(result.length,counts[kind]);return result;
  }finally{unlinkSync(path);}
 }
-const a=run(dirs[0]),b=run(dirs[1]),c=run(dirs[2]);
+// Preserve failure status, but collect independent evidence from all three candidates.
+const results=[],errors=[];
+for(const root of dirs){try{results.push(run(root));}catch(error){errors.push(error);results.push(null);console.error("V_CANDIDATE_FAILURE "+root+" "+error.message);}}
+if(errors.length)throw new AggregateError(errors,"Three-way verification failed; all candidate jobs attempted");
+const [a,b,c]=results;
 for(let i=0;i<a.length;i++){assert.deepEqual(b[i],a[i],"M1 "+a[i].label);assert.deepEqual(c[i],a[i],"M2 "+a[i].label);console.log("V_STEP "+kind+" "+a[i].label);}
 console.log("V_THREE_WAY "+JSON.stringify({kind,steps:a.length,http:true,chrome:true,sqlite:true,controlled:true,human:false}));
