@@ -149,3 +149,73 @@ test("SC-02 solo cannot manufacture another player or family through routes",asy
   assert.equal((await api(srv.url,"family/action",{action:"invite",target:2,kind:"lover",message:"邀請",requestId:"solo_invite"})).status,403);
  }finally{await srv.stop();}
 });
+
+test("SC-02 spouse primary shop HTTP: consent, actor funding, price, revocation and restart",async()=>{
+ const seed=directory=>{
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   db.exec("CREATE TABLE town_maps(town_id INTEGER PRIMARY KEY,original_name TEXT NOT NULL DEFAULT '',original_record TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,tiles_json TEXT NOT NULL,updated_at INTEGER NOT NULL)");
+   const tiles=Array(192).fill("");tiles[0]="空地";tiles[1]="問屋";
+   db.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(3,'和歌山アイランド','legacy-import',?,?)").run(JSON.stringify(tiles),Date.now());
+  }finally{db.close();}
+ };
+ let srv=await start("multi",seed);const directory=srv.directory;
+ try{
+  const accounts=[];
+  for(let i=1;i<=3;i++){
+   const a=await api(srv.url,"register",{username:"spouse_shop_"+i,password:"family-shop-pass"});
+   assert.equal(a.status,200);
+   assert.equal((await api(srv.url,"character",{name:"店鋪家庭"+i,gender:i===2?"female":"male",stats:defaultStats()},a.cookie)).status,200);
+   assert.equal((await api(srv.url,"move",{townId:3},a.cookie)).status,200);accounts.push(a);
+  }
+  const [a,b,c]=accounts,call=(who,path,data)=>api(srv.url,path,data,who.cookie),family=(who,data)=>call(who,"family/action",data),read=who=>call(who,"state");
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{db.prepare("UPDATE characters SET stats_json=?,bank=100000000").run(JSON.stringify({...defaultStats(),love:200}));}finally{db.close();}
+  for(const [i,who] of accounts.entries())assert.equal((await family(who,{action:"register",input:{comment:"店家"+i},requestId:"shop_profile_"+i})).status,200);
+  const target=(await call(a,"family/overview?name="+encodeURIComponent("店鋪家庭2"))).result.profiles[0].userId;
+  const iv=await family(a,{action:"invite",kind:"lover",target,message:"告白",requestId:"shop_lover"});
+  assert.equal(iv.status,200,JSON.stringify(iv.result));
+  const accepted=await family(b,{action:"accept",inviteId:iv.result.familyResult.inviteId,message:"同意",requestId:"shop_lover_accept"});
+  assert.equal(accepted.status,200,JSON.stringify(accepted.result));
+  const relationId=accepted.result.familyResult.relationId;
+  // Controlled memory precondition, but actual proposal, typed consent, house and commerce use HTTP.
+  const db2=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{db2.prepare("UPDATE family_relations SET memories_json='[10000,10000,10000,10000,10000]' WHERE id=?").run(relationId);}finally{db2.close();}
+  const proposal=await family(a,{action:"invite",kind:"spouse",target,message:"求婚",requestId:"shop_propose"});
+  assert.equal(proposal.status,200,JSON.stringify(proposal.result));
+  assert.equal((await family(b,{action:"accept",inviteId:proposal.result.familyResult.inviteId,message:"同意結婚",requestId:"shop_marriage"})).status,200);
+  const built=await call(a,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"bank"});
+  assert.equal(built.status,200,JSON.stringify(built.result));const houseId=built.result.houses[0].id;
+  assert.equal((await read(b)).result.spouseShopHomes[0].houseId,houseId);
+  assert.deepEqual((await read(c)).result.spouseShopHomes,[]);
+  assert.equal((await call(b,"house/room/config",{houseId,slots:[{type:"1",title:"夫妻商店"}]})).status,200);
+  const s=(await read(b)).result;
+  const pick=s.wholesaleGoods.find(x=>s.shopCategories.includes(x.category)&&x.category!=="スーパー"&&x.price>=10&&x.price<=10000&&x.stock>=3);
+  assert.ok(pick);
+  assert.equal((await call(c,"shop/config",{houseId,category:pick.category,title:"外人"})).status,400);
+  assert.equal((await call(b,"shop/config",{houseId,category:pick.category,title:"配偶商店"})).status,200);
+  assert.equal((await read(a)).result.myShops[0].title,"配偶商店");
+  const ownerBank=(await read(a)).result.character.bank,actorBank=(await read(b)).result.character.bank;
+  const buy={houseId,sku:pick.sku,quantity:2,requestId:"spouse_http_buy"};
+  assert.equal((await call(c,"wholesale/buy",buy)).status,400);
+  const purchased=await call(b,"wholesale/buy",buy);assert.equal(purchased.status,200,JSON.stringify(purchased.result));
+  assert.equal(purchased.result.character.bank,actorBank-pick.price*2);
+  assert.equal(purchased.result.spouseShopHomes[0].inventory[0].quantity,2);
+  assert.deepEqual(purchased.result.myShops,[]);
+  assert.equal((await read(a)).result.character.bank,ownerBank);
+  assert.equal((await read(a)).result.myShops[0].inventory[0].quantity,2);
+  assert.equal((await call(b,"shop/price",{houseId,sku:pick.sku,price:pick.price})).status,200);
+  assert.equal((await call(c,"shop/price",{houseId,sku:pick.sku,price:pick.price})).status,400);
+  assert.equal((await call(b,"wholesale/return",{houseId,sku:pick.sku,quantity:0,requestId:"spouse_http_return"})).status,400);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await call(b,"wholesale/buy",buy)).result.wholesaleResult.replayed,true);
+  assert.equal((await read(b)).result.spouseShopHomes[0].inventory[0].quantity,2);
+  assert.equal((await family(b,{action:"break",relationId,requestId:"spouse_http_divorce"})).status,200);
+  assert.deepEqual((await read(b)).result.spouseShopHomes,[]);
+  assert.equal((await call(b,"wholesale/buy",{...buy,requestId:"spouse_http_fresh"})).status,400);
+  assert.equal((await call(b,"shop/price",{houseId,sku:pick.sku,price:pick.price})).status,400);
+  assert.equal((await call(b,"shop/config",{houseId,category:pick.category,title:"失效"})).status,400);
+  assert.equal((await read(a)).result.myShops[0].inventory[0].quantity,2);
+  assert.equal((await call(b,"wholesale/buy",buy)).result.wholesaleResult.replayed,true);
+ }finally{await srv.stop();}
+});
