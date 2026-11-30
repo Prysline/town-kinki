@@ -154,7 +154,7 @@ let selectedHouseSpot = null;
 let selectedMapTown = null;
 let mapEditBusy = false;
 let activeRoom = null;
-const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName});
+const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName,displayJobName});
 const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
