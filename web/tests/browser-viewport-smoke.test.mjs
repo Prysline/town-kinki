@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { settleDailyIllnessEvent } from "../src/events.mjs";
+import {storeTownMap} from "../src/town-storage.mjs";
 import { decodeLegacyText } from "../src/engine.mjs";
 import { parseLegacyRetailCatalog } from "../src/retail.mjs";
 import { join } from "node:path";
@@ -1292,4 +1293,62 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     assert.equal(after.character.bodyEnergy,21);assert.equal(after.character.brainEnergy,23);
     console.log("UI_ONSEN "+JSON.stringify({widths:[1440,768,375],options:8,reload:true,exit:true}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("HS-03 Chrome enterprise: real additional remodel, committed response lost, reload and explicit same receipt replay",{timeout:90000},async()=>{
+ const workspace=mkdtempSync(join(tmpdir(),"town-chrome-enterprise-"));
+ const dataDir=join(workspace,"sqlite");let web=null,chrome=null;
+ try{
+  web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
+  await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+  await chrome.send("Page.navigate",{url:web.url});await until(chrome,"!document.querySelector('#create')?.hidden","建角");
+  await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"企業回執驗收");await click(chrome,"#create-submit");
+  await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+  // Controlled preconditions only: fund character and supply original buildable map.
+  const db=new DatabaseSync(join(dataDir,"solo.sqlite"));
+  try{
+   storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=0").run();
+  }finally{db.close();}
+  const built=await evaluate(chrome,`(async()=>{
+   const post=async(path,data)=>{const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(JSON.stringify(j));return j;};
+   await post('house/build',{row:0,column:0,image:'house/kamakura.gif',interiorRank:3,payment:'cash'});
+   return (await post('enterprise/build',{kind:'operation',image:'house/kamakura.gif',row:0,column:1,payment:'cash',requestId:'browser_enterprise_seed'})).enterpriseResult;
+  })()`);
+  const id=built.houseId;
+  await chrome.send("Page.reload");
+  await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重新載入");
+  if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+  await until(chrome,"!document.querySelector('#game')?.hidden","住宅畫面已載入");
+  await evaluate(chrome,"window.confirm=()=>true");await click(chrome,"#facility-tab-house");
+  const visit='#owned-houses button[data-house-id="'+id+'"]';
+  const form='#owned-houses .owned-house:has(button[data-house-id="'+id+'"]) .house-remodel-form';
+  await until(chrome,"Boolean(document.querySelector("+JSON.stringify(form)+"))","追加建物改裝");
+  const before=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  await evaluate(chrome,`(()=>{const s=document.querySelector(${JSON.stringify(form+" select")});s.value='house/kamakura.gif';s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()`);
+  await loseBattleResponse(chrome,"enterprise/remodel");
+  await click(chrome,form+' button[type="submit"]');
+  await until(chrome,"window.hRetry?.lost&&Boolean(document.querySelector('#enterprise-retry-pending'))","真交易提交但遺失回應");
+  const first=await evaluate(chrome,"window.hRetry.requests[0]");
+  assert.ok(first.requestId);
+  const committed=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  assert.equal(committed.character.money,before.character.money-1000000);
+  await chrome.send("Page.reload");
+  await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","交易後重新載入");
+  if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+  await until(chrome,"!document.querySelector('#game')?.hidden","重載住宅");
+  await click(chrome,"#facility-tab-house");
+  await until(chrome,"!document.querySelector('#enterprise-retry-pending')?.disabled&&Boolean(document.querySelector('#enterprise-retry-pending'))","跨頁未確認回執");
+  await evaluate(chrome,`(()=>{const real=window.fetch.bind(window);window.enterpriseReplay=null;window.fetch=async(input,init)=>{const r=await real(input,init);if(String(input)==='/api/enterprise/remodel')window.enterpriseReplay={request:JSON.parse(init.body),response:await r.clone().json()};return r;};return true;})()`);
+  await viewport(chrome,375,812);await click(chrome,"#enterprise-retry-pending");
+  await until(chrome,"window.enterpriseReplay?.response?.enterpriseResult?.replayed===true&&!document.querySelector('#enterprise-retry-pending')","正式 UI 重送同一回執");
+  assert.deepEqual(await evaluate(chrome,"window.enterpriseReplay.request"),first);
+  const after=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  assert.equal(after.character.money,committed.character.money);
+  await click(chrome,visit);await until(chrome,"!document.querySelector('#enterprise-visit-panel').hidden","進入運營企業");
+  assert.match(await evaluate(chrome,"document.querySelector('#enterprise-visit-title').textContent"),/運營公司/);
+  await viewport(chrome,768,1024);
+  assert.equal(await evaluate(chrome,"document.querySelector('#enterprise-visit-panel').hidden"),false);
+  console.log("UI_ENTERPRISE "+JSON.stringify({widths:[1440,375,768],reloaded:true,replayed:true,charged:1000000}));
+ }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });

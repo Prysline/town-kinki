@@ -419,9 +419,10 @@
             <dl id="house-quote" class="stats"></dl>
             <button id="house-submit" type="submit" disabled>確認建造房屋</button>
           </form>
+          <div id="enterprise-build-panel" class="housing-form" hidden></div>
           <h3>我擁有的房屋</h3>
           <div id="owned-houses" class="owned-houses"></div>
-          <p class="small">出售房屋時，依原版只退還該城鎮的土地地價，不退外觀與室內費用。出售後原空地會復原，可以再購買其他地點。目前住宅內可設商店，向問屋進貨並由其他玩家實際購買；配偶代理、分店與公司仍待移植。</p>
+          <p class="small">出售房屋時，依原版只退還該城鎮的土地地價，不退外觀與室內費用。出售後原空地會復原，可以再購買其他地點。目前住宅內可設商店，向問屋進貨並由其他玩家實際購買；配偶代理及販賣店特殊物品仍待移植；企業製造需要已設定的本人一般住宅商店。</p>
           <details class="history-details">
           <summary>查看住宅交易及改裝紀錄</summary>
           <h3>住宅交易紀錄</h3>
@@ -429,6 +430,10 @@
           <h3>房屋改裝紀錄</h3>
           <div id="house-remodel-events" class="house-events"></div>
         </details>
+        </section>
+        <section class="card" id="enterprise-visit-panel" hidden>
+          <div class="heading"><h2 id="enterprise-visit-title">企業</h2><button type="button" class="secondary" id="enterprise-visit-close">離開企業</button></div>
+          <div id="enterprise-visit-body"></div>
         </section>
         <section class="card" id="room-panel" hidden>
           <div class="heading">
