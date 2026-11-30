@@ -9,7 +9,7 @@ export const GIFT_RECEIVED_LIMIT=10;
 export const GIFT_MAIL_LIMIT=50;
 const DEFAULT_GIFT_MESSAGE="送給你的禮物";
 const VALID_REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
-const EDITABLE=new Set(["__web_retail__","__web_gift__","__web_recycle__","__web_store__"]);
+const EDITABLE=new Set(["__web_retail__","__web_gift__","__web_recycle__","__web_store__","__web_resale__"]);
 const DAY_MS=86400000;
 function requireArgs(userId,requestId,now){
   if(!Number.isSafeInteger(userId)||userId<1||

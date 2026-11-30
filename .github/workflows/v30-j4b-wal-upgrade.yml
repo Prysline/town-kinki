@@ -1,0 +1,20 @@
+name: V30 J-4b WAL upgrade independent (validation only)
+on:
+  push:
+    branches: [validation/v30-j4b-wal-upgrade-20261130]
+jobs:
+  j4b:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse b64f8217acacfa2900e7dfda0c6a0ff448afc3cc^{tree})" = "4235397979607ca9da04663d76edd38a3f462759"
+          git merge-base --is-ancestor b64f8217acacfa2900e7dfda0c6a0ff448afc3cc HEAD
+          cd web
+          node --test tests/sqlite-pr128-event-receipts-upgrade.test.mjs tests/enterprise-manufacture-resale-source.test.mjs

@@ -77,6 +77,9 @@ export function initWholesaleTables(db){
   const cols=new Set(db.prepare("PRAGMA table_info(player_shop_stock)").all().map(x=>x.name));
   if(!cols.has("sale_price"))
     db.exec("ALTER TABLE player_shop_stock ADD COLUMN sale_price INTEGER");
+  // Original manufactured products need not obey wholesale purchase limits.
+  db.exec("CREATE TABLE IF NOT EXISTS player_manufactured_stock(owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,house_id INTEGER REFERENCES player_shops(house_id) ON DELETE SET NULL,sku TEXT PRIMARY KEY,category TEXT NOT NULL,name TEXT NOT NULL,unit_price INTEGER NOT NULL CHECK(unit_price>=0),quantity INTEGER NOT NULL CHECK(quantity>0),raw_fields_json TEXT NOT NULL,updated_at INTEGER NOT NULL,sale_price INTEGER);");
+  db.exec("CREATE VIEW IF NOT EXISTS player_shop_all_stock AS SELECT house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at,sale_price,0 AS manufactured FROM player_shop_stock UNION ALL SELECT house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at,sale_price,1 AS manufactured FROM player_manufactured_stock WHERE house_id IS NOT NULL;");
 }
 export function defaultStorePrice(basePrice,shopCategory){
   if(!Number.isSafeInteger(basePrice)||basePrice<=0)throw new Error("商店進貨原價不正確");
@@ -164,15 +167,15 @@ export function listShopInventory(db,userId,houseId){
     "WHERE h.id=? AND h.owner_user_id=?"
   ].join(" ")).get(houseId,userId))return [];
   return db.prepare([
-    "SELECT sku,category,name,unit_price,quantity,sale_price FROM player_shop_stock",
-    "WHERE house_id=? ORDER BY category,name LIMIT 110"
+    "SELECT sku,category,name,unit_price,quantity,sale_price,manufactured FROM player_shop_all_stock",
+    "WHERE house_id=? ORDER BY category,name"
   ].join(" ")).all(houseId).map(x=>({
     sku:x.sku,category:x.category,name:x.name,unitPrice:x.unit_price,quantity:x.quantity,
-    salePrice:x.sale_price??defaultStorePrice(x.unit_price,
-      db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId).category),
-    customPrice:x.sale_price!==null,
-    ...storePriceRange(x.unit_price,
-      db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId).category)
+    salePrice:x.sale_price??(x.manufactured&&x.unit_price===0?0:defaultStorePrice(x.unit_price,
+      db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId).category)),
+    customPrice:x.sale_price!==null,manufactured:Boolean(x.manufactured),
+    ...(x.manufactured&&x.unit_price===0?{min:0,max:0}:storePriceRange(x.unit_price,
+      db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId).category))
   }));
 }
 export function configurePlayerShop(db,userId,houseId,{category,title,confirmClear=false}={},now=Date.now()){
@@ -194,24 +197,34 @@ export function configurePlayerShop(db,userId,houseId,{category,title,confirmCle
       throw new Error("請先在住宅室內設定「お店」欄位");
     const before=db.prepare("SELECT category FROM player_shops WHERE house_id=?").get(houseId);
     const changed=before&&before.category!==category;
-    const stock=changed?db.prepare("SELECT COUNT(*) AS n FROM player_shop_stock WHERE house_id=?")
+    const stock=changed?db.prepare("SELECT COUNT(*) AS n FROM player_shop_all_stock WHERE house_id=?")
       .get(houseId).n:0;
-    if(stock&&!confirmClear)throw new Error("變更商店類別會清空全部進貨，請明確確認");
-    if(changed)db.prepare("DELETE FROM player_shop_stock WHERE house_id=?").run(houseId);
+    const isPrimary=!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enterprise_buildings'").get()||
+      !db.prepare("SELECT 1 FROM enterprise_buildings WHERE house_id=?").get(houseId);
+    const orphanMismatch=isPrimary?db.prepare("SELECT COUNT(*) n FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").get(userId,category).n:0;
+    if((stock||orphanMismatch)&&!confirmClear)throw new Error("變更商店類別會清空全部進貨，請明確確認");
+    if(changed){
+      db.prepare("DELETE FROM player_shop_stock WHERE house_id=?").run(houseId);
+      db.prepare("DELETE FROM player_manufactured_stock WHERE house_id=?").run(houseId);
+    }
     db.prepare([
       "INSERT INTO player_shops(house_id,owner_user_id,category,title,created_at)",
       "VALUES(?,?,?,?,?) ON CONFLICT(house_id) DO UPDATE SET",
       "category=excluded.category,title=excluded.title"
     ].join(" ")).run(houseId,userId,category,title.trim(),now);
+    if(isPrimary){
+      if(orphanMismatch)db.prepare("DELETE FROM player_manufactured_stock WHERE owner_user_id=? AND house_id IS NULL AND category<>?").run(userId,category);
+      db.prepare("UPDATE player_manufactured_stock SET house_id=? WHERE owner_user_id=? AND house_id IS NULL AND category=?").run(houseId,userId,category);
+    }
     db.exec("COMMIT");
-    return {houseId,category,title:title.trim(),stockCleared:stock>0};
+    return {houseId,category,title:title.trim(),stockCleared:stock>0||orphanMismatch>0};
   }catch(e){db.exec("ROLLBACK");throw e;}
 }
-function validateAction(userId,requestId,now,hasBuilding,quantity){
+function validateAction(userId,requestId,now,hasBuilding,quantity,limit=SHOP_ITEM_LIMIT){
   if(!Number.isSafeInteger(userId)||userId<1||typeof requestId!=="string"||
      !ID.test(requestId)||!Number.isSafeInteger(now)||now<=0||
      typeof hasBuilding!=="function"||!Number.isSafeInteger(quantity)||
-     quantity<0||quantity>SHOP_ITEM_LIMIT)
+     quantity<0||quantity>limit)
     throw new Error("問屋交易請求格式不正確");
 }
 function tx(db,userId,requestId,now,action,houseId,sku,quantity,work){
@@ -307,14 +320,16 @@ export function buyWholesale(db,userId,catalog,{
 export function returnWholesale(db,userId,{
   houseId,sku,quantity=0,requestId,now,hasBuilding
 }={}){
-  validateAction(userId,requestId,now,hasBuilding,quantity);
+  validateAction(userId,requestId,now,hasBuilding,quantity,MAX);
   if(typeof sku!=="string"||!sku)throw new Error("請選擇退貨商品");
   return tx(db,userId,requestId,now,"return",houseId,sku,quantity,()=>{
     const shop=requireShop(db,userId,houseId);
     // 退貨入口在 original_house.cgi 的商店設定內，不要求再次進入問屋。
-    const row=db.prepare("SELECT * FROM player_shop_stock WHERE house_id=? AND sku=?")
+    const row=db.prepare("SELECT * FROM player_shop_all_stock WHERE house_id=? AND sku=?")
       .get(houseId,sku);
     if(!row)throw new Error("商店倉庫沒有這項可退商品");
+    if(!row.manufactured&&quantity>SHOP_ITEM_LIMIT)throw new Error("問屋退貨數量超出上限");
+    const table=row.manufactured?"player_manufactured_stock":"player_shop_stock";
     const moved=quantity===0?row.quantity:quantity;
     if(moved<1||moved>row.quantity)throw new Error("退貨數量不能超過店鋪庫存");
     const numerator=BigInt(row.unit_price)*BigInt(moved)*
@@ -326,14 +341,14 @@ export function returnWholesale(db,userId,{
       throw new Error("退貨金額超出安全範圍");
     const refund=Number(refundBig);
     if(moved===row.quantity){
-      db.prepare("DELETE FROM player_shop_stock WHERE house_id=? AND sku=?")
+      db.prepare("DELETE FROM "+table+" WHERE house_id=? AND sku=?")
         .run(houseId,sku);
     }else{
       const raw=JSON.parse(row.raw_fields_json);
       if(!Array.isArray(raw)||raw.length!==33)throw new Error("店鋪原始商品資料損壞");
       raw[24]=String(row.quantity-moved);
       db.prepare([
-        "UPDATE player_shop_stock SET quantity=?,raw_fields_json=?,updated_at=?",
+        "UPDATE "+table+" SET quantity=?,raw_fields_json=?,updated_at=?",
         "WHERE house_id=? AND sku=?"
       ].join(" ")).run(row.quantity-moved,JSON.stringify(raw),now,houseId,sku);
     }
