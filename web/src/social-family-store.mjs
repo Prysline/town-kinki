@@ -1,7 +1,7 @@
 // SC-02 isolated persistence candidate. Not registered as a public route.
 // Stable user IDs, one relationship authority, typed consent records.
 // Mail/gift/news/house ACL adapters are still required before production exposure.
-import {marriageEligible,coupleExpired,dateOutcome,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
+import {marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
@@ -42,12 +42,17 @@ function validatedProfile(options,input){
  if(!input||typeof input!=="object")throw Error("無效媒合資料");
  return {...Object.fromEntries(Object.entries(options).map(([key,values])=>{const v=input[key]??"";if(!values.includes(v))throw Error("無效原版媒合選項");return [key,v];})),comment:textValue(input.comment??"",1000)};
 }
-export function writeFamilyProfile(db,rules,options,actor,{action,input=null,requestId,now}){
+export function writeFamilyProfile(db,rules,options,actor,{action,input=null,requestId,now},jobs=[]){
  return tx(db,()=>receipt(db,actor,requestId,[action,input],()=>{
   safe(now);character(db,actor);
   if(action==="delete"){db.prepare("DELETE FROM family_profiles WHERE user_id=?").run(actor);return {deleted:true};}
   if(action!=="register")throw Error("無效媒合操作");love(db,rules,actor);
-  const data=validatedProfile(options,input);
+  const data=validatedProfile(options,input),c=character(db,actor);
+  const term=db.prepare("SELECT term_balance FROM bank_accounts WHERE user_id=?").get(actor)?.term_balance??0;
+  const loan=db.prepare("SELECT daily_payment,remaining_payments FROM bank_loans WHERE user_id=?").get(actor);
+  const assets=BigInt(c.money)+BigInt(c.bank)+BigInt(term)-BigInt(loan?.daily_payment??0)*BigInt(loan?.remaining_payments??0);
+  if(assets>BigInt(Number.MAX_SAFE_INTEGER)||assets<BigInt(Number.MIN_SAFE_INTEGER))throw Error("資產超出安全範圍");
+  data.assets=Number(assets);data.job=jobs.find(j=>j.key===c.job_id)?.originalName??"";
   db.prepare("INSERT INTO family_profiles VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET profile_json=excluded.profile_json,updated_at=excluded.updated_at").run(actor,JSON.stringify(data),now);
   return {registered:true};
  }));
@@ -207,5 +212,59 @@ export function educateFamilyChild(db,rules,actor,{childId,key,amount,payment,ca
   refreshBankTaxSnapshot(db,actor,today);
   saveChild(db,row,{...child,stats:out.childStats,total:out.total,lastCareAt:seconds,lastCareActor:actor,lastCareMessage:{kind:"education",key,gain:out.gain,at:seconds}});
   return {childId,gain:out.gain,cost:out.cost,total:out.total};
+ }));
+}
+
+function requireEnabled(db,rules,actor){character(db,actor);if(!rules.enabled)throw Error("戀愛系統未啟用");}
+export function familyOverview(db,rules,options,actor,now,{name="",page=0,filters={}}={}){
+ requireEnabled(db,rules,actor);
+ const c=character(db,actor),mine=profile(db,actor),seconds=Math.floor(now/1000);
+ safe(page);if(!rules.pageSize||page%rules.pageSize!==0)throw Error("無效媒合頁碼");
+ if(typeof name!=="string"||name.length>40)throw Error("無效角色名稱");
+ for(const [key,value] of Object.entries(filters))if(!options[key]?.includes(value))throw Error("無效媒合條件");
+ const rows=db.prepare("SELECT p.*,c.name,c.gender FROM family_profiles p JOIN characters c ON c.user_id=p.user_id ORDER BY p.updated_at DESC,p.user_id DESC").all();
+ const view=r=>({userId:r.user_id,name:r.name,gender:r.gender,...JSON.parse(r.profile_json)});
+ const candidates=rows.filter(r=>r.user_id!==actor&&(rules.sameSex||c.gender!==r.gender)&&(!name||r.name===name)).map(view)
+  .filter(p=>Object.entries(filters).every(([key,value])=>!value||p[key]===value));
+ const relations=db.prepare("SELECT r.*,a.name a_name,b.name b_name FROM family_relations r JOIN characters a ON a.user_id=r.a_id JOIN characters b ON b.user_id=r.b_id WHERE r.a_id=? OR r.b_id=? ORDER BY r.id DESC").all(actor,actor).map(r=>{
+  const other=r.a_id===actor?r.b_id:r.a_id,values=JSON.parse(r.memories_json);
+  return {id:r.id,partnerId:other,partnerName:r.a_id===actor?r.b_name:r.a_name,kind:r.kind,memories:values,total:values.reduce((a,b)=>a+b,0),nextDate:r.next_date,lastMessage:r.last_message,previousMessage:r.previous_message,canDate:r.next_date<=seconds&&r.last_actor!==actor,
+   canPropose:r.kind==="lover"&&Boolean(mine)&&Boolean(profile(db,other))&&JSON.parse(c.stats_json).love>=rules.needLove&&marriageEligible(rules,values)&&!db.prepare("SELECT 1 FROM family_spouses WHERE user_id IN (?,?)").get(actor,other)};
+ });
+ const children=db.prepare("SELECT f.*,a.name a_name,b.name b_name FROM family_children f JOIN characters a ON a.user_id=f.a_id JOIN characters b ON b.user_id=f.b_id WHERE f.a_id=? OR f.b_id=? ORDER BY f.id DESC").all(actor,actor).map(row=>{
+  const child=JSON.parse(row.data_json);
+  return {...child,id:row.id,otherParent:row.a_id===actor?row.b_name:row.a_name,age:childAge(child.bornAt,seconds),canName:!child.name&&row.naming_actor===actor,
+   canCare:Boolean(child.name)&&!child.independent&&seconds-child.lastCareAt>=rules.careHours*3600&&child.lastCareActor!==actor};
+ });
+ return {ownProfile:mine?view(rows.find(r=>r.user_id===actor)):null,canRegister:JSON.parse(c.stats_json).love>=rules.needLove,options,profiles:candidates.slice(page,page+rules.pageSize),page,totalProfiles:candidates.length,pageSize:rules.pageSize,relations,children,dates:rules.dates,needLove:rules.needLove,maxPartners:rules.maxPartners,marriageTotal:rules.marriageTotal,marriageEach:rules.marriageEach,educationFee:rules.educationFee,careHours:rules.careHours};
+}
+export function familyRanking(db,rules,kind,now){
+ const seconds=Math.floor(now/1000);
+ if(kind==="couples"){
+  const rows=db.prepare("SELECT r.*,a.name a_name,b.name b_name FROM family_relations r JOIN characters a ON a.user_id=r.a_id JOIN characters b ON b.user_id=r.b_id ORDER BY r.id DESC").all().map(r=>{
+   const memories=JSON.parse(r.memories_json);
+   const label=r.kind==="spouse"?"spouse":db.prepare("SELECT 1 FROM family_spouses WHERE user_id IN (?,?)").get(r.a_id,r.b_id)?"affair":"lover";
+   return {names:[r.a_name,r.b_name],kind:label,memories,total:memories.reduce((a,b)=>a+b,0)};
+  });
+  return {couples:[...rows].sort((a,b)=>b.total-a.total),topMemories:Array.from({length:5},(_,i)=>[...rows].sort((a,b)=>b.memories[i]-a.memories[i]).slice(0,3))};
+ }
+ if(kind!=="children")throw Error("無效排行");
+ const groups={preschool:[],primary:[],middle:[],high:[],adult:[],senior:[]};
+ const rows=db.prepare("SELECT f.*,a.name a_name,b.name b_name FROM family_children f JOIN characters a ON a.user_id=f.a_id JOIN characters b ON b.user_id=f.b_id ORDER BY f.id DESC").all().map(r=>({...JSON.parse(r.data_json),parents:[r.a_name,r.b_name]})).filter(c=>c.name).sort((a,b)=>b.bornAt-a.bornAt);
+ for(const c of rows){
+  const age=childAge(c.bornAt,seconds),group=age>Math.trunc((rules.maxAge-18)/2)+19?"senior":age>18?"adult":age>=16?"high":age>=13?"middle":age>=7?"primary":"preschool";
+  // Original loops stop AFTER incrementing rank to 20, so minor groups show 19.
+  if(!["adult","senior"].includes(group)&&groups[group].length>=19)continue;
+  groups[group].push({name:c.name,parents:c.parents,age,height:c.height,weight:c.weight,total:c.total,job:c.job??"",sex:c.sex});
+ }
+ return {groups};
+}
+export function updateFamilyContact(db,actor,{childId,first="",second="",requestId}){
+ return tx(db,()=>receipt(db,actor,requestId,["contact",childId,first,second],()=>{
+  const row=ownChild(db,actor,childId),child=JSON.parse(row.data_json);
+  if(!child.name||child.independent)throw Error("子女不在可育兒階段");
+  const a=textValue(first,1000),b=textValue(second,25);
+  saveChild(db,row,{...child,contact1:a||child.contact1||"",contact2:b||child.contact2||""});
+  return {childId};
  }));
 }

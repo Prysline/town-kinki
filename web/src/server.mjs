@@ -17,7 +17,9 @@ import { parseResaleRules } from "./enterprise-resale-source.mjs";
 import { parseEnterpriseRules, EXTRA_KINDS } from "./enterprise-source.mjs";
 import { initEnterpriseTables, extraBuildingKind, settleEnterpriseAccessInTransaction } from "./enterprise-store.mjs";
 import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
-import {initFamilyTables,settleFamilyAccessInTransaction} from "./social-family-store.mjs";
+import {initFamilyTables,settleFamilyAccessInTransaction,parseProfileOptions} from "./social-family-store.mjs";
+import {parseFamilyRules} from "./social-family-source.mjs";
+import {familyRead,familyWrite} from "./routes/family.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
 import { parseLegacyMeals, eatMeal, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
@@ -161,6 +163,8 @@ const houseCatalog = parseHouseCatalog(
 );
 const enterpriseRules=parseEnterpriseRules(...["command.pl","unei_2.pl","kaishiya.pl","original_house.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
 const resaleRules=parseResaleRules(...["basic.cgi","mothimonohanbai.cgi","town_ini.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
+const familySources=["town_ini.cgi","kekkon.cgi","dat_dir/love.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name))));
+const familyRules=parseFamilyRules(...familySources),familyOptions=parseProfileOptions(...familySources);
 const importedTownIds = bootstrapLegacyTownMaps(db, REPO_ROOT);
 
 const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
@@ -678,6 +682,14 @@ async function handle(req, res) {
           }))
         }
       });
+    }
+    if(req.method==="GET"&&path==="/api/family/overview"){
+      const visitor=getUser(req);
+      if(!visitor)throw new HttpError(401,"請先登入");
+      if(MODE!=="multi")throw new HttpError(403,"單機沒有其他玩家可建立家庭");
+      if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      try{return sendJson(res,200,familyRead({db,rules:familyRules,options:familyOptions,userId:visitor.id,params:url.searchParams,now:gameNow()}));}
+      catch(error){throw new HttpError(400,error.message);}
     }
     if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
       const visitor=getUser(req);
@@ -1316,6 +1328,13 @@ async function handle(req, res) {
       return sendJson(res,200,{ ...snapshot(user),loanResult:result });
     }
 
+    if(path==="/api/family/action"){
+      if(MODE!=="multi")throw new HttpError(403,"單機沒有其他玩家可建立家庭");
+      const now=gameNow();let result;
+      try{result=familyWrite({db,rules:familyRules,options:familyOptions,jobs,userId:user.id,data,now,today:calendarDay(now,GAME_TIMEZONE)});}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,{...snapshot(user),familyResult:result});
+    }
     if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
       const now=gameNow();let result;
       try{result=enterpriseWrite({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:user.id,path,data,now,today:calendarDay(now,GAME_TIMEZONE),resaleRules});}

@@ -13,7 +13,7 @@ function number(source,name){const v=assignment(source,name);if(!/^\d+$/.test(v)
 export function parseFamilyRules(ini,kekkon,love){
  const n=k=>number(ini,k);
  const rules={enabled:n("renai_system_on")===1,needLove:n("need_love"),sameSex:n("douseiai_per")===1,
-  maxPartners:n("koibito_seigen"),marriageTotal:n("aijou_kijun"),marriageEach:n("omoide_kijun"),
+  pageSize:n("hyouzi_max_grobal"),maxPartners:n("koibito_seigen"),marriageTotal:n("aijou_kijun"),marriageEach:n("omoide_kijun"),
   loverExpiryDays:n("wakare_limit_koibito"),spouseExpiryDays:n("wakare_limit_haiguu"),
   spouseBirth:n("kodomo_kakuritu1"),loverBirth:n("kodomo_kakuritu2"),careHours:n("kosodate_kankaku"),
   educationFee:n("youikuhiyou"),hungerDays:n("kodomo_sibou_time"),maxAge:n("kodomo_sibou_time2"),
