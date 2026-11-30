@@ -88,7 +88,7 @@ test("V37 true HTTP buy, miss and catch, cooldown, actor isolation, sale and res
   const post=(route,data,cookie=a.cookie)=>api(srv.url,route,data,cookie);
   const rows=()=>{const d=new DatabaseSync(join(dir,"multi.sqlite"),{readOnly:true});try{assert.deepEqual(d.prepare("PRAGMA foreign_key_check").all(),[]);return {assets:d.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),...Object.fromEntries(["fishing_stock_day","fishing_bait_stock","fishing_cooldown","fishing_transactions","legacy_inventory_items","legacy_item_usage"].map(t=>[t,d.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]))};}finally{d.close();}};
   const initial=await get(a.cookie);const shrimp=initial.fishing.baitGoods.find(x=>x.name==="小エビ");assert.equal(shrimp.price,100);assert.equal(shrimp.stock,50);
-  const buy={sku:shrimp.sku,requestId:"v37_bait_first"};const start=rows();
+  const buy={sku:shrimp.sku,requestId:"v37_bait_first"};const initialRows=rows();
   assert.equal((await api(srv.url,"fishing/bait/buy",buy)).status,401);
   const aBuy=await post("fishing/bait/buy",buy);assert.equal(aBuy.status,200);assert.equal(aBuy.result.character.money,initial.character.money-100);
   const line=aBuy.result.fishingResult.sourceLine;assert.equal((await post("fishing/bait/buy",buy)).result.fishingResult.replayed,true);
@@ -115,7 +115,7 @@ test("V37 true HTTP buy, miss and catch, cooldown, actor isolation, sale and res
   for(const [route,payload] of [["fishing/bait/buy",buy],["fishing/cast",cast],["fishing/sell",sell]]){const replay=await post(route,payload);assert.equal(replay.status,200);assert.equal(replay.result.fishingResult.replayed,true);}
   assert.deepEqual(rows(),sold);
   const other=await get(b.cookie);assert.equal(other.fishing.sellOptions.length,0);assert.equal(other.fishing.history.length,2);
-  assert.equal(sold.assets[1].money,start.assets[1].money-100);
+  assert.equal(sold.assets[1].money,initialRows.assets[1].money-100);
   console.log("V37_DIFF "+Buffer.from(JSON.stringify({rows:sold,a:(await get(a.cookie)).fishing,b:other.fishing}),"utf8").toString("base64"));
  }finally{await srv.stop();}
 });
