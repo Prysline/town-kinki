@@ -4,7 +4,8 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {parseLegacyJobs,decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/banking.mjs";
-import {initGiftTables} from "../src/gift-shop.mjs";
+import {initGiftTables,parseFamilyCouponTemplate} from "../src/gift-shop.mjs";
+import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
 import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {heldInventoryRows,inventorySlotUsage} from "../src/inventory-life.mjs";
@@ -284,5 +285,41 @@ test("town news retains latest 100 insertion-ordered entries, pruning rolls back
   assert.equal(rows.length,100);assert.equal(rows[0].originalMessage,"source 100");assert.equal(rows.at(-1).originalMessage,"source 1");
   db.exec("BEGIN IMMEDIATE");add(101);db.exec("ROLLBACK");
   assert.deepEqual(readTownNews(db),rows);
+ }finally{db.close();}
+});
+
+test("SC-02 coupon attachment preserves active row versus received physical coupon, atomic consent and one-unit replay",()=>{
+ const db=setup();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(src("dat_dir/prezento.cgi"));
+  const put=db.prepare("INSERT INTO character_coupons VALUES(?,?)");
+  put.run(1,3);put.run(2,0);
+  const args={target:2,kind:"lover",message:"券",giftCoupon:true,couponTemplate,requestId:"coupon_invite",now};
+  assert.throws(()=>familyInvite(db,rules,1,{...args,giftSourceLine:3000000}),/禮品選擇/);
+  assert.throws(()=>familyInvite(db,rules,1,{...args,giftCoupon:"true"}),/禮品選擇/);
+  db.exec("CREATE TRIGGER fail_coupon_receipt BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>familyInvite(db,rules,1,args),/fault/);
+  assert.equal(getCouponBalance(db,1),3);assert.equal(getCouponBalance(db,2),0);assert.equal(listMailbox(db,2).length,0);
+  db.exec("DROP TRIGGER fail_coupon_receipt");
+  const v=familyInvite(db,rules,1,args);
+  assert.equal(familyInvite(db,rules,1,args).replayed,true);
+  assert.throws(()=>familyInvite(db,rules,1,{...args,giftCoupon:false}),/衝突/);
+  assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,2),1);
+  assert.equal(listMailbox(db,2)[0].giftName,"クーポン");assert.equal(listMailbox(db,2)[0].quantity,1);
+  const accept={inviteId:v.inviteId,message:"回禮",giftCoupon:true,couponTemplate,requestId:"coupon_accept",now};
+  assert.throws(()=>acceptFamilyInvite(db,rules,3,accept),/本人/);
+  assert.equal(acceptFamilyInvite(db,rules,2,accept).kind,"lover");
+  assert.equal(acceptFamilyInvite(db,rules,2,accept).replayed,true);
+  assert.equal(getCouponBalance(db,1),3);assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get(),undefined);
+  const physical=familyInvite(db,rules,1,{...args,target:3,requestId:"coupon_physical"});
+  assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,3),0);
+  const item=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=3").get();
+  assert.equal(item.category,"ギフト商品");assert.equal(item.original_name,"クーポン");assert.equal(item.durability,1);
+  const expected=[...couponTemplate];expected[0]="ギフト商品";expected[21]="1";expected[29]="\t居民1さんからの贈り物です。";expected[30]=String(Math.floor(now/1000));expected[31]="0";
+  assert.deepEqual(JSON.parse(item.raw_fields_json),expected);
+  assert.equal(listMailbox(db,3)[0].familySubjectId,physical.inviteId);
+  assert.throws(()=>familyInvite(db,rules,3,{...args,target:4,requestId:"coupon_no_balance"}),/優惠券不足/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM gift_events").get().n,3);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

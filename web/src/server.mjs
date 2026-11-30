@@ -50,7 +50,7 @@ import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVe
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
-import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
+import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate} from "./gift-shop.mjs";
 import {initPrivateMailTables,initFamilyMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
@@ -166,6 +166,7 @@ const enterpriseRules=parseEnterpriseRules(...["command.pl","unei_2.pl","kaishiy
 const resaleRules=parseResaleRules(...["basic.cgi","mothimonohanbai.cgi","town_ini.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
 const familySources=["town_ini.cgi","kekkon.cgi","dat_dir/love.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name))));
 const familyRules=parseFamilyRules(...familySources),familyOptions=parseProfileOptions(...familySources);
+const familyCouponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"dat_dir/prezento.cgi"))));
 const importedTownIds = bootstrapLegacyTownMaps(db, REPO_ROOT);
 
 const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
@@ -1340,7 +1341,7 @@ async function handle(req, res) {
     if(path==="/api/family/action"){
       if(MODE!=="multi")throw new HttpError(403,"單機沒有其他玩家可建立家庭");
       const now=gameNow();let result;
-      try{result=familyWrite({db,rules:familyRules,options:familyOptions,jobs,userId:user.id,data,now,today:calendarDay(now,GAME_TIMEZONE)});}
+      try{result=familyWrite({db,rules:familyRules,options:familyOptions,jobs,userId:user.id,data,now,today:calendarDay(now,GAME_TIMEZONE),couponTemplate:familyCouponTemplate});}
       catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),familyResult:result});
     }

@@ -1,5 +1,6 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
+import {getCouponBalance} from "./events.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
 export const GIFT_CONVERSION_FEE=50000;
@@ -295,20 +296,58 @@ function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
     return {giftSourceLine,name:row.original_name,fee:0,recipientName:recipient.name};
 
 }
+// Original command.pl::coupon_get loads the single prezento coupon row.
+export function parseFamilyCouponTemplate(source){
+  const rows=source.split(/\r?\n/).map(line=>line.split("<>")).filter(f=>f[1]==="クーポン");
+  if(rows.length!==1||rows[0].length!==34||rows[0][33]!==""||rows[0][0]!=="プレゼント"||rows[0][22]!=="回")throw Error("原版優惠券資料不一致");
+  return Object.freeze(rows[0].slice(0,33));
+}
+// Existing character_coupons is the only active Web coupon authority. A row
+// retained at zero by redemption still corresponds to the original active row.
+// Zero source/result line in gift_events denotes the ledger, never an inventory ID.
+function transferFamilyCoupon(db,actor,recipient,template,now){
+  if(!Array.isArray(template)||template.length!==33||template[1]!=="クーポン"||template[22]!=="回")throw Error("缺少原版優惠券資料");
+  const balance=getCouponBalance(db,actor);
+  if(balance<1)throw Error("優惠券不足");
+  const existing=db.prepare("SELECT 1 FROM character_coupons WHERE user_id=?").get(recipient.user_id);
+  let giftSourceLine=0;
+  if(existing){
+    const next=getCouponBalance(db,recipient.user_id)+1;
+    if(!Number.isSafeInteger(next))throw Error("優惠券超出安全範圍");
+    db.prepare("UPDATE character_coupons SET quantity=? WHERE user_id=?").run(next,recipient.user_id);
+  }else{
+    if(countCategory(db,recipient.user_id,"ギフト商品",now)>=GIFT_RECEIVED_LIMIT)throw Error("收件人的已收禮品達到 10 格上限");
+    const sender=db.prepare("SELECT name FROM characters WHERE user_id=?").get(actor);
+    if(!sender)throw Error("請先建立角色");
+    const received=[...template];
+    received[0]="ギフト商品";received[9]=effectForGift(received[9],"ギフト");received[21]="1";
+    received[29]=String(received[29]??"").split("\t")[0]+"\t"+sender.name+"さんからの贈り物です。";
+    received[30]=String(Math.floor(now/1000));received[31]="0";
+    giftSourceLine=nextLine(db,recipient.user_id);
+    addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now);
+  }
+  if(balance===1)db.prepare("DELETE FROM character_coupons WHERE user_id=?").run(actor);
+  else db.prepare("UPDATE character_coupons SET quantity=? WHERE user_id=?").run(balance-1,actor);
+  return {giftSourceLine,name:"クーポン"};
+}
 // kekkon.cgi::gift_souhu_syori2 sends the whole selected normal gift, not a
 // client-specified quantity. Caller owns the consent transaction/receipt.
-export function sendFamilyGiftInTransaction(db,userId,{sourceLine,recipientId,message,kind,inviteId,now}){
-  if(!Number.isSafeInteger(sourceLine)||sourceLine<1||!Number.isSafeInteger(inviteId)||inviteId<1||
+export function sendFamilyGiftInTransaction(db,userId,{sourceLine,recipientId,message,kind,inviteId,now,giftCoupon=false,couponTemplate}){
+  if(typeof giftCoupon!=="boolean"||(giftCoupon?sourceLine!==null:!Number.isSafeInteger(sourceLine)||sourceLine<1)||!Number.isSafeInteger(inviteId)||inviteId<1||
      !["lover","spouse","lover-accepted","spouse-accepted"].includes(kind))
     throw Error("無效家庭禮品");
   const recipient=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(recipientId);
   if(!recipient||recipientId===userId)throw Error("無效家庭收件人");
-  const row=sourceRow(db,userId,sourceLine);
-  rawFields(row);
-  const quantity=rest(row,now);
-  if(!Number.isSafeInteger(quantity)||quantity<=0)throw Error("禮品已過期或耐久不足");
-  const result=transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now);
-  const event=db.prepare("INSERT INTO gift_events(user_id,request_id,action,source_line,quantity,recipient_user_id,result_source_line,fee,name,created_at,message) VALUES(?,?,'send',?,?,?,?,0,?,?,?)").run(userId,"family:"+kind+":"+inviteId,sourceLine,quantity,recipientId,result.giftSourceLine,result.name,now,message);
+  let quantity=1,result;
+  if(giftCoupon)result=transferFamilyCoupon(db,userId,recipient,couponTemplate,now);
+  else{
+    const row=sourceRow(db,userId,sourceLine);
+    rawFields(row);
+    quantity=rest(row,now);
+    if(!Number.isSafeInteger(quantity)||quantity<=0)throw Error("禮品已過期或耐久不足");
+    result=transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now);
+  }
+  const event=db.prepare("INSERT INTO gift_events(user_id,request_id,action,source_line,quantity,recipient_user_id,result_source_line,fee,name,created_at,message) VALUES(?,?,'send',?,?,?,?,0,?,?,?)").run(userId,"family:"+kind+":"+inviteId,giftCoupon?0:sourceLine,quantity,recipientId,result.giftSourceLine,result.name,now,message);
   const eventId=Number(event.lastInsertRowid);
   recordGiftMail(db,eventId,db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(userId),recipient,result.name,quantity,message,now);
   return eventId;

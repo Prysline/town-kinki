@@ -22,10 +22,10 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
  function input(parent,label,value="",max=1000){const l=node("label",label+" "),i=node("input");i.dataset.familyInput=label;i.maxLength=max;i.value=value;l.append(i);parent.append(l);return i;}
  function button(parent,title,fn,disabled=false){const n=node("button",title);n.type="button";n.dataset.familyButton=title;n.disabled=disabled;n.addEventListener("click",fn);parent.append(n);return n;}
  function section(parent,title){const s=node("section");s.className="family-section";s.dataset.familySection=title;s.append(node("h3",title));parent.append(s);return s;}
- function gift(parent){return field(parent,"附禮", [["","不附禮"],...(getState().giftSources??[]).filter(g=>g.canSend===true).map(g=>[g.sourceLine,displayRetailItemName(g.name)])]);}
+ function gift(parent){return field(parent,"附禮", [["","不附禮"],...((getState().couponBalance??0)>0?[["coupon","優惠券（1 張）"]]:[]),...(getState().giftSources??[]).filter(g=>g.canSend===true).map(g=>[g.sourceLine,displayRetailItemName(g.name)])]);}
  function payment(parent){return field(parent,"付款", [["cash","現金"],...(getState().classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,displayRetailItemName(c.name)+"（銀行付款）"])],"cash");}
  function pay(s){return s.value==="cash"?{payment:"cash"}:{payment:"credit",cardSourceLine:Number(s.value.split(":")[1])};}
- function giftArgs(s){return s.value?{giftSourceLine:Number(s.value)}:{};}
+ function giftArgs(s){return s.value==="coupon"?{giftCoupon:true}:s.value?{giftSourceLine:Number(s.value)}:{};}
  function inviteForm(parent,target,kind){const msg=input(parent,kind==="spouse"?"求婚內容":"告白內容"),g=gift(parent);button(parent,kind==="spouse"?"寄出求婚":"寄出告白",()=>write({action:"invite",kind,target,message:msg.value,...giftArgs(g)}));}
  async function open(q=query){
   sync();if(!scope)return;

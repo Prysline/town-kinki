@@ -90,13 +90,19 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal(target.name,"家庭居民2");assert.equal(target.comment,"玩家1");
   assert.equal(target.assets,1000000);
   assert.equal((await read(a,"?p1=invalid")).status,400);
-  const invite={action:"invite",kind:"lover",target:target.userId,message:"<b>一起玩</b>",requestId:"http_invite",userId:999};
+  // Controlled active coupon rows; actual transfer uses the authenticated family route.
+  const couponSeed=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{couponSeed.prepare("INSERT INTO character_coupons(user_id,quantity) SELECT user_id,CASE WHEN name=? THEN 2 ELSE 0 END FROM characters WHERE name IN (?,?) ON CONFLICT(user_id) DO UPDATE SET quantity=excluded.quantity").run("家庭居民1","家庭居民1","家庭居民2");}finally{couponSeed.close();}
+  const invite={action:"invite",kind:"lover",target:target.userId,message:"<b>一起玩</b>",giftCoupon:true,requestId:"http_invite",userId:999};
   const iv=await run(a,invite);assert.equal(iv.status,200,JSON.stringify(iv.result));
   assert.equal((await run(a,invite)).result.familyResult.replayed,true);
   const inviteId=iv.result.familyResult.inviteId;
   const mail=(await api(srv.url,"state",undefined,b.cookie)).result.mailbox;
   assert.equal(mail.length,1);assert.equal(mail[0].familySubjectId,inviteId);
   assert.equal(mail[0].message,"<b>一起玩</b>");
+  assert.equal(mail[0].giftName,"クーポン");assert.equal(mail[0].quantity,1);
+  assert.equal((await api(srv.url,"state",undefined,a.cookie)).result.couponBalance,1);
+  assert.equal((await api(srv.url,"state",undefined,b.cookie)).result.couponBalance,1);
   assert.equal((await api(srv.url,"state",undefined,c.cookie)).result.mailbox.length,0);
   const accept={action:"accept",inviteId,message:"同意",requestId:"http_accept"};
   assert.equal((await run(c,accept)).status,400);

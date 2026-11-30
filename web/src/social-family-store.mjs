@@ -98,18 +98,23 @@ function checkPair(db,rules,actor,target,kind){
  }else throw Error("無效關係類別");
  return rel;
 }
-export function familyInvite(db,rules,actor,{target,kind,message,giftSourceLine=null,requestId,now}){
- return tx(db,()=>receipt(db,actor,requestId,giftSourceLine===null?[target,kind,message]:[target,kind,message,giftSourceLine],()=>{
+function familyGiftArgs(base,sourceLine,giftCoupon){
+ if(typeof giftCoupon!=="boolean"||(giftCoupon&&sourceLine!==null))throw Error("無效家庭禮品選擇");
+ if(giftCoupon)return [...base,{coupon:true}];
+ return sourceLine===null?base:[...base,sourceLine];
+}
+export function familyInvite(db,rules,actor,{target,kind,message,giftSourceLine=null,giftCoupon=false,couponTemplate,requestId,now}){
+ return tx(db,()=>receipt(db,actor,requestId,familyGiftArgs([target,kind,message],giftSourceLine,giftCoupon),()=>{
   safe(now);const rel=checkPair(db,rules,actor,target,kind);const body=textValue(message,1000);if(!body.trim())throw Error("請輸入訊息");
   const row=db.prepare("INSERT INTO family_invites(sender_id,recipient_id,kind,message,created_at,relation_id) VALUES(?,?,?,?,?,?)").run(actor,target,kind,body,now,rel?.id??null);
   const inviteId=Number(row.lastInsertRowid);
-  const giftEventId=giftSourceLine===null?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:target,message:body,kind,inviteId,now});
+  const giftEventId=giftSourceLine===null&&!giftCoupon?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:target,message:body,kind,inviteId,now,giftCoupon,couponTemplate});
   recordFamilyMailInTransaction(db,{senderId:actor,recipientId:target,kind,subjectId:inviteId,message:body,now,giftEventId});
   return {inviteId};
  }));
 }
-export function acceptFamilyInvite(db,rules,actor,{inviteId,message,giftSourceLine=null,requestId,now}){
- return tx(db,()=>receipt(db,actor,requestId,giftSourceLine===null?[inviteId,message]:[inviteId,message,giftSourceLine],()=>{
+export function acceptFamilyInvite(db,rules,actor,{inviteId,message,giftSourceLine=null,giftCoupon=false,couponTemplate,requestId,now}){
+ return tx(db,()=>receipt(db,actor,requestId,familyGiftArgs([inviteId,message],giftSourceLine,giftCoupon),()=>{
   safe(now);const v=db.prepare("SELECT * FROM family_invites WHERE id=? AND recipient_id=?").get(id(inviteId),actor);
   if(!v||v.accepted_at!==null)throw Error("找不到本人可接受的邀請");
   requireFamilyInbox(db,actor,v.kind,v.id);
@@ -126,7 +131,7 @@ export function acceptFamilyInvite(db,rules,actor,{inviteId,message,giftSourceLi
   }
   db.prepare("UPDATE family_invites SET accepted_at=?,reply=?,relation_id=? WHERE id=?").run(now,body,relationId,v.id);
   const kind=v.kind+"-accepted";
-  const giftEventId=giftSourceLine===null?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:v.sender_id,message:body,kind,inviteId:v.id,now});
+  const giftEventId=giftSourceLine===null&&!giftCoupon?null:sendFamilyGiftInTransaction(db,actor,{sourceLine:giftSourceLine,recipientId:v.sender_id,message:body,kind,inviteId:v.id,now,giftCoupon,couponTemplate});
   recordFamilyMailInTransaction(db,{senderId:actor,recipientId:v.sender_id,kind,subjectId:v.id,message:body,now,giftEventId});
   familyNews(db,v.kind==="lover"?"恋人":"結婚",[actor,v.sender_id],now);
   return {relationId,kind:v.kind};
