@@ -1293,3 +1293,72 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     console.log("UI_ONSEN "+JSON.stringify({widths:[1440,768,375],options:8,reload:true,exit:true}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("Chrome M1：回收商店合法購入後冷卻、真出售買回、本人收據及三視埠",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-recycle-view-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","回收測試建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"回收模組驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const post=(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const initial=await get();assert.equal(initial.recycleAvailable,false);
+    assert.match(await evaluate(chrome,"document.querySelector('#recycle-status').textContent"),/沒有回收商店/);
+    assert.equal((await post("map/tile",{row:0,column:0,symbol:"自販機"})).status,200);
+    assert.equal((await post("map/tile",{row:0,column:1,symbol:"リサイ"})).status,200);
+    const configured=await get();
+    const product=configured.vendingGoods.find(x=>x.unit==="回"&&x.price<=1000&&x.stock>=1);
+    assert.ok(product,"真自販機貨架須有可回收的原版回數制飲料");
+    const acquired=await post("retail/buy",{shop:"vending",sku:product.sku,quantity:1,requestId:"m1_recycle_ui_acquire"});
+    assert.equal(acquired.status,200);
+    const inventory=acquired.body.legacyInventory.find(x=>x.origin==="retail"&&x.name===product.name);
+    assert.ok(inventory);
+    const pending=acquired.body.recycleSellable.find(x=>x.sourceLine===inventory.sourceLine);
+    assert.ok(pending);assert.equal(pending.canSell,false);
+    const visit=async()=>{
+      await chrome.send("Page.reload");
+      await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A2：\"]'))","實際回收商店地圖");
+      await click(chrome,'.map-cell[aria-label^="A2："]');
+      await until(chrome,"document.querySelector('#facility-pane-shops')?.hidden===false&&Boolean(document.querySelector('#recycle-sellable .training-tile'))","回收商店真實畫面");
+    };
+    await visit();
+    assert.equal(await evaluate(chrome,"document.querySelector('#recycle-sellable .training-tile button').disabled"),true);
+    assert.match(await evaluate(chrome,"document.querySelector('#recycle-sellable .training-tile button').textContent"),/等待/);
+    assert.equal((await post("solo/time/advance",{preset:"1h"})).status,200);
+    await visit();
+    const ready=await get(),item=ready.recycleSellable.find(x=>x.sourceLine===inventory.sourceLine);
+    assert.ok(item);assert.equal(item.canSell,true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#recycle-sellable .training-tile button').disabled"),false);
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,"#recycle-sellable .training-tile button");
+    await until(chrome,"document.querySelector('#recycle-market .training-tile button')!==null&&document.querySelector('#recycle-history li')?.textContent.includes('出售')","實際出售及二手貨架");
+    const sold=await get();
+    assert.equal(sold.character.money,ready.character.money+item.payout);
+    assert.equal(sold.legacyInventory.some(x=>x.sourceLine===inventory.sourceLine),false);
+    assert.equal(sold.recycleListings.length,1);
+    const listing=sold.recycleListings[0];assert.equal(listing.name,product.name);
+    await click(chrome,"#recycle-market .training-tile button");
+    await until(chrome,"document.querySelectorAll('#recycle-history li').length===2&&document.querySelector('#recycle-history li')?.textContent.includes('購買')","真實二手買回與兩筆收據");
+    const bought=await get();
+    assert.equal(bought.character.money,sold.character.money-listing.price);
+    assert.equal(bought.recycleListings.length,0);
+    assert.ok(bought.legacyInventory.some(x=>x.origin==="recycle"&&x.name===product.name));
+    const receipts=await evaluate(chrome,"Array.from(document.querySelectorAll('#recycle-history li'),x=>x.textContent)");
+    assert.equal(receipts.length,2);
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#recycle-history li'),x=>x.textContent)"),receipts);
+    }
+    await visit();
+    assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#recycle-history li'),x=>x.textContent)"),receipts);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#recycle-market .training-tile').length"),0);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
