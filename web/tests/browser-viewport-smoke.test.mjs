@@ -482,11 +482,11 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","開始單機建角");
+    await until(chrome,"document.querySelector('#create')?.hidden===false&&!!document.querySelector('#create-form [name=name]')&&document.readyState!=='loading'","開始單機建角");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome禮品載具居民");
     await click(chrome,"#create-submit");
-    await until(chrome,"!document.querySelector('#game')?.hidden","單機角色建立完成");
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&Boolean(document.querySelector('#character-name')?.textContent)","單機角色建立完成");
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","Web 試玩街區已建立");
     const catalog=parseLegacyRetailCatalog(decodeLegacyText(
