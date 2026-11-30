@@ -14,7 +14,7 @@ test("HS-03/04 enterprise UI DOM and real API wiring; not a browser test",()=>{
  const app=src("app.js"),html=src("index.html"),mod=src("modules/enterprise.js");
  for(const id of ["enterprise-build-panel","enterprise-visit-panel","enterprise-visit-title","enterprise-visit-close","enterprise-visit-body"])assert.ok(html.includes('id="'+id+'"'));
  assert.match(app,/enterpriseUI\.makeRemodelForm\(house,catalog\)/);
- assert.match(app,/return enterpriseUI\.open\(houseId\)/);
+ assert.match(app,/return enterpriseUI\.open\(houseId,kind\)/);
  for(const route of ["enterprise/quote","enterprise/build","enterprise/remodel","enterprise/overview","enterprise/action"])assert.ok(mod.includes(route));
  assert.match(mod,/requestId:id/);
  assert.match(mod,/pending\.get\(key\)/);
