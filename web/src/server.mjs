@@ -17,6 +17,7 @@ import { parseResaleRules } from "./enterprise-resale-source.mjs";
 import { parseEnterpriseRules, EXTRA_KINDS } from "./enterprise-source.mjs";
 import { initEnterpriseTables, extraBuildingKind, settleEnterpriseAccessInTransaction } from "./enterprise-store.mjs";
 import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
+import {initFamilyTables,settleFamilyAccessInTransaction} from "./social-family-store.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
 import { parseLegacyMeals, eatMeal, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
@@ -117,6 +118,7 @@ for (const [column, definition] of [
 initTownMapTable(db);
 initHousingTables(db);
 initEnterpriseTables(db);
+initFamilyTables(db);
 initRoomsTables(db);
 initBankTables(db);
 initCLeagueTables(db);
@@ -164,7 +166,10 @@ const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
 if (!existsSync(jobPath)) throw new Error("找不到原始職業檔案：" + jobPath);
 const jobs = parseLegacyJobs(decodeLegacyText(readFileSync(jobPath)));
 if (!jobs.length) throw new Error("無法讀取舊版職業資料，請檢查 dat_dir/job.cgi");
-setBankActorDailyHook(db,(userId,today,now)=>settleEnterpriseAccessInTransaction(db,jobs,userId,today,now));
+setBankActorDailyHook(db,(userId,today,now)=>{
+  settleFamilyAccessInTransaction(db,jobs,userId,today,now);
+  settleEnterpriseAccessInTransaction(db,jobs,userId,today,now);
+});
 const jobsByKey = new Map(jobs.map(job => [job.key, job]));
 const trainingLessons = [
   ...parseLegacySchool(decodeLegacyText(readFileSync(resolve(REPO_ROOT, "dat_dir", "school.cgi")))),

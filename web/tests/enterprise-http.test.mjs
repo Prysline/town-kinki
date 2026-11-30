@@ -118,7 +118,7 @@ test("HS-03/04 controlled real HTTP: authenticated extra build, approved cash re
   assert.equal((await api(srv.url,"enterprise/action",train,a.cookie)).result.enterpriseResult.replayed,true);
   // Force the previous-day markers only in this isolated test; real HTTP drives the settlement.
   const daily=new DatabaseSync(join(directory,"multi.sqlite"));
-  let ownerId,beforeBank,expected;
+  let ownerId,otherId,beforeBank,expected,remittance;
   try{
    ownerId=daily.prepare("SELECT user_id FROM characters WHERE name=?").get("企業甲").user_id;
    const day=daily.prepare("SELECT last_access_day FROM enterprise_access_days WHERE user_id=?").get(ownerId).last_access_day;
@@ -127,16 +127,33 @@ test("HS-03/04 controlled real HTTP: authenticated extra build, approved cash re
    daily.prepare("UPDATE bank_accounts SET last_interest_day=? WHERE user_id=?").run(yesterday,ownerId);
    daily.prepare("UPDATE bank_tax_state SET assessment_base=0,snapshot_day=? WHERE user_id=?").run(yesterday,ownerId);
    daily.prepare("UPDATE characters SET bank=1000000 WHERE user_id=?").run(ownerId);
+   otherId=daily.prepare("SELECT user_id FROM characters WHERE name=?").get("企業乙").user_id;
+   const child={name:"子女",bornAt:Math.floor(Date.now()/1000)-20*86400-3600,independent:true,job:"日払いバイト",total:500};
+   remittance=Math.trunc((1000*20+500*10)/4);
+   daily.prepare("INSERT INTO family_children(a_id,b_id,naming_actor,data_json) VALUES(?,?,?,?)").run(Math.min(ownerId,otherId),Math.max(ownerId,otherId),ownerId,JSON.stringify(child));
+   for(const uid of [ownerId,otherId])daily.prepare("UPDATE family_access_days SET last_access_day=? WHERE user_id=?").run(yesterday,uid);
    beforeBank=1000000;
    expected=persisted.result.income.ownerTotal;
   }finally{daily.close();}
   const settled=await api(srv.url,"state",undefined,a.cookie);
   assert.equal(settled.status,200,JSON.stringify(settled.result));
-  assert.equal(settled.result.character.bank,beforeBank+5000+expected);
+  assert.equal(settled.result.character.bank,beforeBank+5000+remittance+expected);
   assert.equal((await api(srv.url,"state",undefined,a.cookie)).result.character.bank,settled.result.character.bank);
   const verify=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
-  try{assert.equal(verify.prepare("SELECT COUNT(*) n FROM enterprise_income_days WHERE owner_user_id=?").get(ownerId).n,1);}
-  finally{verify.close();}
+  try{
+   assert.equal(verify.prepare("SELECT COUNT(*) n FROM enterprise_income_days WHERE owner_user_id=?").get(ownerId).n,1);
+   const ledger=verify.prepare("SELECT action,credit FROM bank_ledger WHERE user_id=? ORDER BY id").all(ownerId);
+   const childIndex=ledger.findIndex(x=>x.action==="子女匯款←子女");
+   assert.ok(childIndex>0);assert.equal(ledger[childIndex].credit,remittance);
+   assert.ok(ledger.findIndex(x=>x.action==="運營公司收入")>childIndex);
+   assert.equal(verify.prepare("SELECT COUNT(*) n FROM bank_ledger WHERE user_id=? AND action LIKE '子女匯款%'").get(otherId).n,0);
+  }finally{verify.close();}
+  const second=await api(srv.url,"state",undefined,b.cookie);
+  assert.equal(second.status,200);assert.equal(second.result.character.bank,remittance);
+  assert.equal((await api(srv.url,"state",undefined,b.cookie)).result.character.bank,remittance);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await api(srv.url,"state",undefined,a.cookie)).result.character.bank,settled.result.character.bank);
+  assert.equal((await api(srv.url,"state",undefined,b.cookie)).result.character.bank,remittance);
  }finally{await srv.stop();}
 });
 
