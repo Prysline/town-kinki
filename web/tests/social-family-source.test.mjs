@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
-import {parseFamilyRules,FAMILY_STATS,marriageEligible,coupleExpired,dateOutcome,childRankingOutcome,childRemittance,educationOutcome,feedingOutcome} from "../src/social-family-source.mjs";
+import {parseFamilyRules,FAMILY_STATS,marriageEligible,coupleExpired,dateOutcome,childRankingOutcome,childRemittance,educationOutcome,feedingOutcome,independentJob} from "../src/social-family-source.mjs";
 const src=n=>readFileSync(new URL("../../"+n,import.meta.url),"utf8");
 const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),lib=src("town_lib.pl"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi"));
 const now=2000000000,DAY=86400,stats=Object.fromEntries(FAMILY_STATS.map(k=>[k,100]));
@@ -64,5 +64,20 @@ test("SC-02 extracted original Perl food growth across all age boundaries",()=>{
   const [height,weight]=execFileSync("perl",["-e",script],{encoding:"utf8"}).split(",").map(Number);
   const out=feedingOutcome({age,height:50,weight:3,stats,calories:500,physical:[1,2,3,4,5,6],unit:"回"},()=>0.4);
   assert.ok(Math.abs(out.height-height)<1e-10);assert.ok(Math.abs(out.weight-weight)<1e-10);assert.equal(out.consume,1);
+ }
+});
+
+test("SC-02 actual original Perl child job selection with frozen job catalog",async()=>{
+ const {parseLegacyJobs}=await import("../src/engine.mjs");
+ const jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
+ const sub=kekkon.match(/sub kodomo_ziritu \{[\s\S]*?\n\}/)[0];
+ const split=lib.match(/sub job_sprit \{[\s\S]*?\n\}/)[0];
+ const bmi=lib.match(/sub check_BMI \{[\s\S]*?\n\}/)[0];
+ for(const [sex,height,weight,value] of [["m",50,3,0],["f",165,57,100],["m",180,85,10000],["f",175,65,10000],["",150,40,10000],["m",0,0,0]]){
+  const st=Object.fromEntries(FAMILY_STATS.map(k=>[k,value]));
+  const fields=["1","child","a","b","",...FAMILY_STATS.map(k=>st[k]),"0","0","","0",String(height),String(weight),"0","0","",sex];
+  const code=split+bmi+sub+'sub error {die $_[0]} sub lock {} sub unlock {} sub news_kiroku {} $kodomo_seibetu="yes";$kod_yobi5='+height+';$kod_yobi6='+weight+';kodomo_ziritu("'+fields.join("<>")+'");print $return_job;';
+  const expected=execFileSync("perl",["-e",code],{encoding:"utf8",cwd:new URL("../../",import.meta.url)});
+  assert.equal(independentJob(rules,{sex,height,weight,stats:st},jobs),expected);
  }
 });

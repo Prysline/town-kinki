@@ -84,3 +84,18 @@ export function feedingOutcome({age,height,weight,stats,calories,physical,unit},
  const newHeight=finite(height+multiplier*((draw(rng,10)+10)/10)*sum(physical.map(v=>finite(v,"食物能力")))/10,"身高");
  return {height:newHeight,weight:newWeight,total:childTotal(stats,newHeight,newWeight),consume:unit==="回"?1:0};
 }
+
+// Original kodomo_ziritu uses integer BMI (not rounded display BMI) and
+// stable descending base salary; no job rank/master/experience gate.
+export function independentJob(rules,child,jobs){
+ allStats(child.stats);
+ const height=finite(child.height,"身高"),weight=finite(child.weight,"體重");
+ const bmi=height===0?0:Math.trunc(weight/(height/100)/(height/100));
+ const sorted=[...jobs].sort((a,b)=>b.salary-a.salary);
+ const gender=child.sex==="m"?"male":child.sex==="f"?"female":null;
+ const selected=sorted.find(j=>(!rules.randomSex||!gender||!j.gender||j.gender===gender)
+  &&bmi>=j.bmiMin&&(!j.bmiMax||bmi<=j.bmiMax)&&height>=j.minHeight
+  &&FAMILY_STATS.every(k=>child.stats[k]>=j.requirements[k]))??sorted.at(-1);
+ // Perl leaves job_name at the last visited row if all fail.
+ return selected?.originalName||"浮浪者";
+}
