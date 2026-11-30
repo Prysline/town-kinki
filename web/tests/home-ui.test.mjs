@@ -219,11 +219,14 @@ test("自動販賣機真實地圖入口、獨立飲料原價、庫存及結帳�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/jihanki\.cgi/);
   assert.match(html,/不乘百貨三倍/);
-  assert.match(script,/function renderVending\(\)/);
+  const vendingView=readFileSync(new URL("../public/modules/vending-view.js",import.meta.url),"utf8");
+  assert.match(vendingView,/function renderVending\(\)/);
+  assert.match(script,/createVendingView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitVendingPurchase\}\)/);
+  assert.match(vendingView,/onPurchase:submitVendingPurchase/);
   assert.match(script,/api\("retail\/buy",pendingVendingPurchase\)/);
-  assert.match(script,/state\.vendingGoods/);
+  assert.match(vendingView,/state\.vendingGoods/);
   assert.match(script,/item\.price\*quantity/);
-  assert.match(script,/renderShopTable\(el\("vending-items"\),goods/);
+  assert.match(vendingView,/renderShopTable\(el\("vending-items"\),goods/);
   assert.match(script,/if\(cell\.key==="自販機"\)renderVending\(\)/);
 });
 

@@ -1293,3 +1293,63 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     console.log("UI_ONSEN "+JSON.stringify({widths:[1440,768,375],options:8,reload:true,exit:true}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("Chrome M1：自販機真實地圖入口、原價結帳、獨立收據及移除建築",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-vending-view-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","自販機測試建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"自販模組驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const tile=(symbol)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/map/tile',{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify({row:0,column:0,symbol}))+"});return {status:r.status,body:await r.json()}})()");
+    const initial=await get();
+    assert.equal(initial.vendingAvailable,false);
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-status').textContent"),/沒有原版自動販賣機/);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#vending-items .shop-product-row').length"),0);
+    const placed=await tile("自販機");assert.equal(placed.status,200);
+    const goods=placed.body.vendingGoods;
+    assert.equal(goods.length,10);
+    const product=goods.find(x=>x.price<=1000&&x.stock>=3);
+    assert.ok(product,"原版自販機貨架須有初始可負擔的商品");
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A1：\"]'))","配置自販機後實際地圖");
+    await click(chrome,'.map-cell[aria-label^="A1："]');
+    await until(chrome,"document.querySelector('#facility-pane-shops')?.hidden===false&&document.querySelectorAll('#vending-items .shop-product-row').length===10","真實自販機貨架");
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-status').textContent"),/不乘三/);
+    const radio='#vending-items input[type="radio"][value='+JSON.stringify(product.sku)+']';
+    const label=await evaluate(chrome,"document.querySelector("+JSON.stringify(radio)+")?.closest('label')?.textContent?.trim()");
+    assert.ok(label);
+    await click(chrome,radio);
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#vending-items .shop-checkout select');e.value='2';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-items .shop-checkout').textContent"),new RegExp("合計 "+new Intl.NumberFormat("zh-TW").format(product.price*2)+" 元"));
+    const before=await get();
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,"#vending-items .shop-checkout button");
+    await until(chrome,"document.querySelector('#vending-purchases li')!==null","自販機真購買收據");
+    const bought=await get(),receipt=await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent");
+    assert.ok(receipt.includes(label));
+    assert.match(receipt,/×2/);
+    assert.equal(bought.character.money,before.character.money-product.price*2);
+    assert.equal(bought.vendingGoods.find(x=>x.sku===product.sku).stock,product.stock-2);
+    assert.ok(bought.legacyInventory.some(x=>x.origin==="retail"&&x.name===product.name));
+    assert.equal(bought.retailPurchases[0].shop,"vending");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-purchases li').length"),0);
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.equal(await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent"),receipt);
+    }
+    const removed=await tile("空地");assert.equal(removed.status,200);assert.equal(removed.body.vendingAvailable,false);
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&document.querySelector('#vending-status')?.textContent.includes('沒有原版自動販賣機')","移除自販機後刷新");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#vending-items .shop-product-row').length"),0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent"),receipt);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
