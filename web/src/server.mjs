@@ -37,8 +37,9 @@ import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases, buyHealthInsurance } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
 import { inventorySlotUsage } from "./inventory-life.mjs";
-import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,buyRetailItem,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
-import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL,VENDING_SHOP} from "./vending.mjs";
+import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
+import {createRetailRoutes} from "./routes/retail.mjs";
+import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL} from "./vending.mjs";
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
@@ -1048,23 +1049,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),couponResult:result});
     }
 
-    if (path === "/api/retail/buy") {
-      const now=gameNow();
-      let bought;
-      try{
-        bought=buyRetailItem(db,user.id,data.shop===VENDING_SHOP?vendingCatalog:retailCatalog,{
-          shop:data.shop,sku:data.sku,requestId:data.requestId,
-          quantity:data.quantity??1,payment:data.payment??"cash",
-          cardSourceLine:data.cardSourceLine,
-          now,day:calendarDay(now,GAME_TIMEZONE),timeZone:GAME_TIMEZONE,
-          hasBuilding:(symbol,townId)=>{
-            const map=publicTownMap(db,townId,false);
-            return map.configured&&map.cells.some(cell=>cell.key===symbol);
-          }
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),retailResult:bought});
-    }
+    if (path === "/api/retail/buy") return handleRetailBuy(res,user,data);
     if(path === "/api/b-league/play"){
       let result;
       try{
@@ -1394,6 +1379,7 @@ async function handle(req, res) {
   }
 }
 
+const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME_TIMEZONE,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
