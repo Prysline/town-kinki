@@ -1,0 +1,22 @@
+name: V44 family settlement and rank independent (validation only)
+on:
+  push:
+    branches: ['validation/v44-family-daily-ranking-20261201']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/a-v44" 69730895c4f626a1f6cae378bd037281490985c5
+          test "$(git -C "$RUNNER_TEMP/a-v44" rev-parse HEAD^{tree})" = "2b7af068a8efaa8d06690dad36df98412763115d"
+          git -C "$RUNNER_TEMP/a-v44" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v44-family-daily-ranking.mjs "$RUNNER_TEMP/a-v44/web/scripts/"
+          node --test "$RUNNER_TEMP/a-v44/web/scripts/v44-family-daily-ranking.mjs"
