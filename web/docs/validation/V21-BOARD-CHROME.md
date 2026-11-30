@@ -1,3 +1,5 @@
 # V21 board Chrome, controlled only
 
 Fixed A candidate b2f467cc04577e6d94344d7b9766c967303f1abf / 5591045f3f1d0ef1bfaf7853a3dab02813041141. Official baseline c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e. A original full CI 1020/1021 both, TAP234 obsolete open(houseId) static signature after adding kind (not browser failure). No A runtime edits. Fixture account/wealth/house via HTTP/SQLite; subsequent board actions via true Chrome CDP clicks and keyboard text; confirm accepted in controlled test, no refresh except explicit restart, no direct DOM modification. Three accounts, join/approval, rejection by delete, member privacy, text payload inert in DOM, voluntary leave, owner dismissal and SQLite/restart. Test outcome pending, never merge.
+
+First run 46400199023/job 141784375216 stopped on real logout result dialog blocking next login. Bob's first join action succeeded before failure. App logout explicitly shows a result dialog; test now waits for that actual message and closes via real CDP click. Original red retained; no product fix and no assertion reduction.

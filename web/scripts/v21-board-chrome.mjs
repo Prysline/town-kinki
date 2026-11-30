@@ -272,7 +272,7 @@ async function closeResult(){
  await wait("document.querySelector('#result-dialog')?.open===false","通知已關閉");
 }
 async function login(who){
- if(await ev("document.querySelector('#game')?.hidden===false")){await closeResult();await click(chrome,"#logout");}
+ if(await ev("document.querySelector('#game')?.hidden===false")){await closeResult();await click(chrome,"#logout");await wait("document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes('已登出多人模式帳號')","正式登出通知");await closeResult();}
  await wait("document.querySelector('#auth')?.hidden===false&&!!document.querySelector('#login-form [name=username]')","登入表單");
  await type("#login-form [name=username]",who);await type("#login-form [name=password]",password);
  await click(chrome,"#login-form button[type=submit]");
