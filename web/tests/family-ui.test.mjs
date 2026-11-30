@@ -10,7 +10,7 @@ test("SC-02 family UI connects actual routes, typed mailbox, server account and 
  assert.match(app,/familyUI\.mailActions\(item,mail\)/);
  assert.match(app,/familyUI\.sync\(\)/);
  assert.match(app,/if\(panelId==="family-panel"\)familyUI\.open\(\)/);
- for(const action of ["register","delete-profile","invite","accept","date","break","name","educate","contact","rank-couples","rank-children"])assert.ok(mod.includes('"'+action+'"'));
+ for(const action of ["register","delete-profile","invite","accept","date","break","name","educate","feed","contact","rank-couples","rank-children"])assert.ok(mod.includes('"'+action+'"'));
  assert.match(mod,/api\("family\/action",body\)/);
  assert.match(mod,/api\("family\/overview\?"/);
  assert.match(mod,/enterpriseReceiptScope/);

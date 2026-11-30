@@ -106,12 +106,30 @@ test("SC-02 real multi HTTP profile directory, typed invite acceptance, date, pr
   assert.equal((await run(a,{...date,requestId:"http_date_again"})).status,400);
   assert.equal((await run(b,{...date,requestId:"http_date_early"})).status,400);
   assert.equal((await read(c)).result.relations.length,0);
+  // Controlled named child and archived food; action itself goes through the authenticated HTTP path.
+  const feedSeed=new DatabaseSync(join(directory,"multi.sqlite"));let childId;
+  try{
+   const ids=feedSeed.prepare("SELECT user_id FROM characters WHERE name IN ('家庭居民1','家庭居民2') ORDER BY user_id").all().map(r=>r.user_id);
+   const sec=Math.floor(Date.now()/1000),child={name:"測試子女",sex:"f",bornAt:sec-16*86400,lastCareAt:sec-10801,lastFedAt:sec-10801,height:50,weight:3,stats:Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,0])),total:0,independent:false};
+   childId=Number(feedSeed.prepare("INSERT INTO family_children(a_id,b_id,naming_actor,data_json) VALUES(?,?,?,?)").run(ids[0],ids[1],ids[0],JSON.stringify(child)).lastInsertRowid);
+   const f=Array(33).fill("0");f[0]="食料品";f[1]="受控食物";f[9]="無";f[11]="10";f[21]="1";f[22]="回";f[23]="60";f[25]="500";f[26]=String(sec);f[30]=String(sec);
+   feedSeed.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_retail__',1000001,?,?,?,?,?,?,?,?)").run(ids[0],f[0],f[1],f[9],1,"回",sec,sec,JSON.stringify(f));
+  }finally{feedSeed.close();}
+  const feed={action:"feed",childId,name:"受控食物",requestId:"http_feed"};
+  assert.deepEqual((await read(a)).result.feedingFoods,[{name:"受控食物",rows:1}]);
+  assert.equal((await run(c,feed)).status,400);
+  const fed=await run(a,feed);assert.equal(fed.status,200,JSON.stringify(fed.result));
+  assert.equal(fed.result.familyResult.consumed[0].remaining,0);
+  assert.deepEqual((await read(a)).result.feedingFoods,[]);
+  assert.equal((await run(a,feed)).result.familyResult.replayed,true);
   const ranks=await run(a,{action:"rank-couples"});
   assert.equal(ranks.status,200);assert.equal(ranks.result.familyResult.couples[0].total,5);
   const cross=await fetch(srv.url+"/api/family/action",{method:"POST",headers:{"Content-Type":"application/json",Cookie:a.cookie,Origin:"https://invalid.example"},body:JSON.stringify(date)});
   assert.equal(cross.status,403);
   await srv.stop({preserveData:true});srv=await start("multi",null,directory);
   assert.equal((await run(a,date)).result.familyResult.replayed,true);
+  assert.equal((await run(a,feed)).result.familyResult.replayed,true);
+  assert.deepEqual((await read(a)).result.feedingFoods,[]);
   assert.equal((await read(b)).result.relations[0].total,5);
   assert.equal((await run(b,{action:"break",relationId,requestId:"http_break"})).status,200);
   assert.equal((await read(a)).result.relations.length,0);

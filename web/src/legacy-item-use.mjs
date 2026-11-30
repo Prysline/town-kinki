@@ -6,6 +6,7 @@ import { diseaseFromIndex } from "./health.mjs";
 import { MEAL_COOLDOWN_MS } from "./dining.mjs";
 import { DAY_MS } from "./inventory.mjs";
 import { initLegacyInventoryTables } from "./legacy-inventory.mjs";
+import { withoutFamilyExhausted } from "./inventory-life.mjs";
 
 export const CONSUMABLE_REJECTED_EFFECTS=Object.freeze(["ランダム品"]);
 const STATS_INDEX=Object.freeze([
@@ -325,7 +326,7 @@ export function initLegacyItemUseTables(db){
 }
 export function listLegacyItemActions(db,userId,character,now=Date.now()){
   if(!Number.isSafeInteger(userId)||userId<=0)throw new Error("無效的玩家帳號");
-  return readRows(db,userId).flatMap(row=>{
+  return withoutFamilyExhausted(db,readRows(db,userId)).flatMap(row=>{
     let item;
     try{item=parseArchivedItem(row);}
     catch{return [];} // 損壞或未辨識的原始檔仍可唯讀封存，不中斷角色狀態。

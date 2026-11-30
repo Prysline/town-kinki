@@ -7,9 +7,10 @@ import {initBankTables,setBankActorDailyHook,settleBankInterest} from "../src/ba
 import {initGiftTables} from "../src/gift-shop.mjs";
 import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {heldInventoryRows,inventorySlotUsage} from "../src/inventory-life.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox,deletePrivateMailboxEntry,sendPrivateMail} from "../src/private-mail.mjs";
 import {parseFamilyRules,FAMILY_STATS} from "../src/social-family-source.mjs";
-import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild} from "../src/social-family-store.mjs";
+import {initFamilyTables,parseProfileOptions,writeFamilyProfile,familyInvite,acceptFamilyInvite,familyDate,breakFamilyRelation,rankFamilyRelations,nameFamilyChild,rankFamilyChildren,settleFamilyAccessInTransaction,educateFamilyChild,feedFamilyChild,familyOverview} from "../src/social-family-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
 const ini=src("town_ini.cgi"),kekkon=src("kekkon.cgi"),rules=parseFamilyRules(ini,kekkon,src("dat_dir/love.cgi")),options=parseProfileOptions(ini,kekkon),jobs=parseLegacyJobs(src("dat_dir/job.cgi"));
 const now=1795996800000,today="2026-11-30",day=86400000;
@@ -176,6 +177,45 @@ test("SC-02 whole attached gift shares consent mail and rolls back inventory on 
   assert.equal(acceptFamilyInvite(db,rules,2,{inviteId:sent.inviteId,message:"同意",requestId:"gift_accept",now}).kind,"lover");
   assert.equal(listMailbox(db,2).length,2);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM gift_events").get().n,1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("SC-02 feeding all same-name rows, immediate exhausted removal, age, no ordinary cooldown and atomic receipt",()=>{
+ const db=setup();try{
+  const rel=link(db,1,2),childId=familyDate(db,rules,1,{relationId:rel,name:"自分の部屋へ呼ぶ",payment:"cash",requestId:"date_feeding",now,today},()=>0.5).childId;
+  nameFamilyChild(db,1,{childId,name:"子",requestId:"feed_name",now});
+  const child=()=>JSON.parse(db.prepare("SELECT data_json FROM family_children WHERE id=?").get(childId).data_json);
+  db.prepare("UPDATE family_children SET data_json=? WHERE id=?").run(JSON.stringify({...child(),bornAt:Math.floor(now/1000)-16*86400,stats}),childId);
+  const insert=(actor,line,unit,durability,category="食料品",name="試驗食品")=>{
+   const f=Array(33).fill("0");f[0]=category;f[1]=name;f[9]="無";f[11]="10";f[21]=String(durability);f[22]=unit;f[23]="60";f[25]="500";f[26]=String(Math.floor(now/1000));f[30]=String(Math.floor(now/1000));
+   db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_retail__',?,?,?,?,?,?,?,?,?)").run(actor,line,f[0],f[1],f[9],durability,unit,Number(f[30]),Number(f[26]),JSON.stringify(f));
+  };
+  insert(1,1000001,"回",1);insert(1,1000002,"回",3);insert(1,1000003,"日",2);insert(1,1000004,"回",2,"日用品","不可食");insert(2,1000001,"回",2);
+  db.prepare("INSERT INTO legacy_item_usage VALUES(?,?,?,?)").run(1,1000002,2,now);
+  const args={childId,name:"試驗食品",requestId:"feed_once",now},parents=()=>db.prepare("SELECT * FROM characters ORDER BY user_id").all(),before=child(),old=parents();
+  const snapshots=()=>db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),archived=snapshots();
+  assert.deepEqual(familyOverview(db,rules,options,1,now).feedingFoods,[{name:"試驗食品",rows:3}]);
+  assert.throws(()=>feedFamilyChild(db,rules,3,args),/本人/);
+  assert.throws(()=>feedFamilyChild(db,rules,1,{...args,name:"不可食"}),/餵食分類/);
+  db.exec("CREATE TRIGGER fail_feed_receipt BEFORE INSERT ON family_receipts BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>feedFamilyChild(db,rules,1,args,()=>0),/fault/);
+  assert.deepEqual(child(),before);assert.deepEqual(snapshots(),archived);assert.equal(db.prepare("SELECT COUNT(*) n FROM family_food_exhausted").get().n,0);
+  assert.deepEqual(db.prepare("SELECT source_line,remaining,last_used_at_ms FROM legacy_item_usage").all().map(r=>({...r})),[{source_line:1000002,remaining:2,last_used_at_ms:now}]);
+  db.exec("DROP TRIGGER fail_feed_receipt");
+  let draws=0;const out=feedFamilyChild(db,rules,1,args,()=>{draws++;return 0;});
+  assert.equal(draws,3);assert.equal(out.rows,3);assert.deepEqual(out.consumed,[{sourceLine:1000001,remaining:0},{sourceLine:1000002,remaining:1}]);
+  assert.ok(Math.abs(out.height-52.4)<1e-9);assert.ok(Math.abs(out.weight-4.2)<1e-9);
+  assert.equal(child().lastFedAt,Math.floor(now/1000));assert.equal(child().lastCareActor,1);
+  assert.deepEqual(parents(),old);assert.deepEqual(snapshots(),archived);
+  assert.deepEqual(heldInventoryRows(db,1,now).map(r=>r.source_line),[1000002,1000003,1000004]);
+  assert.equal(inventorySlotUsage(db,1,now).general.used,3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history").get().n,0);
+  assert.equal(feedFamilyChild(db,rules,1,args,()=>{throw Error("replayed RNG")}).replayed,true);
+  assert.throws(()=>feedFamilyChild(db,rules,1,{...args,name:"不可食"}),/識別碼衝突/);
+  assert.throws(()=>feedFamilyChild(db,rules,2,{...args,requestId:"feed_early",now:now+10799999}),/間隔/);
+  assert.throws(()=>feedFamilyChild(db,rules,1,{...args,requestId:"feed_turn",now:now+10800000}),/另一親方/);
+  assert.equal(feedFamilyChild(db,rules,2,{...args,requestId:"feed_other",now:now+10800000},()=>0).rows,1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

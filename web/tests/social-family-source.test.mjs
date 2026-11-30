@@ -81,3 +81,12 @@ test("SC-02 actual original Perl child job selection with frozen job catalog",as
   assert.equal(independentJob(rules,{sex,height,weight,stats:st},jobs),expected);
  }
 });
+
+test("SC-02 original feeding write reads unset now_time; actual server age is a documented correction",()=>{
+ const ageExpression=kekkon.match(/\$kono_nenrei = int \(\(\$now_time - \$kod_yobi1\)\/\(60\*60\*24\)\);/)[0];
+ const timeGet=lib.match(/sub time_get \{[\s\S]*?\n\}/)[0];
+ assert.doesNotMatch(timeGet,/\$now_time\s*=/);
+ const result=execFileSync("perl",["-e",timeGet+'$kod_yobi1=time-16*86400;time_get();'+ageExpression+'print "$kono_nenrei";'],{encoding:"utf8"});
+ assert.ok(Number(result)<0);
+ assert.match(kekkon,/\$now_time\s*=\s*time;/);
+});

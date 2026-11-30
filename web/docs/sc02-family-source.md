@@ -41,3 +41,7 @@ A13.2/3/4 原始 CI 1033/1036/1037 全綠（46449280703/job141955034592、464498
 
 ### A-13.11 導航契約與公告刪除
 A-13.9 CI 1040/1041：home-ui.test 固定入口清單漏列斡旋。補上已接實際 HTTP 的入口並維持全部舊檢查，單機點地圖明確拒絕，附 UI 靜態接線測試（不是瀏覽器測試）。原版 original_house.cgi L2870、L2889 家主限定公告需同時有屋主／配偶資格與本人作者，修正配偶新增後可能由非作者刪除或分手後作者仍可刪除的漏洞；一般留言既有契約不變。CI 仍需核證。
+
+### A-13.12 餵食交易、來源時間修正及 UI
+重查 A-13.10 raw CI 1040/1042（Chrome solo-continue zero-size、舊入口清單），A-13.11 raw CI 1043/1043、0 fail/skip/cancel/todo，merge db69c98 tree 與 branch tree 0eed2c9 完全相同；歷史間歇性 Chrome 不宣稱根因已消除。凍結 kekkon.cgi L16–35 直接 decode 後 dispatch、L1816 time_get、L1845 now_time、L2030 才賦值；town_lib.pl L477–506 check_pass、L1426–1634 decode 及 L1136 time_get 無 now_time 賦值；全檔僅獨立子女匯款 sub 有 now_time 賦值。新增從原版抽取 time_get 與年齡運算的 Perl 測試（不是完整 CGI）；依既有時間錯誤自主裁定採真實伺服器年齡，原 0.8/1/1.2/1.5/2.5/3.5 倍率完全保留，明記和未初始化變數實際行為不同。
+原版同名全部有效持有列依 source_line 順序，每列一個 RNG、回制扣一、日制不扣；只接受有效食料品／ファーストフード，混合分類同名或不安全來源整組隔離，不以父母一般使用效果或冷卻替代。legacy_item_usage 剩餘次數沿既有權威，保留最後一般使用時間及原始來源；加法 family_food_exhausted 標記耗盡立即移出持有視圖及一般可操作清單，保留原 source_line 與歷史，不直接刪除最大 ID。子女體格、總能力、lastFedAt/lastCareAt/actor、耗用與 receipt 同交易，失敗回滾、重送不再抽 RNG 或扣耐久。GET 提供本人可選食品名稱，POST feed 只接受名稱及 childId，實際 UI 餵食按鈕；附禮 UI 遵循 canSend，避免列出尚未開放特殊券。新增受控 SQLite 同名回／日、耗盡、一般冷卻隔離、16歲倍率、第三方拒絕、交替、回執故障回滾、HTTP/重啟測試；受控資料不是合法取得或真人驗收。本批未跑本機完整 checkout（容器 GitHub DNS 不可用），CI 待實際核證。

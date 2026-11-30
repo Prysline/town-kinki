@@ -1,11 +1,12 @@
 // SC-02 isolated persistence candidate. Not registered as a public route.
 // Stable user IDs, one relationship authority, typed consent records.
 // Mail/gift/news/house ACL adapters are still required before production exposure.
-import {AMOUNTS,marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
+import {AMOUNTS,marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,feedingOutcome,childRemittance,FAMILY_STATS} from "./social-family-source.mjs";
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
 import {sendFamilyGiftInTransaction} from "./gift-shop.mjs";
+import {heldInventoryRows,inventoryLife} from "./inventory-life.mjs";
 const safe=n=>{if(!Number.isSafeInteger(n)||n<0)throw Error("無效家庭數值");return n;};
 function id(n){if(!Number.isSafeInteger(n)||n<1)throw Error("無效角色或紀錄");return n;}
 export function initFamilyTables(db){
@@ -16,7 +17,8 @@ export function initFamilyTables(db){
  "CREATE TABLE IF NOT EXISTS family_invites(id INTEGER PRIMARY KEY AUTOINCREMENT,sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('lover','spouse')),message TEXT NOT NULL,reply TEXT,created_at INTEGER NOT NULL,accepted_at INTEGER,relation_id INTEGER REFERENCES family_relations(id) ON DELETE SET NULL,CHECK(sender_id<>recipient_id));",
  "CREATE TABLE IF NOT EXISTS family_children(id INTEGER PRIMARY KEY AUTOINCREMENT,a_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,b_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,naming_actor INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,data_json TEXT NOT NULL,CHECK(a_id<b_id));",
  "CREATE TABLE IF NOT EXISTS family_receipts(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,args_json TEXT NOT NULL,result_json TEXT NOT NULL,PRIMARY KEY(user_id,request_id));",
- "CREATE TABLE IF NOT EXISTS family_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);"
+ "CREATE TABLE IF NOT EXISTS family_access_days(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,last_access_day TEXT NOT NULL);",
+ "CREATE TABLE IF NOT EXISTS family_food_exhausted(item_id INTEGER PRIMARY KEY REFERENCES legacy_inventory_items(id) ON DELETE CASCADE,exhausted_at INTEGER NOT NULL);"
  ].join("\n"));
 }
 function tx(db,fn){db.exec("BEGIN IMMEDIATE");try{const r=fn();db.exec("COMMIT");return r;}catch(e){db.exec("ROLLBACK");throw e;}}
@@ -215,6 +217,70 @@ export function educateFamilyChild(db,rules,actor,{childId,key,amount,payment,ca
  }));
 }
 
+// kekkon.cgi::kosodate: one selection by original name, all matching held rows,
+// one RNG draw per row. Do not apply the parent's ordinary meal/use cooldown.
+function foodData(row,now){
+ if(!["食料品","ファーストフード"].includes(row.category)||row.original_id==="__web_osaka_quarantine__")throw Error("未核實的餵食分類");
+ const raw=JSON.parse(row.raw_fields_json);
+ if(!Array.isArray(raw)||raw.length!==33||raw.some(x=>typeof x!=="string")||
+    raw[0]!==row.category||raw[1]!==row.original_name||raw[9]!==row.effect||
+    raw[21]!==String(row.durability)||raw[22]!==row.durability_unit||
+    !["回","日"].includes(row.durability_unit))throw Error("餵食來源欄位不一致");
+ const remaining=inventoryLife(row,now).remaining;
+ if(!Number.isSafeInteger(remaining)||remaining<=0||
+    (row.durability_unit==="日"&&(!Number.isSafeInteger(row.purchased_at)||row.purchased_at<=0||row.purchased_at*1000>now||raw[30]!==String(row.purchased_at))))
+   throw Error("食物已耗盡或未生效");
+ const number=value=>{if(!/^-?\d+(?:\.\d+)?$/.test(value)&&value!=="")throw Error("無效食物數值");const n=Number(value);if(!Number.isFinite(n))throw Error("無效食物數值");return n;};
+ const lastUsed=row.last_used_at_ms??((row.last_used_at??0)*1000);
+ safe(lastUsed);
+ return {row,remaining,unit:row.durability_unit,calories:number(raw[25]),physical:raw.slice(11,17).map(number),lastUsed};
+}
+function foodGroups(db,actor,now){
+ const groups=new Map();
+ for(const row of heldInventoryRows(db,actor,now)){
+  if(inventoryLife(row,now).remaining<=0)continue;
+  const group=groups.get(row.original_name)??[];group.push(row);groups.set(row.original_name,group);
+ }
+ return groups;
+}
+function feedingChoices(db,actor,now){
+ return [...foodGroups(db,actor,now)].flatMap(([name,rows])=>{
+  try{rows.forEach(row=>foodData(row,now));return [{name,rows:rows.length}];}catch{return [];}
+ });
+}
+export function feedFamilyChild(db,rules,actor,{childId,name,requestId,now},rng=Math.random){
+ return tx(db,()=>receipt(db,actor,requestId,["feed",childId,name],()=>{
+  safe(now);const {row,child,seconds}=careChild(db,rules,actor,childId,now);
+  const parentStats=JSON.parse(character(db,actor).stats_json);
+  FAMILY_STATS.forEach(key=>safe(parentStats[key]));
+  if(typeof name!=="string"||!name)throw Error("無效食物名稱");
+  const matches=foodGroups(db,actor,now).get(name);
+  if(!matches?.length)throw Error("沒有本人可餵食的食物");
+  // Mixed-category same-name or malformed archived rows are isolated as a group;
+  // no partial consumption or guessing the non-food effect.
+  const foods=matches.map(item=>foodData(item,now));
+  // Original write path reads uninitialized now_time, unlike display path.
+  // Use the actual server epoch for the documented age bands, not an altered multiplier.
+  const age=childAge(child.bornAt,seconds);
+  let next={height:child.height,weight:child.weight,total:child.total};
+  const consumed=[];
+  for(const food of foods){
+   const out=feedingOutcome({age,height:next.height,weight:next.weight,stats:child.stats,calories:food.calories,physical:food.physical,unit:food.unit},rng);
+   if(out.height<0||out.weight<0)throw Error("無效子女體格");
+   next=out;
+   if(food.unit==="回"){
+    const remaining=food.remaining-1;
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,?,?) ON CONFLICT(user_id,source_line) DO UPDATE SET remaining=excluded.remaining").run(actor,food.row.source_line,remaining,food.lastUsed);
+    // Retain archived source and source-line allocator/history; the original removes
+    // a depleted feeding item immediately, not after its ordinary use cooldown.
+    if(!remaining)db.prepare("INSERT INTO family_food_exhausted(item_id,exhausted_at) VALUES(?,?)").run(food.row.id,now);
+    consumed.push({sourceLine:food.row.source_line,remaining});
+   }
+  }
+  saveChild(db,row,{...child,height:next.height,weight:next.weight,total:next.total,lastFedAt:seconds,lastCareAt:seconds,lastCareActor:actor,lastCareMessage:{kind:"feeding",name,at:seconds}});
+  return {childId,name,rows:foods.length,consumed,height:next.height,weight:next.weight,total:next.total};
+ }));
+}
 function requireEnabled(db,rules,actor){character(db,actor);if(!rules.enabled)throw Error("戀愛系統未啟用");}
 export function familyOverview(db,rules,options,actor,now,{name="",page=0,filters={}}={}){
  requireEnabled(db,rules,actor);
@@ -236,7 +302,7 @@ export function familyOverview(db,rules,options,actor,now,{name="",page=0,filter
   return {...child,id:row.id,otherParent:row.a_id===actor?row.b_name:row.a_name,age:childAge(child.bornAt,seconds),canName:!child.name&&row.naming_actor===actor,
    canCare:Boolean(child.name)&&!child.independent&&seconds-child.lastCareAt>=rules.careHours*3600&&child.lastCareActor!==actor};
  });
- return {ownProfile:mine?view(rows.find(r=>r.user_id===actor)):null,canRegister:JSON.parse(c.stats_json).love>=rules.needLove,options,profiles:candidates.slice(page,page+rules.pageSize),page,totalProfiles:candidates.length,pageSize:rules.pageSize,relations,children,dates:rules.dates,needLove:rules.needLove,maxPartners:rules.maxPartners,marriageTotal:rules.marriageTotal,marriageEach:rules.marriageEach,educationFee:rules.educationFee,educationAmounts:AMOUNTS,careHours:rules.careHours};
+ return {ownProfile:mine?view(rows.find(r=>r.user_id===actor)):null,canRegister:JSON.parse(c.stats_json).love>=rules.needLove,options,profiles:candidates.slice(page,page+rules.pageSize),page,totalProfiles:candidates.length,pageSize:rules.pageSize,relations,children,dates:rules.dates,needLove:rules.needLove,maxPartners:rules.maxPartners,marriageTotal:rules.marriageTotal,marriageEach:rules.marriageEach,educationFee:rules.educationFee,educationAmounts:AMOUNTS,careHours:rules.careHours,feedingFoods:feedingChoices(db,actor,now)};
 }
 export function familyRanking(db,rules,kind,now){
  const seconds=Math.floor(now/1000);

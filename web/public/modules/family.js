@@ -20,7 +20,7 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
  function input(parent,label,value="",max=1000){const l=node("label",label+" "),i=node("input");i.maxLength=max;i.value=value;l.append(i);parent.append(l);return i;}
  function button(parent,title,fn,disabled=false){const n=node("button",title);n.type="button";n.disabled=disabled;n.addEventListener("click",fn);parent.append(n);return n;}
  function section(parent,title){const s=node("section");s.className="family-section";s.append(node("h3",title));parent.append(s);return s;}
- function gift(parent){return field(parent,"附禮", [["","不附禮"],...(getState().giftSources??[]).filter(g=>g.category==="ギフト").map(g=>[g.sourceLine,displayRetailItemName(g.name)])]);}
+ function gift(parent){return field(parent,"附禮", [["","不附禮"],...(getState().giftSources??[]).filter(g=>g.canSend===true).map(g=>[g.sourceLine,displayRetailItemName(g.name)])]);}
  function payment(parent){return field(parent,"付款", [["cash","現金"],...(getState().classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,displayRetailItemName(c.name)+"（銀行付款）"])],"cash");}
  function pay(s){return s.value==="cash"?{payment:"cash"}:{payment:"credit",cardSourceLine:Number(s.value.split(":")[1])};}
  function giftArgs(s){return s.value?{giftSourceLine:Number(s.value)}:{};}
@@ -65,9 +65,10 @@ export function createFamilyUI({getState,setState,api,render,notify,money,statLa
   for(const c of o.children){const box=section(children,c.name||"尚未命名");box.append(node("p","另一親方："+c.otherParent+"｜"+c.age+" 歲｜"+c.height+" cm｜"+c.weight+" kg｜總能力 "+c.total+(c.independent?"｜已獨立："+c.job:"")));
    if(c.canName)box.append(node("p","請從本人命名通知操作。"));
    if(c.name&&!c.independent){const k=field(box,"教育能力",Object.keys(c.stats).map(k=>[k,statLabels[k]??k]),Object.keys(c.stats)[0]),a=field(box,"投入量",o.educationAmounts.map(v=>[v,String(v)]),o.educationAmounts[0]),p=payment(box);button(box,"教育",()=>write({action:"educate",childId:c.id,key:k.value,amount:Number(a.value),...pay(p)}),!c.canCare);
+    const food=field(box,"餵食",[["","請選擇食物"],...(o.feedingFoods??[]).map(f=>[f.name,displayRetailItemName(f.name)+"（"+f.rows+" 列）"])]);button(box,"餵食",()=>{if(food.value)write({action:"feed",childId:c.id,name:food.value});},!c.canCare||!o.feedingFoods?.length);
     const f=input(box,"聯絡欄一",c.contact1??""),s=input(box,"聯絡欄二",c.contact2??"",25);button(box,"更新聯絡欄",()=>write({action:"contact",childId:c.id,first:f.value,second:s.value}));}
   }
-  children.append(node("p","餵食尚未接入持有物交易；教育不能替代餵食。"));
+  children.append(node("p","餵食以本人持有的原版食物名稱選擇，所有同名有效列各餵食一次。"));
   const ranking=section(root,"原版排行");button(ranking,"情侶排行",()=>write({action:"rank-couples"}));button(ranking,"子女排行",()=>write({action:"rank-children"}));ranking.append(node("div"));ranking.lastChild.id="family-ranking";
  }
  function drawRanking(r){const box=el("family-ranking");if(!box||!r)return;box.replaceChildren();if(r.couples){for(const c of r.couples)box.append(node("p",c.names.join(" ＆ ")+"｜"+kinds[c.kind]+"｜"+c.total+"｜"+c.memories.join("/")));for(const [i,rows] of r.topMemories.entries())box.append(node("p","回憶 "+(i+1)+" 前三："+rows.map(c=>c.names.join("＆")).join("、")));}else for(const [group,rows] of Object.entries(r.groups??{})){box.append(node("h4",({preschool:"幼兒",primary:"小學",middle:"中學",high:"高中",adult:"成人",senior:"高齡"})[group]));for(const c of rows)box.append(node("p",c.name+"｜"+c.parents.join("＆")+"｜"+c.age+" 歲｜"+c.total+"｜"+c.job));}}
