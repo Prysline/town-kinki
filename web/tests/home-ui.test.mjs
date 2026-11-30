@@ -252,9 +252,13 @@ test("原版禮品店地圖入口、五萬元轉換、指定收件人與跨玩�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 gifutoya\.cgi/);
   assert.match(html,/50,000 元/);
-  assert.match(script,/function renderGiftShop\(\)/);
-  assert.match(script,/state\.giftSources/);
-  assert.match(script,/state\.giftEvents/);
+  const giftView=readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8");
+  assert.match(giftView,/function renderGiftShop\(\)/);
+  assert.match(script,/createGiftView\(\{getState:\(\)=>state,el,text,money,notify,submitGiftAction\}\)/);
+  assert.match(giftView,/submitGiftAction\("convert",\{/);
+  assert.match(giftView,/submitGiftAction\("send",\{/);
+  assert.match(giftView,/state\.giftSources/);
+  assert.match(giftView,/state\.giftEvents/);
   assert.match(script,/api\("gift\/"\+action,payload\)/);
   assert.match(script,/if\(cell\.key==="ギフト屋"\)renderGiftShop\(\)/);
 });
