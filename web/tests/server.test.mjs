@@ -2514,8 +2514,8 @@ test("單機快轉：5 分鐘解鎖工作、半小時累加、1 小時用餐，�
 
 test("V34 真 HTTP 跨午夜自然抽中44號、快轉409、領取後恢復且不重抽",async()=>{
   // Only the controlled RNG draws are fixed: real daily event settlement opens challenge.
-  const preload="Date.now=()=>Date.parse('2026-12-01T15:30:00Z');let n=0;Math.random=()=>new Error().stack.includes('rollOriginalIllnessEvent')?[0.1,0.999][n++%2]:0.5;";
-  const srv=await start("solo",null,null,{GAME_TIMEZONE:"Asia/Taipei"},preload);
+  const preload="import {readFileSync} from 'node:fs';import {join} from 'node:path';Date.now=()=>Date.parse('2026-12-01T15:30:00Z');let n=0;Math.random=()=>readFileSync(join(process.env.DATA_DIR,'v34-rng-mode'),'utf8')==='reward'?0.5:new Error().stack.includes('rollOriginalIllnessEvent')?[0.1,0.999][n++%2]:0.5;";
+  const srv=await start("solo",dir=>writeFileSync(join(dir,"v34-rng-mode"),"event"),null,{GAME_TIMEZONE:"Asia/Taipei"},preload);
   try{
     const created=await api(srv.url,"character",{name:"跨日快轉居民",gender:"other",stats:defaultStats()});
     assert.equal(created.status,200,JSON.stringify(created.result));
@@ -2530,7 +2530,8 @@ test("V34 真 HTTP 跨午夜自然抽中44號、快轉409、領取後恢復且�
       const denied=await api(srv.url,"solo/time/advance",{preset:"30m"});assert.equal(denied.status,409,JSON.stringify(denied.result));assert.match(denied.result.error,/限時事件/);
       assert.deepEqual(read(),before);
       console.log("V34_MIDNIGHT_409",JSON.stringify({error:denied.result.error,offset:before.offset.offset_ms,day:before.events[0].day,challenge:challenge.eventId,unchanged:true}));
-      const claim=await api(srv.url,"events/cockroach/claim",{eventId:challenge.eventId});assert.equal(claim.status,200,JSON.stringify(claim.result));assert.equal(claim.result.cockroachResult.status,"caught");assert.equal(claim.result.cockroachResult.reward,10001);
+      writeFileSync(join(srv.directory,"v34-rng-mode"),"reward");
+      const claim=await api(srv.url,"events/cockroach/claim",{eventId:challenge.eventId});assert.equal(claim.status,200,JSON.stringify(claim.result));assert.equal(claim.result.cockroachResult.status,"caught");assert.equal(claim.result.cockroachResult.reward,10001);assert.equal(read().assets[0].money,before.assets[0].money+10001);assert.equal(read().assets[0].kpoint,before.assets[0].kpoint+3);
       const resumed=await api(srv.url,"solo/time/advance",{preset:"30m"});assert.equal(resumed.status,200,JSON.stringify(resumed.result));assert.equal(resumed.result.gameTimeOffsetMs,3900000);
       assert.equal(read().events.length,1);assert.equal(read().challenges[0].status,"caught");
     }finally{db.close();}
