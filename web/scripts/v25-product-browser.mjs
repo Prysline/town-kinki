@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { settleDailyIllnessEvent } from "../src/events.mjs";
 import { decodeLegacyText } from "../src/engine.mjs";
@@ -28,9 +28,12 @@ async function freePort(){
 }
 async function startWeb(dir,mode="solo",fixedPort=null){
   const port=fixedPort??await freePort();
-  const child=spawn(process.execPath,["src/server.mjs"],{
+  // Controlled server-only clock: actual UI/HTTP transactions, no item timestamp edit.
+  const clockFile=join(dir,"v25-clock.txt");
+  const preload="import {readFileSync} from 'node:fs';Date.now=()=>Number(readFileSync("+JSON.stringify(clockFile)+",'utf8'));";
+  const child=spawn(process.execPath,["--import","data:text/javascript,"+encodeURIComponent(preload),"src/server.mjs"],{
     cwd:WEB_ROOT,env:{...process.env,GAME_MODE:mode,
-      HOST:"127.0.0.1",PORT:String(port),DATA_DIR:dir}
+      HOST:"127.0.0.1",PORT:String(port),DATA_DIR:dir,GAME_TIMEZONE:"UTC"}
   });
   let output="";
   child.stdout.on("data",x=>output+=x);
@@ -319,6 +322,8 @@ async function replay(path,action,request){
 }
 let company,home,resale,product;
 try{
+ const fixtureNow=1795953600000;
+ writeFileSync(join(dir,"v25-clock.txt"),String(fixtureNow));
  web=await startWeb(dir,"multi");
  for(const who of ["v25alice","v25bob"]){await fixture("register",{username:who,password},who);await fixture("character",{name:who,gender:"other",stats},who);}
  const db=new DatabaseSync(join(dir,"multi.sqlite"));try{
@@ -357,8 +362,28 @@ try{
  const buyer=balance(2);await ev("window.confirm=()=>true");await click(chrome,"#room-body .training-tile button");await wait("document.querySelector('#result-dialog')?.open===true","住宅商店購買回應");assert.match(await ev("document.querySelector('#result-dialog-message').textContent"),/已購入/);await closeResult();
  // Frozen command.pl::buy_syouhin L2023–2024,2232–2234: same-town residence gives floor(price/10) cashback.
  assert.equal(balance(2).money,buyer.money-20+Math.floor(20/10));let purchased=stored();assert.equal(purchased.player_shop_sales.at(-1).paid,20);assert.equal(purchased.player_shop_sales.at(-1).cashback,2);assert.equal(purchased.player_manufactured_stock[0].quantity,149);assert.equal(purchased.legacy_inventory_items.filter(x=>x.user_id===2&&x.original_name===product).length,1);
+ // Frozen basic.cgi L5 = 60; mothimonohanbai.cgi L349 rejects before purchase + wait.
+ const originalBasic=decodeLegacyText(readFileSync(join(WEB_ROOT,"..","basic.cgi")));
+ assert.match(originalBasic,/\$uritobasi_kisei\s*=\s*60\s*;/);
+ const acquiredRow=purchased.legacy_inventory_items.find(x=>x.user_id===2&&x.original_name===product);
+ assert.equal(acquiredRow.purchased_at,Math.floor(fixtureNow/1000));
+ assert.equal(acquiredRow.durability_unit,"回");
+ const resaleView=()=>ev("(async()=>{const r=await fetch('/api/enterprise/resale?houseId="+resale+"');if(!r.ok)throw Error('resale '+r.status);return r.json()})()");
+ const beforeWait=stored();
  await map(4,"持有物販賣店");
- await wait("[...document.querySelectorAll('#enterprise-visit-body button')].some(b=>b.textContent==='上架販賣'&&!b.disabled)","持有物販賣店上架入口");
+ assert.match(await text(),/目前沒有符合條件的持有物/);
+ assert.equal((await resaleView()).sources.some(x=>x.itemId===acquiredRow.id),false);
+ writeFileSync(join(dir,"v25-clock.txt"),String(fixtureNow+59000));
+ await clickText("重新訪問");
+ await wait("document.querySelector('#enterprise-visit-body')?.textContent.includes('目前沒有符合條件的持有物')","購入後59秒不得上架");
+ assert.equal((await resaleView()).sources.some(x=>x.itemId===acquiredRow.id),false);
+ assert.deepEqual(stored(),beforeWait);
+ writeFileSync(join(dir,"v25-clock.txt"),String(fixtureNow+60000));
+ await clickText("重新訪問");
+ await wait("[...document.querySelectorAll('#enterprise-visit-body button')].some(b=>b.textContent==='上架販賣'&&!b.disabled)","購入後60秒持有物販賣店上架入口");
+ assert.ok((await resaleView()).sources.some(x=>x.itemId===acquiredRow.id));
+ assert.deepEqual(stored(),beforeWait);
+ console.log("V25_RESALE_COOLDOWN "+JSON.stringify({before:59,eligible:60,sourceLine:acquiredRow.source_line,controlled:true}));
  assert.match(await text(),/V25製造書/);await fillLabel("販賣價","25");await ev("window.confirm=()=>true");await clickText("上架販賣");
  await wait("document.querySelector('#result-dialog')?.open===true","上架回應");assert.match(await ev("document.querySelector('#result-dialog-message').textContent"),/企業操作完成/);await closeResult();
  const listed=stored();assert.equal(listed.enterprise_resale_items.length,1);assert.equal(listed.enterprise_resale_items[0].status,"active");assert.equal(listed.legacy_inventory_items.filter(x=>x.user_id===2&&x.original_name===product).length,0);
