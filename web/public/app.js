@@ -681,7 +681,7 @@ function renderRoom() {
   if (!current) {
     const empty = document.createElement("p");
     empty.className = "small";
-    empty.textContent = view.owner ?
+    empty.textContent = (view.owner||view.spouse) ?
       "尚未公開任何室內內容，請先設定下方欄位。" : "尚無可觀看的內容。";
     body.append(empty);
   } else if (current.type === "1") {
@@ -862,10 +862,10 @@ function renderRoom() {
     }
   }
   const settings = el("room-settings");
-  settings.hidden = !view.owner;
+  settings.hidden = !(view.owner||view.spouse);
   const slotArea = el("room-slot-inputs");
   slotArea.replaceChildren();
-  if (!view.owner) return;
+  if (!view.owner&&!view.spouse) return;
   for (let i = 0; i < view.capacity; i++) {
     const previous = view.editableSlots[i] || {type:"",title:"",url:""};
     const fieldset = document.createElement("fieldset");
@@ -5080,7 +5080,7 @@ setInterval(()=>{
 el("room-close").addEventListener("click", closeRoom);
 el("room-config-form").addEventListener("submit", event => {
   event.preventDefault();
-  if (!activeRoom?.owner) return;
+  if (!activeRoom?.owner&&!activeRoom?.spouse) return;
   const slots = [...el("room-slot-inputs").querySelectorAll(".room-slot-editor")]
     .map(block => ({
       type: block.querySelector(".room-slot-type").value,
