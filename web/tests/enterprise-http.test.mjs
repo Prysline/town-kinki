@@ -288,5 +288,100 @@ test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, ac
   await srv.stop({preserveData:true});srv=await start("multi",null,directory);
   assert.equal((await run(a.cookie,args)).result.enterpriseResult.replayed,true);
   assert.equal((await api(srv.url,"shop/visit?houseId="+homeId,undefined,b.cookie)).result.items.find(x=>x.sku===sku).stock,149);
+  // Sell through the real route; manufactured stock is owner-owned, detached from the deleted shop.
+  assert.equal((await api(srv.url,"house/sell",{houseId:homeId},b.cookie)).status,400);
+  assert.equal((await api(srv.url,"house/sell",{houseId:homeId},a.cookie)).status,200);
+  assert.equal((await get(a.cookie)).status,400);
+  const detached=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
+  let oldStock;
+  try{
+   oldStock={...detached.prepare("SELECT * FROM player_manufactured_stock WHERE sku=?").get(sku)};
+   assert.equal(oldStock.house_id,null);assert.equal(oldStock.quantity,149);
+   assert.deepEqual(detached.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{detached.close();}
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  const rebuilt=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(rebuilt.status,200,JSON.stringify(rebuilt.result));
+  const rebuiltId=rebuilt.result.houseResult.houseId;assert.notEqual(rebuiltId,homeId);
+  assert.equal((await api(srv.url,"house/room/config",{houseId:rebuiltId,slots:[{type:"1",title:"產品商店",url:""}]},a.cookie)).status,200);
+  assert.equal((await api(srv.url,"shop/config",{houseId:rebuiltId,category:"書籍",title:"重建商品"},a.cookie)).status,200);
+  const restored=await api(srv.url,"shop/visit?houseId="+rebuiltId,undefined,b.cookie);
+  assert.equal(restored.status,200,JSON.stringify(restored.result));
+  assert.equal(restored.result.items.find(x=>x.sku===sku).stock,149);
+  const overview=await get(a.cookie);assert.equal(overview.status,200);
+  assert.equal(overview.result.shopHouseId,rebuiltId);assert.equal(overview.result.canProduce,false);
+  assert.equal((await run(a.cookie,args)).result.enterpriseResult.replayed,true);
+  const verify=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
+  try{
+   assert.deepEqual({...verify.prepare("SELECT * FROM player_manufactured_stock WHERE sku=?").get(sku)},{...oldStock,house_id:rebuiltId});
+   assert.equal(verify.prepare("SELECT COUNT(*) n FROM player_manufactured_stock WHERE sku=?").get(sku).n,1);
+   assert.deepEqual(verify.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{verify.close();}
+ }finally{await srv.stop();}
+});
+
+test("HS-03 controlled HTTP credit resale: actor card, exact bank debit, seller credit and restart replay",async()=>{
+ let srv=await start("multi");
+ const directory=srv.directory;
+ try{
+  const a=await api(srv.url,"register",{username:"credit_seller",password:"enterprise-pass-123"});
+  const b=await api(srv.url,"register",{username:"credit_buyer",password:"enterprise-pass-456"});
+  for(const [account,name] of [[a,"信用甲"],[b,"信用乙"]]){
+   assert.equal(account.status,200);
+   assert.equal((await api(srv.url,"character",{name,gender:"other",stats:defaultStats()},account.cookie)).status,200);
+  }
+  let itemId;
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   storeTownMap(db,3,{tiles:Array(192).fill("空地")},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=10000000,stats_json=?").run(JSON.stringify(Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,10000]))));
+   const owner=db.prepare("SELECT user_id FROM characters WHERE name='信用甲'").get().user_id;
+   const buyer=db.prepare("SELECT user_id FROM characters WHERE name='信用乙'").get().user_id;
+   const put=(uid,line,{name,category,effect,unit,durability,elapsed})=>{
+    const f=Array(33).fill("0");f[0]=category;f[1]=name;f[9]=effect;f[17]="1000";f[21]=String(durability);f[22]=unit;f[23]="10";f[30]=String(Math.floor(Date.now()/1000)-elapsed);f[31]="100";
+    return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_retail__',?,?,?,?,?,?,?,?,?)").run(uid,line,f[0],f[1],f[9],durability,unit,Number(f[30]),0,JSON.stringify(f)).lastInsertRowid);
+   };
+   itemId=put(owner,6100001,{name:"信用販賣書",category:"書籍",effect:"無",unit:"回",durability:10,elapsed:120});
+   const card={name:"クレジットカード",category:"日用品",effect:"クレジット",unit:"日",durability:10,elapsed:120};
+   put(owner,6100002,card);put(buyer,6100003,card);put(buyer,6100004,{...card,durability:1,elapsed:90000});
+  }finally{db.close();}
+  const home=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
+  assert.equal(home.status,200,JSON.stringify(home.result));
+  const shop=await api(srv.url,"enterprise/build",{kind:"resale",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"credit_resale_build"},a.cookie);
+  assert.equal(shop.status,200,JSON.stringify(shop.result));
+  const houseId=shop.result.enterpriseResult.houseId,run=(cookie,data)=>api(srv.url,"enterprise/resale",{houseId,...data},cookie);
+  const listing=await run(a.cookie,{action:"list",itemId,price:3000,requestId:"credit_resale_list"});
+  assert.equal(listing.status,200,JSON.stringify(listing.result));
+  const state=async cookie=>(await api(srv.url,"state",undefined,cookie)).result.character;
+  const beforeA=await state(a.cookie),beforeB=await state(b.cookie);
+  const args={action:"buy",listingId:listing.result.enterpriseResult.listingId,payment:"credit",price:1,userId:1};
+  for(const cardSourceLine of [6100002,6100004,999]){
+   const rejected=await run(b.cookie,{...args,cardSourceLine,requestId:"credit_reject_"+cardSourceLine});
+   assert.equal(rejected.status,400,JSON.stringify(rejected.result));
+  }
+  assert.equal((await state(a.cookie)).bank,beforeA.bank);assert.equal((await state(b.cookie)).bank,beforeB.bank);
+  assert.equal((await state(b.cookie)).money,beforeB.money);
+  const good={...args,cardSourceLine:6100003,requestId:"credit_resale_buy"};
+  const bought=await run(b.cookie,good);
+  assert.equal(bought.status,200,JSON.stringify(bought.result));
+  assert.equal(bought.result.enterpriseResult.bankDebit,3000);assert.equal(bought.result.enterpriseResult.cashDebit,0);
+  assert.equal(bought.result.character.bank,beforeB.bank-3000);
+  assert.equal(bought.result.character.money,beforeB.money);
+  assert.equal((await state(a.cookie)).bank,beforeA.bank+3000);
+  const sourceLine=bought.result.enterpriseResult.sourceLine;
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  const replay=await run(b.cookie,good);
+  assert.equal(replay.status,200);assert.equal(replay.result.enterpriseResult.replayed,true);
+  assert.equal(replay.result.enterpriseResult.sourceLine,sourceLine);
+  assert.equal((await state(b.cookie)).bank,beforeB.bank-3000);assert.equal((await state(a.cookie)).bank,beforeA.bank+3000);
+  const verify=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
+  try{
+   const seller=verify.prepare("SELECT user_id FROM characters WHERE name='信用甲'").get().user_id;
+   const buyer=verify.prepare("SELECT user_id FROM characters WHERE name='信用乙'").get().user_id;
+   assert.deepEqual({...verify.prepare("SELECT COUNT(*) n,SUM(debit) debit FROM bank_ledger WHERE user_id=? AND action='持有物販賣店信用付款'").get(buyer)},{n:1,debit:3000});
+   assert.deepEqual({...verify.prepare("SELECT COUNT(*) n,SUM(credit) credit FROM bank_ledger WHERE user_id=? AND action='持有物販賣店收入'").get(seller)},{n:1,credit:3000});
+   assert.equal(verify.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(buyer,sourceLine).n,1);
+   assert.equal(verify.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE id=?").get(itemId).n,0);
+  }finally{verify.close();}
  }finally{await srv.stop();}
 });
