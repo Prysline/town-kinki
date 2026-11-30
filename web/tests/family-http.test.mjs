@@ -232,3 +232,54 @@ test("SC-02 spouse primary shop HTTP: consent, actor funding, price, revocation 
   assert.equal((await call(b,"wholesale/buy",buy)).result.wholesaleResult.replayed,true);
  }finally{await srv.stop();}
 });
+
+test("SC-02 HTTP received physical coupon -> paid gift conversion -> original coupon redemption -> restart",async()=>{
+ const seed=directory=>{
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));try{
+   db.exec("CREATE TABLE town_maps(town_id INTEGER PRIMARY KEY,original_name TEXT NOT NULL DEFAULT '',original_record TEXT NOT NULL DEFAULT '',source TEXT NOT NULL,tiles_json TEXT NOT NULL,updated_at INTEGER NOT NULL)");
+   const tiles=Array(192).fill("");tiles[0]="ギフト屋";tiles[1]="クーポン";
+   db.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(3,'和歌山アイランド','legacy-import',?,?)").run(JSON.stringify(tiles),Date.now());
+  }finally{db.close();}
+ };
+ let srv=await start("multi",seed);const directory=srv.directory;
+ try{
+  const accounts=[];
+  for(let i=1;i<=3;i++){
+   const a=await api(srv.url,"register",{username:"coupon_family_"+i,password:"family-coupon-pass"});
+   assert.equal(a.status,200);
+   assert.equal((await api(srv.url,"character",{name:"券家庭"+i,gender:i===2?"female":"male",stats:defaultStats()},a.cookie)).status,200);
+   assert.equal((await api(srv.url,"move",{townId:3},a.cookie)).status,200);accounts.push(a);
+  }
+  const [a,b,c]=accounts,call=(who,path,data)=>api(srv.url,path,data,who.cookie),family=(who,data)=>call(who,"family/action",data),read=who=>call(who,"state");
+  const db=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   db.prepare("UPDATE characters SET stats_json=?,money=1000000").run(JSON.stringify({...defaultStats(),love:200}));
+   db.exec("DELETE FROM character_coupons");
+   db.prepare("INSERT INTO character_coupons SELECT user_id,1 FROM characters WHERE name=?").run("券家庭1");
+  }finally{db.close();}
+  for(const [i,who] of accounts.entries())assert.equal((await family(who,{action:"register",input:{},requestId:"coupon_profile_"+i})).status,200);
+  const target=(await call(a,"family/overview?name="+encodeURIComponent("券家庭2"))).result.profiles[0].userId;
+  const invite={action:"invite",kind:"lover",target,message:"實體券",giftCoupon:true,requestId:"coupon_http_invite"};
+  const iv=await family(a,invite);assert.equal(iv.status,200,JSON.stringify(iv.result));
+  const first=(await read(b)).result;
+  assert.equal(first.couponBalance,0);assert.equal(first.couponRewards[0].canRedeem,false);
+  const item=first.giftSources.find(x=>x.name==="クーポン");
+  assert.ok(item?.canConvert);assert.equal(item.canSend,false);
+  const conversion={sourceLine:item.sourceLine,quantity:0,requestId:"coupon_http_convert"};
+  assert.equal((await call(c,"gift/convert",conversion)).status,400);
+  const converted=await call(b,"gift/convert",conversion);assert.equal(converted.status,200,JSON.stringify(converted.result));
+  assert.equal(converted.result.character.money,first.character.money-50000);assert.equal(converted.result.couponBalance,1);
+  assert.equal(converted.result.giftSources.some(x=>x.name==="クーポン"),false);
+  const redeem={sourceIndex:0,originalName:"福引券",requestId:"coupon_http_redeem"};
+  assert.equal((await call(b,"coupon/redeem",redeem)).status,200);
+  assert.equal((await read(b)).result.couponBalance,0);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await family(a,invite)).result.familyResult.replayed,true);
+  assert.equal((await call(b,"gift/convert",conversion)).result.giftResult.replayed,true);
+  assert.equal((await call(b,"coupon/redeem",redeem)).status,200);
+  const final=(await read(b)).result;
+  assert.equal(final.couponBalance,0);assert.equal(final.character.money,first.character.money-50000);
+  assert.equal(final.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
+  assert.equal(final.mailbox.filter(x=>x.giftName==="クーポン").length,1);
+ }finally{await srv.stop();}
+});

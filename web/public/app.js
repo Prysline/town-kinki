@@ -1893,7 +1893,7 @@ async function submitCouponRedemption(reward){
   if(!pendingCouponRedemption&&!reward.canRedeem)return;
   const prompt=pendingCouponRedemption?
     "重新確認上次「"+displayRetailItemName(reward.originalName)+"」的兌換結果？已完成的請求不會再次扣券或發獎。":
-    "確定使用 "+reward.requiredCoupons+" 點 Web 事件優惠券，兌換「"+
+    "確定使用 "+reward.requiredCoupons+" 點 Web 可兌換優惠券，兌換「"+
       displayRetailItemName(reward.originalName)+"」嗎？此獎品會以原版 33 欄入庫；部分獎品效果仍未支援。";
   if(!window.confirm(prompt))return;
   if(!pendingCouponRedemption){
@@ -1914,7 +1914,7 @@ async function submitCouponRedemption(reward){
     render();
     notify(result.replayed?
       "這筆優惠券兌換已處理過，沒有再次扣券或發獎。":
-      "已扣除 "+result.couponCost+" 點 Web 事件券，兌換「"+
+      "已扣除 "+result.couponCost+" 點 Web 優惠券，兌換「"+
       displayRetailItemName(result.originalName)+"」，獎品已加入本人背包。");
   }catch(error){
     // 即使 HTTP 回報錯誤，交易亦可能已提交但後續 snapshot 失敗；保留原編號。
@@ -1993,7 +1993,7 @@ function renderDining() {
     "治療「" + (quote?.disease.name ?? "未知") + "」需支付現金 " +
       money(quote?.price??0) + "。"));
   el("hospital-treat").disabled=!quote || (state.character.money<quote.price);
-  text("event-coupon-count","Web 事件所得優惠券："+(state.couponBalance ?? 0)+" 點");
+  text("event-coupon-count","Web 可兌換優惠券："+(state.couponBalance ?? 0)+" 點");
   renderCouponShop();
   text("event-kpoint","Web K 點數："+(state.character?.kpoint??0));
   updateCockroachCountdown();

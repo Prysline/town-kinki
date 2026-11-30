@@ -524,7 +524,7 @@ function snapshot(user) {
     equipmentItems:updated?listEquipmentItems(db,user.id):[],
     equipmentTransactions:updated?listEquipmentTransactions(db,user.id):[],
     giftShopAvailable,
-    giftSources:updated?listGiftSources(db,user.id,now):[],
+    giftSources:updated?listGiftSources(db,user.id,now,familyCouponTemplate):[],
     giftEvents:updated?listGiftEvents(db,user.id):[],
     giftMail:updated?listGiftMail(db,user.id):[],
     mailbox:updated?listMailbox(db,user.id):[],
@@ -1171,7 +1171,7 @@ async function handle(req, res) {
         if(path==="/api/gift/convert")
           result=convertToGift(db,user.id,{
             sourceLine:data.sourceLine,quantity:data.quantity??0,
-            requestId:data.requestId,now,
+            requestId:data.requestId,now,couponTemplate:familyCouponTemplate,
             hasBuilding:(symbol,townId)=>{
               const map=publicTownMap(db,townId,false);
               return map.configured&&map.cells.some(cell=>cell.key===symbol);

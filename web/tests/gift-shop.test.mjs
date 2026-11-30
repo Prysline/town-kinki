@@ -5,9 +5,10 @@ import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyRetailCatalog} from "../src/retail.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
-  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT
+  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction
 } from "../src/gift-shop.mjs";
 
 const original=decodeLegacyText(readFileSync(new URL("../../gifutoya.cgi",import.meta.url)));
@@ -455,4 +456,43 @@ test("P0：第46階段既有信箱表完整帶資料遷移，保存 ID／時間�
     assert.equal(listGiftMail(db,2)[0].message,"原版已寫入的收件文字");
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
+});
+
+test("SC-02 received coupon: source-derived physical item, paid conversion, capacity, rollback and replay",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.prepare("INSERT INTO character_coupons VALUES(?,?)").run(1,3);
+  const send=(inviteId)=>{
+   db.exec("BEGIN IMMEDIATE");
+   try{const event=sendFamilyGiftInTransaction(db,1,{sourceLine:null,recipientId:2,message:"券",kind:"lover",inviteId,now,giftCoupon:true,couponTemplate});db.exec("COMMIT");return event;}
+   catch(e){db.exec("ROLLBACK");throw e;}
+  };
+  send(1);send(2);
+  const rows=listGiftSources(db,2,now,couponTemplate);
+  assert.equal(rows.length,2);assert.ok(rows.every(x=>x.canConvert&&!x.canSend));
+  const args={sourceLine:rows[0].sourceLine,quantity:0,...opt("coupon_conversion"),couponTemplate};
+  assert.equal(getCouponBalance(db,2),0);
+  assert.throws(()=>convertToGift(db,3,args),/本人/);
+  assert.throws(()=>convertToGift(db,2,{...args,hasBuilding:()=>false}),/沒有禮品店/);
+  assert.throws(()=>convertToGift(db,2,{...args,quantity:2}),/數量/);
+  db.exec("CREATE TRIGGER fail_coupon_convert BEFORE INSERT ON gift_events BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>convertToGift(db,2,args),/fault/);
+  assert.equal(getCouponBalance(db,2),0);assert.ok(owned(db,2,rows[0].sourceLine));
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  db.exec("DROP TRIGGER fail_coupon_convert");
+  const out=convertToGift(db,2,args);assert.equal(out.fee,50000);assert.equal(out.giftSourceLine,0);
+  assert.equal(convertToGift(db,2,args).replayed,true);
+  assert.equal(getCouponBalance(db,2),1);assert.equal(owned(db,2,rows[0].sourceLine),undefined);
+  for(let i=0;i<9;i++)seed(db,{userId:2,sourceLine:4000000+i,category:"ギフト",origin:"__web_gift__"});
+  const second={...args,sourceLine:rows[1].sourceLine,requestId:"coupon_convert_2"};
+  assert.throws(()=>convertToGift(db,2,second),/10 格/);
+  db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=2 AND source_line=4000000").run();
+  convertToGift(db,2,second);assert.equal(getCouponBalance(db,2),2);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,150000);
+  for(let i=0;i<10;i++)seed(db,{userId:2,sourceLine:5000000+i,category:"ギフト商品",origin:"__web_gift__"});
+  send(3);assert.equal(getCouponBalance(db,1),0);assert.equal(getCouponBalance(db,2),3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2 AND category='ギフト商品'").get().n,10);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
 });
