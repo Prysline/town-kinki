@@ -238,6 +238,7 @@
             <button type="button" data-facility="inventory-panel"><img src="/legacy-assets/button/item.png" alt="">物品</button>
             <button type="button" data-facility="bank-panel"><img src="/legacy-assets/bank.gif" alt="">銀行</button>
             <button type="button" data-facility="mail-panel">✉ 郵件</button>
+            <button type="button" id="home-family" data-facility="family-panel" hidden>媒合與家庭</button>
             <button type="button" data-facility="hospital-panel"><img src="/legacy-assets/hospital.gif" alt="">醫院</button>
             <button type="button" data-facility="dining-panel"><img src="/legacy-assets/syokudou.gif" alt="">食堂</button>
             <button type="button" data-facility="housing-panel"><img src="/legacy-assets/house/house_1.gif" alt="">住宅</button>
@@ -1075,6 +1076,12 @@
           <p id="mail-status" class="small" role="status"></p>
           <h3>我的郵件（收／寄共同保留 50 封）</h3>
           <div id="mail-messages"></div>
+        </section>
+        <section class="card" id="family-panel" hidden>
+          <h2>媒合與家庭</h2><p id="family-status" role="status"></p>
+          <button type="button" id="family-refresh">讀取／更新</button>
+          <button type="button" id="family-retry" hidden>重送未確認操作</button>
+          <div id="family-content"></div>
         </section>
       </div>
       </section>

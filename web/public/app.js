@@ -1,5 +1,6 @@
 import { townCellAction } from "./town-home.js";
 import { createEnterpriseUI } from "./modules/enterprise.js";
+import { createFamilyUI } from "./modules/family.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
 import { displayJobName,displayGameError,displayBankLedgerAction } from "./game-display-translations.js";
 import { displayRetailItemName,displayRetailItemCategory } from "./retail-item-translations.js";
@@ -153,6 +154,7 @@ let selectedHouseSpot = null;
 let selectedMapTown = null;
 let mapEditBusy = false;
 let activeRoom = null;
+const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName});
 const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
@@ -326,6 +328,7 @@ function goToFacility(panelId) {
   target.setAttribute("tabindex","-1");
   target.focus({preventScroll:true});
   target.addEventListener("blur",()=>target.classList.remove("facility-focused"),{once:true});
+  if(panelId==="family-panel")familyUI.open();
 }
 function renderPublicPreview() {
   if(!publicPreview)return;
@@ -3835,12 +3838,13 @@ function renderMailbox(){
       const body=document.createElement("p");body.className="small";
       body.textContent=mail.message;
       item.append(heading,body);
-      if(mail.type==="gift"&&mail.giftName){
+      if(mail.giftName){
         const gift=document.createElement("p");gift.className="small";
         gift.textContent="禮品：「"+displayRetailItemName(mail.giftName)+"」×"+mail.quantity+" 回（日）";
         item.append(gift);
       }
       const remove=document.createElement("button");
+      familyUI.mailActions(item,mail);
       remove.type="button";remove.textContent="刪除這封信";
       remove.addEventListener("click",()=>deleteMailboxMessage(mail.id));
       item.append(remove);
@@ -4645,6 +4649,7 @@ el("onsen-time-advance").addEventListener("click",async event=>{
 
 function render() {
   if (!state) return;
+  familyUI.sync();
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();

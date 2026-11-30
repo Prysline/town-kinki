@@ -67,7 +67,7 @@ export function childRemittance(child,actor,baseSalary,now){
 }
 function allStats(stats){return FAMILY_STATS.map(k=>int(stats[k],k));}
 export function childTotal(stats,height,weight){return int(Math.trunc(sum(allStats(stats))*(finite(height,"身高")+finite(weight,"體重"))/50),"總能力");}
-const AMOUNTS=Object.freeze([1,2,3,4,5,10,20,30,40,50,60,70,80,90,100,200,300,400,500,600,700,800,900,1000]);
+export const AMOUNTS=Object.freeze([1,2,3,4,5,10,20,30,40,50,60,70,80,90,100,200,300,400,500,600,700,800,900,1000]);
 export function educationOutcome(rules,{parentStats,childStats,key,amount,balance,height,weight}){
  allStats(parentStats);allStats(childStats);
  if(!FAMILY_STATS.includes(key)||!AMOUNTS.includes(amount))throw Error("無效教育選項");

@@ -1,7 +1,7 @@
 // SC-02 isolated persistence candidate. Not registered as a public route.
 // Stable user IDs, one relationship authority, typed consent records.
 // Mail/gift/news/house ACL adapters are still required before production exposure.
-import {marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
+import {AMOUNTS,marriageEligible,coupleExpired,dateOutcome,childAge,childRankingOutcome,independentJob,educationOutcome,childRemittance} from "./social-family-source.mjs";
 import {recordBankEntry,refreshBankTaxSnapshot,settleActorBankInterestInTransaction} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {recordFamilyMailInTransaction,requireFamilyInbox} from "./private-mail.mjs";
@@ -236,7 +236,7 @@ export function familyOverview(db,rules,options,actor,now,{name="",page=0,filter
   return {...child,id:row.id,otherParent:row.a_id===actor?row.b_name:row.a_name,age:childAge(child.bornAt,seconds),canName:!child.name&&row.naming_actor===actor,
    canCare:Boolean(child.name)&&!child.independent&&seconds-child.lastCareAt>=rules.careHours*3600&&child.lastCareActor!==actor};
  });
- return {ownProfile:mine?view(rows.find(r=>r.user_id===actor)):null,canRegister:JSON.parse(c.stats_json).love>=rules.needLove,options,profiles:candidates.slice(page,page+rules.pageSize),page,totalProfiles:candidates.length,pageSize:rules.pageSize,relations,children,dates:rules.dates,needLove:rules.needLove,maxPartners:rules.maxPartners,marriageTotal:rules.marriageTotal,marriageEach:rules.marriageEach,educationFee:rules.educationFee,careHours:rules.careHours};
+ return {ownProfile:mine?view(rows.find(r=>r.user_id===actor)):null,canRegister:JSON.parse(c.stats_json).love>=rules.needLove,options,profiles:candidates.slice(page,page+rules.pageSize),page,totalProfiles:candidates.length,pageSize:rules.pageSize,relations,children,dates:rules.dates,needLove:rules.needLove,maxPartners:rules.maxPartners,marriageTotal:rules.marriageTotal,marriageEach:rules.marriageEach,educationFee:rules.educationFee,educationAmounts:AMOUNTS,careHours:rules.careHours};
 }
 export function familyRanking(db,rules,kind,now){
  const seconds=Math.floor(now/1000);
