@@ -152,9 +152,9 @@ function updateItem(db,row,fields,purchasedAt=row.purchased_at){
       .run(Number(fields[21]),row.user_id,row.source_line);
   }
 }
-function transact(db,userId,requestId,now,action,sourceLine,quantity,toUserId,work,message=""){
+function transact(db,userId,requestId,now,action,sourceLine,quantity,toUserId,work,message="",couponSource=false){
   requireArgs(userId,requestId,now);
-  if(!Number.isSafeInteger(sourceLine)||sourceLine<=0||
+  if(!Number.isSafeInteger(sourceLine)||(couponSource?sourceLine!==0:sourceLine<=0)||
      !Number.isSafeInteger(quantity)||quantity<0||quantity>1000000)
     throw new Error("禮品來源及數量必須為安全整數");
   db.exec("BEGIN IMMEDIATE");
@@ -201,10 +201,10 @@ function effectForGift(effect,category){
   return e.replace(/,ギフト/g,"").replace(/ギフト/g,"").replace(/無,/g,"")||"無";
 }
 // Only the exact Web-created received coupon row may enter the active ledger.
-function isReceivedFamilyCoupon(row,template){
+function isReceivedCoupon(row,template){
   if(!row||row.original_id!=="__web_gift__"||row.category!=="ギフト商品"||row.original_name!=="クーポン"||!Array.isArray(template)||template.length!==33||template[1]!=="クーポン")return false;
   let f;try{f=rawFields(row);}catch{return false;}
-  return f[21]==="1"&&f[22]==="回"&&f[30]===String(row.purchased_at)&&f[31]==="0"&&
+  return /^[1-9][0-9]*$/.test(f[21])&&Number.isSafeInteger(Number(f[21]))&&f[22]==="回"&&f[30]===String(row.purchased_at)&&f[31]==="0"&&
     typeof f[29]==="string"&&f[29].startsWith(String(template[29]??"").split("\t")[0]+"\t")&&f[29].endsWith("さんからの贈り物です。")&&
     f.every((v,i)=>[0,21,29,30,31].includes(i)||v===template[i]);
 }
@@ -226,14 +226,16 @@ export function convertToGift(db,userId,{
     if(["ギフト","ギフト商品"].includes(row.category)&&row.category==="ギフト")
       throw new Error("物品已是未寄送禮品，不可重複轉換");
     if(row.original_name==="クーポン"){
-      if(!isReceivedFamilyCoupon(row,couponTemplate))throw Error("只能轉換原版來源一致的本人已收優惠券");
-      if(rest(row,now)!==1||![0,1].includes(quantity))throw Error("優惠券剩餘耐久或轉換數量不正確");
-      const balance=getCouponBalance(db,userId)+1;
+      if(!isReceivedCoupon(row,couponTemplate))throw Error("只能轉換原版來源一致的本人已收優惠券");
+      const remaining=rest(row,now),moved=quantity===0?remaining:quantity;
+      if(!Number.isSafeInteger(remaining)||remaining<=0||remaining>row.durability||moved<=0||moved>remaining)throw Error("優惠券剩餘耐久或轉換數量不正確");
+      const balance=getCouponBalance(db,userId)+moved;
       if(!Number.isSafeInteger(balance))throw Error("優惠券超出安全範圍");
       if(db.prepare("UPDATE characters SET money=money-? WHERE user_id=? AND money>=?").run(GIFT_CONVERSION_FEE,userId,GIFT_CONVERSION_FEE).changes!==1)throw Error("現金不足，禮品轉換未完成");
       db.prepare("INSERT INTO character_coupons(user_id,quantity) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET quantity=excluded.quantity").run(userId,balance);
-      db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine);
-      return {giftSourceLine:0,name:row.original_name,moved:1,fee:GIFT_CONVERSION_FEE};
+      if(moved===remaining)db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine);
+      else{original[21]=String(remaining-moved);updateItem(db,row,original);}
+      return {giftSourceLine:0,name:row.original_name,moved,fee:GIFT_CONVERSION_FEE};
     }
     const remaining=rest(row,now);
     if(remaining<=0)throw new Error("物品已過期或耐久不足");
@@ -265,8 +267,10 @@ export function convertToGift(db,userId,{
   });
 }
 export function sendGift(db,userId,{
-  sourceLine,quantity,recipientName,message,requestId,now
+  sourceLine,quantity,recipientName,message,requestId,now,giftCoupon=false,couponTemplate
 }={}){
+  if(typeof giftCoupon!=="boolean"||(giftCoupon&&sourceLine!==undefined&&sourceLine!==null))
+    throw Error("無效優惠券來源選擇");
   const mailBody=giftMessage(message);
   if(typeof recipientName!=="string"||!recipientName.trim()||
      recipientName.length>40)
@@ -275,7 +279,12 @@ export function sendGift(db,userId,{
   if(!recipient)throw new Error("找不到指定的收件角色");
   if(recipient.user_id===userId)throw new Error("不能將禮品寄給自己");
   if(!Number.isSafeInteger(quantity)||quantity<=0)throw new Error("寄送份數必須大於 0");
-  return transact(db,userId,requestId,now,"send",sourceLine,quantity,recipient.user_id,()=>transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now),mailBody);
+  // command.pl::gift_souhu_syori sends the selected positive number of coupons,
+  // unlike kekkon.cgi::gift_souhu_syori2 which always sends one.
+  const source=giftCoupon?0:sourceLine;
+  return transact(db,userId,requestId,now,"send",source,quantity,recipient.user_id,()=>
+    giftCoupon?{...transferActiveCoupon(db,userId,recipient,couponTemplate,now,quantity),fee:0,recipientName:recipient.name}:
+    transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now),mailBody,giftCoupon);
 }
 function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
     const sender=db.prepare("SELECT name FROM characters WHERE user_id=?").get(userId);
@@ -284,7 +293,7 @@ function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
     const original=rawFields(row);
     if(row.category!=="ギフト")throw new Error("只有已轉換或購入的「ギフト」可以寄送");
     if(row.original_name==="クーポン")
-      throw new Error("優惠券原版特例尚未移植，不能透過一般禮品寄送");
+      throw new Error("優惠券必須從本人有效券帳寄送，不接受一般物品來源");
     const remaining=rest(row,now);
     if(quantity>remaining)throw new Error("送出數量超過禮品剩餘耐久");
     if(countCategory(db,recipient.user_id,"ギフト商品",now)>=GIFT_RECEIVED_LIMIT)
@@ -321,14 +330,14 @@ export function parseFamilyCouponTemplate(source){
 // Existing character_coupons is the only active Web coupon authority. A row
 // retained at zero by redemption still corresponds to the original active row.
 // Zero source/result line in gift_events denotes the ledger, never an inventory ID.
-function transferFamilyCoupon(db,actor,recipient,template,now){
+function transferActiveCoupon(db,actor,recipient,template,now,quantity){
   if(!Array.isArray(template)||template.length!==33||template[1]!=="クーポン"||template[22]!=="回")throw Error("缺少原版優惠券資料");
   const balance=getCouponBalance(db,actor);
-  if(balance<1)throw Error("優惠券不足");
+  if(!Number.isSafeInteger(quantity)||quantity<1||balance<quantity)throw Error("優惠券不足");
   const existing=db.prepare("SELECT 1 FROM character_coupons WHERE user_id=?").get(recipient.user_id);
   let giftSourceLine=0;
   if(existing){
-    const next=getCouponBalance(db,recipient.user_id)+1;
+    const next=getCouponBalance(db,recipient.user_id)+quantity;
     if(!Number.isSafeInteger(next))throw Error("優惠券超出安全範圍");
     db.prepare("UPDATE character_coupons SET quantity=? WHERE user_id=?").run(next,recipient.user_id);
   }else{
@@ -336,14 +345,14 @@ function transferFamilyCoupon(db,actor,recipient,template,now){
     const sender=db.prepare("SELECT name FROM characters WHERE user_id=?").get(actor);
     if(!sender)throw Error("請先建立角色");
     const received=[...template];
-    received[0]="ギフト商品";received[9]=effectForGift(received[9],"ギフト");received[21]="1";
+    received[0]="ギフト商品";received[9]=effectForGift(received[9],"ギフト");received[21]=String(quantity);
     received[29]=String(received[29]??"").split("\t")[0]+"\t"+sender.name+"さんからの贈り物です。";
     received[30]=String(Math.floor(now/1000));received[31]="0";
     giftSourceLine=nextLine(db,recipient.user_id);
     addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now);
   }
-  if(balance===1)db.prepare("DELETE FROM character_coupons WHERE user_id=?").run(actor);
-  else db.prepare("UPDATE character_coupons SET quantity=? WHERE user_id=?").run(balance-1,actor);
+  if(balance===quantity)db.prepare("DELETE FROM character_coupons WHERE user_id=?").run(actor);
+  else db.prepare("UPDATE character_coupons SET quantity=? WHERE user_id=?").run(balance-quantity,actor);
   return {giftSourceLine,name:"クーポン"};
 }
 // kekkon.cgi::gift_souhu_syori2 sends the whole selected normal gift, not a
@@ -355,7 +364,7 @@ export function sendFamilyGiftInTransaction(db,userId,{sourceLine,recipientId,me
   const recipient=db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(recipientId);
   if(!recipient||recipientId===userId)throw Error("無效家庭收件人");
   let quantity=1,result;
-  if(giftCoupon)result=transferFamilyCoupon(db,userId,recipient,couponTemplate,now);
+  if(giftCoupon)result=transferActiveCoupon(db,userId,recipient,couponTemplate,now,1);
   else{
     const row=sourceRow(db,userId,sourceLine);
     rawFields(row);
@@ -392,7 +401,7 @@ export function listGiftSources(db,userId,now,couponTemplate){
       try{rawFields(row);}catch{return [];}
       return [{sourceLine:row.source_line,name:row.original_name,
         category:row.category,quantity:rest(row,now),unit:row.durability_unit,
-        canConvert:row.category!=="ギフト"&&(row.original_name!=="クーポン"||isReceivedFamilyCoupon(row,couponTemplate)),
+        canConvert:row.category!=="ギフト"&&(row.original_name!=="クーポン"||isReceivedCoupon(row,couponTemplate)),
         canSend:row.category==="ギフト"&&row.original_name!=="クーポン"}];
     });
 }

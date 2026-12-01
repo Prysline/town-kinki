@@ -496,3 +496,51 @@ test("SC-02 received coupon: source-derived physical item, paid conversion, capa
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
+
+test("原版一般寄券依指定份數：無券列容量拒絕、零券列合併、部分轉換與信件原子回滾",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  assert.match(mail,/\$syo_taikyuu -= \$in\{'okurisuu'\}/);
+  assert.match(mail,/\$syo_taikyuu\+=\$in\{'okurisuu'\}/);
+  assert.match(original,/\$syo_taikyuu -= \$in\{'henkansu'\}/);
+  db.prepare("INSERT INTO character_coupons VALUES(1,8)").run();
+  const send={giftCoupon:true,quantity:3,recipientName:"收件人",message:"三張券",requestId:"mail_coupon_three",now,couponTemplate};
+  for(let i=0;i<10;i++)seed(db,{userId:2,sourceLine:5000000+i,category:"ギフト商品",origin:"__web_gift__"});
+  assert.throws(()=>sendGift(db,1,send),/10 格/);
+  assert.equal(getCouponBalance(db,1),8);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM gift_events").get().n,0);
+  assert.throws(()=>sendGift(db,1,{...send,sourceLine:1}),/來源/);
+  assert.throws(()=>sendGift(db,1,{...send,giftCoupon:false,sourceLine:0}),/安全整數/);
+  assert.throws(()=>sendGift(db,1,{...send,quantity:9}),/優惠券不足/);
+  db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=2 AND source_line=5000000").run();
+  db.exec("CREATE TRIGGER fail_general_coupon_mail BEFORE INSERT ON gift_mail_messages BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>sendGift(db,1,send),/fault/);
+  assert.equal(getCouponBalance(db,1),8);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,9);
+  db.exec("DROP TRIGGER fail_general_coupon_mail");
+  const out=sendGift(db,1,send);
+  assert.equal(getCouponBalance(db,1),5);assert.equal(getCouponBalance(db,2),0);
+  assert.equal(out.sourceLine,0);assert.ok(out.giftSourceLine>0);
+  assert.equal(owned(db,2,out.giftSourceLine).durability,3);
+  assert.equal(listGiftMail(db,2)[0].quantity,3);
+  assert.equal(listGiftMail(db,1)[0].quantity,3);
+  assert.equal(sendGift(db,1,send).replayed,true);
+  assert.throws(()=>sendGift(db,1,{...send,quantity:2}),/請求編號/);
+  assert.equal(getCouponBalance(db,1),5);
+  const convert={sourceLine:out.giftSourceLine,quantity:2,...opt("mail_coupon_partial"),couponTemplate};
+  assert.throws(()=>convertToGift(db,3,convert),/本人/);
+  const converted=convertToGift(db,2,convert);
+  assert.equal(converted.moved,2);assert.equal(getCouponBalance(db,2),2);
+  assert.equal(owned(db,2,out.giftSourceLine).durability,1);
+  assert.equal(convertToGift(db,2,convert).replayed,true);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,200000);
+  // A retained zero active row is still a row, even at the received gift limit.
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=2").run();
+  const merged=sendGift(db,1,{...send,quantity:5,requestId:"mail_coupon_merge"});
+  assert.equal(merged.giftSourceLine,0);assert.equal(getCouponBalance(db,2),5);
+  assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=1").get(),undefined);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,10);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});

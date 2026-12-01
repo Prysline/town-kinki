@@ -1179,7 +1179,8 @@ async function handle(req, res) {
           });
         else result=sendGift(db,user.id,{
           sourceLine:data.sourceLine,quantity:data.quantity,
-          recipientName:data.recipientName,message:data.message,requestId:data.requestId,now
+          recipientName:data.recipientName,message:data.message,requestId:data.requestId,now,
+          giftCoupon:data.giftCoupon===undefined?false:data.giftCoupon,couponTemplate:familyCouponTemplate
         });
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),giftResult:result});
