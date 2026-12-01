@@ -92,15 +92,15 @@ function snapshot(srv){return dbCall(srv,d=>({characters:d.prepare("SELECT town_
 async function runTrip(srv,payload,rolls,seconds,expected){
  const call=(route,data)=>api(srv.url,route,data);
  rng(srv,rolls);
- const before=snapshot(srv),start=await call("road/start",payload);assert.equal(start.status,200,JSON.stringify(start.result));used(srv);
- const trip=start.result.roadStartResult;assert.equal(trip.seconds,seconds);assert.equal(trip.pending,true);assert.equal(trip.toTownId,payload.toTownId);
+ const before=snapshot(srv),started=await call("road/start",payload);assert.equal(started.status,200,JSON.stringify(started.result));used(srv);
+ const trip=started.result.roadStartResult;assert.equal(trip.replayed,false);assert.equal(trip.seconds,seconds);assert.equal(trip.pending,true);assert.equal(trip.toTownId,payload.toTownId);
  for(const k of ["accident","lost","rerouted","durabilityAfter"])assert.equal(Object.hasOwn(trip,k),false,k+" must not be disclosed while pending");
  const pending=snapshot(srv);assert.equal(pending.trips.length,before.trips.length+1);assert.equal(pending.characters[0].town_id,before.characters[0].town_id);
  assert.equal((await call("road/start",payload)).result.roadStartResult.replayed,true);used(srv);assert.deepEqual(snapshot(srv),pending);
  assert.equal((await call("road/arrive",{tripId:trip.id})).status,400);assert.equal((await call("move",{townId:(payload.toTownId+1)%4})).status,400);
  const dir=srv.directory;await srv.stop({preserveData:true});const resumed=await start("solo",null,dir);
  try{
-  const again=await api(resumed.url,"state");assert.equal(again.status,200);assert.deepEqual(again.result.roadTravel.pending,trip);
+  const again=await api(resumed.url,"state");assert.equal(again.status,200);const {replayed,...persistedTrip}=trip;assert.equal(replayed,false);assert.deepEqual(again.result.roadTravel.pending,persistedTrip);
   advance(resumed,seconds*1000+1);
   const arrived=await api(resumed.url,"road/arrive",{tripId:trip.id});assert.equal(arrived.status,200,JSON.stringify(arrived.result));
   const done=arrived.result.roadArrivalResult;for(const [key,value] of Object.entries(expected))assert.deepEqual(done[key],value,key);
@@ -120,7 +120,7 @@ test("V51 ordinary legally purchased car and roller: accident reroutes and final
  const srv=await start("solo");try{const v=await setup(srv,["legacy-331","legacy-338"]);const car=v.get("legacy-331");
   // Controlled remaining-one boundary; original row and actual purchase receipt remain intact.
   dbCall(srv,d=>d.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(1,?,1,0) ON CONFLICT(user_id,source_line) DO UPDATE SET remaining=1").run(car.sourceLine));
-  const x=await runTrip(srv,{toTownId:1,vehicleSourceLine:car.sourceLine,requestId:"v51_car"},[[10,0],[4,2]],7,{lost:true,rerouted:true,accident:true,toTownId:2,durabilityAfter:0,exercise:{}});
+  const x=await runTrip(srv,{toTownId:1,vehicleSourceLine:car.sourceLine,requestId:"v51_car_01"},[[10,0],[4,2]],7,{lost:true,rerouted:true,accident:true,toTownId:2,durabilityAfter:0,exercise:{}});
   assert.equal(x.final.usage.find(r=>r.source_line===car.sourceLine).remaining,0);assert.equal(x.state.roadTravel.choices.some(r=>r.sourceLine===car.sourceLine),false);
   assert.deepEqual(x.final.items,x.before.items);console.log("V51_CAR "+JSON.stringify({controlled:true,human:false,legalPurchase:true,accident:true,reroute:true,destroyed:true}));
  }finally{await srv.stop();}
@@ -140,5 +140,15 @@ test("V51 source differential: accident must not debit original ギフト catego
   console.log("V51_GIFT_DIFF "+JSON.stringify({original:gift.remaining,actual:row?.remaining??0,usage:x.final.usage,controlled:true,human:false}));
   assert.equal(row?.remaining,gift.remaining,"frozen accident debit excludes ギフト row");
   assert.deepEqual(x.final.usage,x.before.usage);assert.deepEqual(x.final.items,x.before.items);
+ }finally{await srv.stop();}
+});
+
+test("V51 source fourth town: legally purchased roller does not force lost or consume lost RNG",async()=>{
+ const srv=await start("solo");try{const v=await setup(srv,["legacy-331","legacy-338"]);const car=v.get("legacy-331");assert.ok(v.get("legacy-338"));
+  // Controlled departure town; held roller and car are real paid retail purchases.
+  dbCall(srv,d=>d.prepare("UPDATE characters SET town_id=3 WHERE user_id=1").run());
+  const x=await runTrip(srv,{toTownId:1,vehicleSourceLine:car.sourceLine,requestId:"v51_fourth_town"},[[10,9]],7,{fromTownId:3,toTownId:1,lost:false,rerouted:false,accident:false,durabilityAfter:null,exercise:{}});
+  assert.equal(x.before.characters[0].town_id,3);assert.equal(x.final.characters[0].town_id,1);assert.deepEqual(x.final.usage,x.before.usage);assert.deepEqual(x.final.items,x.before.items);
+  console.log("V51_FOURTH_TOWN "+JSON.stringify({controlled:true,human:false,actualHTTP:true,legalPurchase:true,lost:false,rollerHeld:true}));
  }finally{await srv.stop();}
 });
