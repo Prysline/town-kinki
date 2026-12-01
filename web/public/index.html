@@ -578,11 +578,19 @@
         <section class="card" id="gift-panel">
           <div class="heading"><div><div class="eyebrow">原版獨立建築</div><h2>禮品店</h2></div><span class="muted">將持有物轉換成禮品</span></div>
           <details class="explain"><summary>轉換與寄送規則</summary>
-            <p class="small">原版 gifutoya.cgi：只能在有「禮品店」的城鎮轉換；每次收取現金 50,000 元。可把本人 Web 持有物的全部剩餘耐久轉成「禮品」，或切出指定的回數／日數。未寄送禮品最多持有 10 格。轉送可指定另一名角色和正整數份數；對方收到的是「已收禮品」，最多持有 10 格。只處理新 Web 玩家自己取得的物品；優惠券已另設真實兌換所。Web 寄禮會同步寫入雙方各自的站內信；可於「郵件」分頁閱讀、刪除，也能不附禮物寄送純文字信件。所有收／寄、純文字與寄禮信每人合計最多 50 封。K 點數附件及優惠券送禮特例尚未移植（原版舊玩家信件不需匯入），不能透過此頁轉送優惠券。</p>
+            <p class="small">原版 gifutoya.cgi：只能在有「禮品店」的城鎮轉換；每次收取現金 50,000 元。可把本人 Web 持有物的全部剩餘耐久轉成「禮品」，或切出指定的回數／日數。未寄送禮品最多持有 10 格。轉送可指定另一名角色和正整數份數；對方收到的是「已收禮品」，最多持有 10 格。只處理新 Web 玩家自己取得的物品；優惠券已另設真實兌換所。Web 寄禮會同步寫入雙方各自的站內信；可於「郵件」分頁閱讀、刪除，也能不附禮物寄送純文字信件。所有收／寄、純文字與寄禮信每人合計最多 50 封。一般寄券可指定正整數份數，收件者已有有效券列則合併，否則收到實體券；實體券須付費轉換才能兌換。K 點數附件尚未移植（原版舊玩家信件不需匯入）。</p>
           </details>
           <p id="gift-status" class="small"></p>
           <h3>可轉換與可寄送物品</h3>
           <div id="gift-sources" class="training-grid"></div>
+          <form id="gift-coupon-send" class="training-tile" hidden>
+            <h3>寄送優惠券</h3>
+            <p id="gift-coupon-status" class="small" role="status"></p>
+            <label>收件人角色名稱 <input name="recipientName" maxlength="40" required></label>
+            <label>寄送份數 <input name="quantity" type="number" min="1" step="1" value="1" required></label>
+            <label>隨禮附上的站內信內容（必填）<textarea name="message" maxlength="1000" rows="2" required>送給你的禮物</textarea></label>
+            <button type="submit" id="gift-coupon-submit">寄送優惠券</button>
+          </form>
           <h3>近期禮品操作紀錄</h3>
           <div id="gift-events"></div>
           <p class="small">寄禮信件已統一收進「郵件」分頁；在此仍可寄送附禮訊息。</p>
@@ -1000,7 +1008,7 @@
           <div class="eyebrow">日常生活</div>
           <h3>最近的隨機事件</h3>
           <details class="explain"><summary>玩法與限制說明</summary><p class="small">沿用原版三分之一機率抽選，再從 44 種事件中挑選，目前已實作 37 種。Web 版每天最多抽選一次。</p></details>
-          <p class="small" id="event-coupon-count">Web 事件所得優惠券：0 點</p>
+          <p class="small" id="event-coupon-count">Web 可兌換優惠券：0 點</p>
           <section class="coupon-shop" aria-label="優惠券兌換所">
             <h3>優惠券兌換所 · 事件券換獎品</h3>
             <p id="coupon-shop-status" class="small">依原版獎品目錄與券點數顯示；必須先前往有「優惠券兌換所」的城鎮。</p>

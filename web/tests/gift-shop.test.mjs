@@ -6,6 +6,7 @@ import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyRetailCatalog} from "../src/retail.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
   convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction
@@ -484,6 +485,8 @@ test("SC-02 received coupon: source-derived physical item, paid conversion, capa
   const out=convertToGift(db,2,args);assert.equal(out.fee,50000);assert.equal(out.giftSourceLine,0);
   assert.equal(convertToGift(db,2,args).replayed,true);
   assert.equal(getCouponBalance(db,2),1);assert.equal(owned(db,2,rows[0].sourceLine),undefined);
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,1);
+  assert.equal(inventorySlotUsage(db,2,now).receivedGift.used,1);
   for(let i=0;i<9;i++)seed(db,{userId:2,sourceLine:4000000+i,category:"ギフト",origin:"__web_gift__"});
   const second={...args,sourceLine:rows[1].sourceLine,requestId:"coupon_convert_2"};
   assert.throws(()=>convertToGift(db,2,second),/10 格/);

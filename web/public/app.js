@@ -2,6 +2,7 @@ import { townCellAction } from "./town-home.js";
 import { createEnterpriseUI } from "./modules/enterprise.js";
 import { createFamilyUI } from "./modules/family.js";
 import { createTownNewsUI } from "./modules/town-news.js";
+import { createCouponMailUI } from "./modules/coupon-mail.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
 import { displayJobName,displayGameError,displayBankLedgerAction } from "./game-display-translations.js";
 import { displayRetailItemName,displayRetailItemCategory } from "./retail-item-translations.js";
@@ -157,6 +158,7 @@ let mapEditBusy = false;
 let activeRoom = null;
 const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName,displayJobName});
 const townNewsUI=createTownNewsUI({getState:()=>state,api,displayJobName});
+const couponMailUI=createCouponMailUI({getState:()=>state,setState:next=>{state=next;},api,render,notify});
 const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
@@ -1927,7 +1929,7 @@ async function submitCouponRedemption(reward){
 function renderCouponShop(){
   const available=state.couponShopAvailable===true;
   text("coupon-shop-status",available?
-    "目前城鎮有原版優惠券兌換所；使用 Web 事件取得的點數兌換獎品。":
+    "目前城鎮有原版優惠券兌換所；使用本人有效優惠券點數兌換獎品。":
     "目前城鎮沒有「優惠券兌換所」。可在單機地圖編輯器放置該原版建築，或前往已有兌換所的城鎮。");
   const target=el("coupon-rewards");
   target.replaceChildren();
@@ -4656,7 +4658,7 @@ el("onsen-time-advance").addEventListener("click",async event=>{
 
 function render() {
   if (!state) return;
-  familyUI.sync();townNewsUI.sync();
+  familyUI.sync();townNewsUI.sync();couponMailUI.sync();
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();
@@ -4835,7 +4837,7 @@ async function action(path, data, message) {
         "\n目前現金："+money(result.money)+"\n普通銀行存款："+money(result.bank)+"。",
         false,{title:result.action==="deposit"?"存款完成":"提款完成"});
     } else if (message) notify(message,false,{inline:path==="job/payment"});
-    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();}
+    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();couponMailUI.resume();}
     render();
   } catch (error) { notify(error.message, true); }
 }
@@ -5006,17 +5008,17 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
-  familyUI.suspend();townNewsUI.suspend();
+  familyUI.suspend();townNewsUI.suspend();couponMailUI.suspend();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
-    familyUI.resume();townNewsUI.resume();render();
+    familyUI.resume();townNewsUI.resume();couponMailUI.resume();render();
     notify("已登出多人模式帳號");
   }catch(error){
     // Only resume after the actual account is known; never apply a stale family response.
-    try{state=await api("state");familyUI.resume();townNewsUI.resume();render();}catch{}
+    try{state=await api("state");familyUI.resume();townNewsUI.resume();couponMailUI.resume();render();}catch{}
     notify(error.message,true);
   }
 });

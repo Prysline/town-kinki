@@ -1,5 +1,5 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
-import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
+import { heldInventoryRows,inventoryLife,activeCouponGiftSlots } from "./inventory-life.mjs";
 import {getCouponBalance} from "./events.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
@@ -219,7 +219,7 @@ export function convertToGift(db,userId,{
       throw new Error("角色目前城鎮沒有禮品店");
     if(character.money<GIFT_CONVERSION_FEE)
       throw new Error("禮品轉換手續費 50,000 元，現金不足");
-    if(countCategory(db,userId,"ギフト",now)+(couponTemplate&&getCouponBalance(db,userId)>0?1:0)>=GIFT_PURCHASED_LIMIT)
+    if(countCategory(db,userId,"ギフト",now)+activeCouponGiftSlots(db,userId)>=GIFT_PURCHASED_LIMIT)
       throw new Error("本人禮品已達 10 格上限");
     const row=sourceRow(db,userId,sourceLine);
     const original=rawFields(row);

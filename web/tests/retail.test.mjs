@@ -5,6 +5,8 @@ import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-use.mjs";
 import {initBankTables} from "../src/banking.mjs";
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {parseLegacyInsurance,inventoryOverview,hasActiveHealthInsurance,buyHealthInsurance,DAY_MS} from "../src/inventory.mjs";
 import {parseLegacyRetailCatalog,retailItemDetails,initRetailTables,ensureRetailDay,listRetailStock,buyRetailItem,listRetailPurchases} from "../src/retail.mjs";
 const original=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));
@@ -375,4 +377,21 @@ test("原版兩款空値万能商品的可觀察效果可用；移動說明不�
   assert.equal(retailItemDetails(vehicle).usage,"unsupported");
   assert.equal(retailItemDetails(alcohol).calories,-300);
   assert.equal(retailItemDetails(alcohol).usage,"supported");
+});
+
+test("原版購買禮品容量含有效券帳一格，零點不佔格",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const gift=catalog.find(x=>x.category==="ギフト"&&x.basePrice<10000);assert.ok(gift);
+  ensureRetailDay(db,[gift],day,randomIndex);
+  db.prepare("UPDATE retail_stock SET remaining=100 WHERE shop='depart1'").run();
+  db.prepare("INSERT INTO character_coupons VALUES(1,3)").run();
+  for(let i=0;i<9;i++)buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_retail_"+i));
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+  assert.throws(()=>buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_full")),/10 格/);
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=1").run();
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,9);
+  buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_full"));
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+ }finally{db.close();}
 });

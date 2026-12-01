@@ -1462,3 +1462,55 @@ test("SC-02 Chrome 家庭媒合、實際通知接受、回應遺失重送與跨�
   console.log("SC02_NEWS_COUPON_CHROME "+JSON.stringify({thirdParty:true,newsScope:true,couponGift:true,physical:true,conversionRetry:true,redemptionRetry:true,accountIsolation:true}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("SC-02 Chrome 一般寄券指定份數、零餘額仍可重送與跨帳號隔離",{timeout:120000},async()=>{
+ const workspace=mkdtempSync(join(tmpdir(),"town-chrome-coupon-mail-"));let web=null,chrome=null;
+ try{
+  web=await startWeb(join(workspace,"sqlite"),"multi");chrome=await openChrome(join(workspace,"chrome"));
+  await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+  await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#auth')?.hidden===false","多人登入");
+  const seeded=await evaluate(chrome,`(async()=>{
+   const post=(path,data)=>fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+   const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+   const results=[];for(const [username,name] of [["coupon_mail_b","寄券乙"],["coupon_mail_a","寄券甲"]]){
+    results.push((await post("register",{username,password:"coupon-mail-pass"})).status);
+    results.push((await post("character",{name,gender:"male",stats})).status);
+   }return results;
+  })()`);
+  assert.deepEqual(seeded,[200,200,200,200]);
+  const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
+  try{
+   db.exec("DELETE FROM character_coupons");
+   db.prepare("INSERT INTO character_coupons SELECT user_id,3 FROM characters WHERE name=?").run("寄券甲");
+  }finally{db.close();}
+  await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='寄券甲'","寄券甲登入");
+  await click(chrome,"#facility-tab-shops");await viewport(chrome,375,812);
+  const readState=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  assert.equal((await readState()).inventoryCapacity.purchasedGift.used,1);
+  await fill(chrome,'#gift-coupon-send [name="recipientName"]',"寄券乙");
+  await fill(chrome,'#gift-coupon-send [name="quantity"]',3);
+  await evaluate(chrome,"window.confirm=()=>true");await loseBattleResponse(chrome,"gift/send");
+  await click(chrome,"#gift-coupon-submit");
+  await until(chrome,"window.hRetry?.lost===true&&document.querySelector('#gift-coupon-submit')?.textContent==='重送未確認寄券'&&document.querySelector('#gift-coupon-submit')?.disabled===false","已寄完但回應遺失");
+  assert.equal((await readState()).couponBalance,0);
+  await click(chrome,"#gift-coupon-submit");
+  await until(chrome,"document.querySelector('#gift-coupon-send')?.hidden===true&&document.querySelector('#result-dialog-message')?.textContent.includes('未重複')","重送原請求");
+  await verifyBattleRetry(chrome);
+  const payload=await evaluate(chrome,"window.hRetry.requests[0]");
+  assert.equal(payload.giftCoupon,true);assert.equal(payload.quantity,3);assert.equal(payload.sourceLine,undefined);
+  const sent=await readState();assert.equal(sent.inventoryCapacity.purchasedGift.used,0);
+  assert.equal(sent.mailbox.filter(x=>x.giftName==="クーポン").length,1);
+  await viewport(chrome,768,1024);await click(chrome,"#logout");
+  await until(chrome,"document.querySelector('#auth')?.hidden===false","登出");
+  await fill(chrome,'#login-form [name="username"]',"coupon_mail_b");
+  await fill(chrome,'#login-form [name="password"]',"coupon-mail-pass");
+  await click(chrome,"#login-form button[type=submit]");
+  await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='寄券乙'","收件帳號登入");
+  const received=await readState();assert.equal(received.couponBalance,0);
+  assert.equal(received.inventoryCapacity.receivedGift.used,1);
+  assert.equal(received.giftSources.find(x=>x.name==="クーポン").quantity,3);
+  assert.equal(received.mailbox.filter(x=>x.giftName==="クーポン")[0].quantity,3);
+  assert.equal(await evaluate(chrome,"document.querySelector('#gift-coupon-send').hidden"),true);
+  console.log("SC02_GENERAL_COUPON_CHROME "+JSON.stringify({quantity:3,replayed:true,physical:true,accountIsolation:true,widths:[1440,375,768]}));
+ }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});

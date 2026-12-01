@@ -5,6 +5,7 @@ import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
 import {getRoomSlots,roomCapacity,spouseHomeAccess} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
+import {activeCouponGiftSlots} from "./inventory-life.mjs";
 
 export const PLAYER_STORE_ORIGIN="__web_store__";
 export const PLAYER_STORE_MAX_QUANTITY=5;
@@ -219,7 +220,7 @@ export function buyPlayerStore(db,userId,{
       }
     }
     if(gift){
-      if(owned.filter(x=>x.category==="ギフト").length>=10)
+      if(owned.filter(x=>x.category==="ギフト").length+activeCouponGiftSlots(db,userId)>=10)
         throw new Error("未寄送禮品已達 10 格持有上限");
     }else if(!existing&&
       owned.filter(x=>!["ギフト","ギフト商品"].includes(x.category)).length>=25)

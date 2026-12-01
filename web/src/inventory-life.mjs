@@ -62,11 +62,19 @@ export function withoutFamilyExhausted(db,rows){
   return rows.filter(row=>!retired.get(row.id));
 }
 
+// Active coupon balance lives in the sole ledger, not a fabricated inventory row.
+// A positive original ギフト coupon row occupies exactly one purchased-gift slot.
+// Older isolated fixtures without the events schema have no active coupon row.
+export function activeCouponGiftSlots(db,userId){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_coupons'").get())return 0;
+  return db.prepare("SELECT 1 FROM character_coupons WHERE user_id=? AND quantity>0").get(userId)?1:0;
+}
+
 // 單一資料來源：容量使用目前有效的持有格，不用原始封存筆數或前端前 50 筆。
 // 原版 town_ini.cgi: 一般物品 25、本人禮品 10、收到的禮品 10。
 // 同一物品最多 5 組是耐久合併限制，不是 5 個格位。
 export function inventorySlotUsage(db,userId,now=Date.now()){
-  const used={general:0,purchasedGift:0,receivedGift:0};
+  const used={general:0,purchasedGift:activeCouponGiftSlots(db,userId),receivedGift:0};
   for(const row of heldInventoryRows(db,userId,now)){
     if(inventoryLife(row,now).remaining<=0)continue;
     if(row.category==="ギフト")used.purchasedGift++;
