@@ -44,7 +44,8 @@ import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} fr
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
 import {initPrivateMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
-import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
+import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory} from "./recycle.mjs";
+import {createRecycleRoutes} from "./routes/recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
   listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory}
@@ -1137,21 +1138,7 @@ async function handle(req, res) {
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),giftResult:result});
     }
-    if(path==="/api/recycle/sell"||path==="/api/recycle/buy"){
-      const now=gameNow();
-      const args={requestId:data.requestId,now,
-        hasBuilding:(symbol,townId)=>{
-          const map=publicTownMap(db,townId,false);
-          return map.configured&&map.cells.some(cell=>cell.key===symbol);
-        }};
-      let outcome;
-      try{
-        if(path==="/api/recycle/sell")
-          outcome=sellToRecycle(db,user.id,{...args,sourceLine:data.sourceLine});
-        else outcome=buyFromRecycle(db,user.id,{...args,listingId:data.listingId});
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),recycleResult:outcome});
-    }
+    if(path==="/api/recycle/sell"||path==="/api/recycle/buy") return handleRecycle(res,user,data,path);
     if(path==="/api/shop/price"||path==="/api/shop/buy"){
       let result;
       try{
@@ -1394,6 +1381,7 @@ async function handle(req, res) {
   }
 }
 
+const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
