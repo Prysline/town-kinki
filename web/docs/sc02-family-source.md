@@ -85,3 +85,8 @@ A-13.13 PR CI 46468609247 job 142024018398 1046/1046、0 fail/skip/cancel/todo�
 
 ### A-13.23 — 一般寄券 UI 與有效券格位（候選）
 command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都包含正耐久ギフト券列；新增只讀 activeCouponGiftSlots，沿唯一 character_coupons 權威，在背包容量投影、禮品店轉換、NPC百貨/自販、住宅商店計入一格，零點不佔格。舊隔離測試無事件表則0，不創造券列；原版匯入保持唯讀。command.pl::mail_do L2824–2844 實際委派 gift_souhu_syori；另加 coupon-mail.js 及原禮品區明確份數/收件人/訊息、帳號 scope、未確認請求同 ID 重送及過期回應拒絕；不搬或改 M #190 renderGiftShop 函式，僅加組裝；#208 兌換所顯示來源文案需整合時保持正確。真 Chrome 測試候選及容量回歸，待CI。basic.cgi::item L2222 及 L2370 會清掃並寫回零耐久列；coupon.cgi::coupon_do 扣至零不刪，gift_souhu_syori 則末張送出移除。Web 暫未接原版明確背包清掃觸發，不能在任意 snapshot/讀新聞/兌換時偷偷清零列；此差異仍待補。實體券一般道具使用/賣出另核原版效果及安全來源。
+
+
+### A-13.24 — 零券帳列的原版背包開啟觸發
+- `coupon.cgi::coupon_do` 扣至零保留列；`basic.cgi::item` L2222 依最後使用日與間隔排除耗盡列，L2366–2371 寫回本人持有物；`dat_dir/prezento.cgi` 第 2 行クーポン為回制、間隔 0、使用日時空白。因此 Web 有效券帳只在明確開啟背包時清除本人 quantity=0 列，不在 GET state、render、新聞、兌換或回執重送隱性清除。不刪歷史匯入券、實體券或兌換回執。新增 POST inventory/open，認證本人、建角、既有溫泉限制；回應只含 removed，不用回應更新狀態。這是原版持有物整理行為對 Web 的最小觸發對應，不是額外經濟規則。
+- HTTP 補證扣至零後 GET／重啟／回執保留、他人無法清除、明確本人開啟後刪除、正餘額保留、下次收券回到實體券分支。Chrome 實際點背包並核對 SQLite 列移除；候選 CI 尚待原始日誌。原版 item_do 的其他清掃、實體券一般使用/賣出仍待獨立來源核對。

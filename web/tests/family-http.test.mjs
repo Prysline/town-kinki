@@ -281,6 +281,30 @@ test("SC-02 HTTP received physical coupon -> paid gift conversion -> original co
   assert.equal(final.couponBalance,0);assert.equal(final.character.money,first.character.money-50000);
   assert.equal(final.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
   assert.equal(final.mailbox.filter(x=>x.giftName==="クーポン").length,1);
+  // The original coupon redemption leaves its empty row until inventory open.
+  const ledger=()=>{const db=new DatabaseSync(join(directory,"multi.sqlite"));try{
+   return db.prepare("SELECT c.name,q.quantity FROM character_coupons q JOIN characters c ON c.user_id=q.user_id ORDER BY c.name").all();
+  }finally{db.close();}};
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭2",0]]);
+  assert.equal((await api(srv.url,"inventory/open",{})).status,401);
+  assert.deepEqual((await call(c,"inventory/open",{userId:target})).result,{removed:false});
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭2",0]]);
+  assert.deepEqual((await call(b,"inventory/open",{})).result,{removed:true});
+  assert.deepEqual((await call(b,"inventory/open",{})).result,{removed:false});
+  assert.deepEqual(ledger(),[]);
+  // Controlled replenishment of sender, then actual HTTP send proves absent-row branch.
+  const more=new DatabaseSync(join(directory,"multi.sqlite"));try{
+   more.prepare("INSERT INTO character_coupons SELECT user_id,2 FROM characters WHERE name=?").run("券家庭1");
+  }finally{more.close();}
+  assert.deepEqual((await call(a,"inventory/open",{})).result,{removed:false});
+  const again=await call(a,"gift/send",{giftCoupon:true,quantity:1,recipientName:"券家庭2",message:"清除空列後再收券",requestId:"coupon_after_open"});
+  assert.equal(again.status,200,JSON.stringify(again.result));
+  assert.equal(again.result.couponBalance,1);
+  const afterOpen=(await read(b)).result;
+  assert.equal(afterOpen.couponBalance,0);
+  assert.equal(afterOpen.giftSources.find(x=>x.name==="クーポン").quantity,1);
+  assert.equal(afterOpen.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭1",1]]);
  }finally{await srv.stop();}
 });
 

@@ -1435,6 +1435,14 @@ test("SC-02 Chrome 家庭媒合、實際通知接受、回應遺失重送與跨�
   await verifyBattleRetry(chrome);await evaluate(chrome,"window.fetch=window.sc02RealFetch");
   const redeemed=await readState();
   assert.equal(redeemed.couponBalance,0);assert.equal(redeemed.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
+  const emptyLedger=()=>{const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));try{
+   return db.prepare("SELECT q.quantity FROM character_coupons q JOIN characters c ON c.user_id=q.user_id WHERE c.name=?").get("家庭乙")?.quantity;
+  }finally{db.close();}};
+  assert.equal(emptyLedger(),0);
+  await click(chrome,"#profile-tab-inventory");
+  for(let n=0;n<40&&emptyLedger()!==undefined;n++)await pause(50);
+  assert.equal(emptyLedger(),undefined);
+  console.log("SC02_COUPON_EMPTY_ROW_CHROME "+JSON.stringify({retainedAfterRedemption:true,removedOnInventoryOpen:true}));
   await viewport(chrome,375,812);await family();
   await until(chrome,has(sec("家庭甲（戀人）")+" "+btn("邀約")+":not(:disabled)"),"戀人約會入口");
   await click(chrome,sec("家庭甲（戀人）")+" "+btn("邀約"));

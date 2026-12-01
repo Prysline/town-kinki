@@ -44,7 +44,7 @@ import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,redee
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases, buyHealthInsurance } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
-import { inventorySlotUsage } from "./inventory-life.mjs";
+import { inventorySlotUsage,clearExhaustedCouponOnInventoryOpen } from "./inventory-life.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,buyRetailItem,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL,VENDING_SHOP} from "./vending.mjs";
 import {parseArenaCatalog} from "./b-league-core.mjs";
@@ -898,6 +898,11 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),hospitalResult:{
         paid:result.paid,previousDisease:result.previousDisease
       }});
+    }
+
+    if (path === "/api/inventory/open") {
+      if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
+      return sendJson(res,200,clearExhaustedCouponOnInventoryOpen(db,user.id,gameNow()));
     }
 
     if (path === "/api/inventory/legacy/use") {

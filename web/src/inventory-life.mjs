@@ -70,6 +70,16 @@ export function activeCouponGiftSlots(db,userId){
   return db.prepare("SELECT 1 FROM character_coupons WHERE user_id=? AND quantity>0").get(userId)?1:0;
 }
 
+// basic.cgi::item L2222/L2366-2371 writes back after omitting exhausted rows.
+ // The frozen prezento coupon has zero use interval and no last-use date.
+ // Only an explicit inventory open may remove a zero active coupon row here;
+ // passive snapshots, reward browsing and transaction replay must not do so.
+export function clearExhaustedCouponOnInventoryOpen(db,userId,now){
+  if(!Number.isSafeInteger(userId)||userId<1||!Number.isSafeInteger(now)||now<1000)
+    throw new Error("無效的持有物開啟請求");
+  return {removed:db.prepare("DELETE FROM character_coupons WHERE user_id=? AND quantity=0").run(userId).changes===1};
+}
+
 // 單一資料來源：容量使用目前有效的持有格，不用原始封存筆數或前端前 50 筆。
 // 原版 town_ini.cgi: 一般物品 25、本人禮品 10、收到的禮品 10。
 // 同一物品最多 5 組是耐久合併限制，不是 5 個格位。
