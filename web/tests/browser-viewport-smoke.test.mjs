@@ -1362,14 +1362,21 @@ test("SC-02 Chrome 家庭媒合、實際通知接受、回應遺失重送與跨�
   const seeded=await evaluate(chrome,`(async()=>{
    const post=(path,data)=>fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
-   const results=[];for(const [username,name,gender] of [["chrome_family_a","家庭甲","male"],["chrome_family_b","家庭乙","female"]]){
+   const results=[];for(const [username,name,gender] of [["chrome_family_a","家庭甲","male"],["chrome_family_c","家庭丙","male"],["chrome_family_b","家庭乙","female"]]){
     results.push((await post("register",{username,password:"chrome-family-pass"})).status);
     results.push((await post("character",{name,gender,stats})).status);
    }return results;
   })()`);
-  assert.deepEqual(seeded,[200,200,200,200]);
+  assert.deepEqual(seeded,[200,200,200,200,200,200]);
   const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
-  try{for(const row of db.prepare("SELECT user_id,stats_json FROM characters").all())db.prepare("UPDATE characters SET stats_json=?,money=1000000 WHERE user_id=?").run(JSON.stringify({...JSON.parse(row.stats_json),love:200}),row.user_id);}finally{db.close();}
+  try{
+   // Controlled preconditions only: not evidence of natural acquisition.
+   const tiles=Array(192).fill("空地");tiles[0]="役場";tiles[1]="ギフト屋";tiles[2]="クーポン";
+   storeTownMap(db,3,{tiles},"web-edited");
+   for(const row of db.prepare("SELECT user_id,stats_json FROM characters").all())db.prepare("UPDATE characters SET stats_json=?,money=1000000,town_id=3 WHERE user_id=?").run(JSON.stringify({...JSON.parse(row.stats_json),love:200}),row.user_id);
+   db.exec("DELETE FROM character_coupons");
+   db.prepare("INSERT INTO character_coupons SELECT user_id,1 FROM characters WHERE name=?").run("家庭甲");
+  }finally{db.close();}
   await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='家庭乙'","乙登入");
   const has=selector=>"Boolean(document.querySelector("+JSON.stringify(selector)+"))";
   const btn=title=>'[data-family-button='+JSON.stringify(title)+']';
@@ -1381,19 +1388,77 @@ test("SC-02 Chrome 家庭媒合、實際通知接受、回應遺失重送與跨�
   await register("乙的資料");await switchTo("chrome_family_a","家庭甲");await register("甲的資料");
   await until(chrome,has(sec("家庭乙")+" "+btn("寄出告白")),"乙的名冊");
   await fill(chrome,sec("家庭乙")+" "+inp("告白內容"),"一起打網球");
+  const gift=sec("家庭乙")+' [data-family-field="附禮"]';
+  assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(gift)+")?.querySelector('option[value=coupon]')?.textContent"),"優惠券（1 張）");
+  assert.equal(await evaluate(chrome,"(()=>{const s=document.querySelector("+JSON.stringify(gift)+");s.value='coupon';s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()"),"coupon");
+  await evaluate(chrome,"window.sc02RealFetch=window.fetch.bind(window)");
   await loseBattleResponse(chrome,"family/action");await click(chrome,sec("家庭乙")+" "+btn("寄出告白"));
   await until(chrome,"window.hRetry?.lost&&document.querySelector('#family-retry')?.disabled===false","告白已提交但回應遺失");
   await click(chrome,"#family-retry");await until(chrome,"document.querySelector('#family-retry')?.hidden===true","告白重送完成");await verifyBattleRetry(chrome);
+  assert.equal(await evaluate(chrome,"window.hRetry.requests[0].giftCoupon"),true);
+  const readState=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  assert.equal((await readState()).couponBalance,0);
+  await evaluate(chrome,"window.fetch=window.sc02RealFetch");
   await switchTo("chrome_family_b","家庭乙");await viewport(chrome,768,1024);
   await click(chrome,'[data-facility="mail-panel"]');
   await until(chrome,has('#mail-messages '+btn("接受")),"收到真正家庭通知");
   await fill(chrome,'#mail-messages '+inp("回覆"),"同意");await click(chrome,'#mail-messages '+btn("接受"));
   await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&"+has(sec("家庭甲（戀人）")),"接受通知建立關係");
+  const first=await readState();
+  assert.equal(first.couponBalance,0);assert.equal(first.couponRewards[0].canRedeem,false);
+  const received=first.giftSources.filter(x=>x.name==="クーポン");
+  assert.equal(received.length,1);assert.equal(received[0].canConvert,true);assert.equal(received[0].canSend,false);
+  assert.equal(first.mailbox.filter(x=>x.giftName==="クーポン").length,1);
+  await click(chrome,"#facility-tab-shops");
+  const giftIndex=first.giftSources.findIndex(x=>x.name==="クーポン")+1;
+  const convert="#gift-sources .training-tile:nth-child("+giftIndex+") button";
+  assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(convert)+")?.textContent"),"支付 50,000 元轉換為禮品");
+  await evaluate(chrome,"window.confirm=()=>true");
+  await loseBattleResponse(chrome,"gift/convert");await click(chrome,convert);
+  await until(chrome,"window.hRetry?.lost===true&&Boolean(document.querySelector('.operation-feedback.error'))","已轉換但回應遺失");
+  const committed=await readState();
+  assert.equal(committed.couponBalance,1);assert.equal(committed.character.money,first.character.money-50000);
+  await click(chrome,convert);
+  await until(chrome,"document.querySelector('#result-dialog-message')?.textContent.includes('未重複')","轉換同請求重送");
+  await verifyBattleRetry(chrome);
+  const converted=await readState();
+  assert.equal(converted.couponBalance,1);assert.equal(converted.character.money,first.character.money-50000);
+  assert.equal(converted.giftSources.some(x=>x.name==="クーポン"),false);
+  await evaluate(chrome,"window.fetch=window.sc02RealFetch");
+  await click(chrome,"#facility-tab-events");
+  const redeem="#coupon-rewards .training-tile:first-child button";
+  assert.match(await evaluate(chrome,"document.querySelector('#coupon-rewards .training-tile:first-child')?.textContent"),/抽獎券/);
+  await loseBattleResponse(chrome,"coupon/redeem");await click(chrome,redeem);
+  await until(chrome,"window.hRetry?.lost===true&&document.querySelector("+JSON.stringify(redeem)+")?.textContent==='重試上次兌換'","兌換已完成但回應遺失");
+  await click(chrome,redeem);
+  await until(chrome,"document.querySelector('#result-dialog-message')?.textContent.includes('沒有再次扣券')","兌換同請求重送");
+  await verifyBattleRetry(chrome);await evaluate(chrome,"window.fetch=window.sc02RealFetch");
+  const redeemed=await readState();
+  assert.equal(redeemed.couponBalance,0);assert.equal(redeemed.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
   await viewport(chrome,375,812);await family();
   await until(chrome,has(sec("家庭甲（戀人）")+" "+btn("邀約")+":not(:disabled)"),"戀人約會入口");
   await click(chrome,sec("家庭甲（戀人）")+" "+btn("邀約"));
   await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&document.querySelector("+JSON.stringify(sec("家庭甲（戀人）"))+")?.textContent.includes('合計 5')","原版約會回憶");
   const result=await evaluate(chrome,"(async()=>await(await fetch('/api/family/overview')).json())()");assert.equal(result.relations[0].total,5);
   console.log("SC02_CHROME "+JSON.stringify({registration:true,typedConsent:true,retry:true,accountIsolation:true,memories:5,widths:[1440,768,375]}));
+  await switchTo("chrome_family_c","家庭丙");
+  await click(chrome,"#facility-tab-mail");await click(chrome,"#town-news-refresh");
+  await until(chrome,"document.querySelector('#town-news-list')?.textContent.includes('家庭乙 與 家庭甲 成為戀人了。')","第三者讀到實際接受新聞");
+  assert.equal(await evaluate(chrome,"document.querySelectorAll('#town-news-list p').length"),1);
+  const third=await readState();assert.equal(third.couponBalance,0);assert.equal(third.couponRedemptions.length,0);
+  assert.equal(third.giftSources.some(x=>x.name==="クーポン"),false);
+  await evaluate(chrome,`(()=>{const real=window.fetch.bind(window);window.sc02NewsHeld=false;
+   window.fetch=async(input,init)=>{const response=await real(input,init);
+    if(String(input)==="/api/town/news"){window.sc02NewsHeld=true;await new Promise(ok=>{window.sc02ReleaseNews=ok;});}
+    return response;};return true;})()`);
+  await click(chrome,"#town-news-refresh");await until(chrome,"window.sc02NewsHeld===true","舊帳號新聞回應已暫停");
+  await switchTo("chrome_family_a","家庭甲");
+  assert.equal(await evaluate(chrome,"document.querySelector('#town-news-list').childElementCount"),0);
+  await evaluate(chrome,"window.sc02ReleaseNews();true");await pause(250);
+  assert.equal(await evaluate(chrome,"document.querySelector('#town-news-list').childElementCount"),0);
+  await evaluate(chrome,"window.fetch=window.sc02RealFetch");
+  await click(chrome,"#facility-tab-mail");await click(chrome,"#town-news-refresh");
+  await until(chrome,"document.querySelectorAll('#town-news-list p').length===1","新帳號主動更新新聞");
+  console.log("SC02_NEWS_COUPON_CHROME "+JSON.stringify({thirdParty:true,newsScope:true,couponGift:true,physical:true,conversionRetry:true,redemptionRetry:true,accountIsolation:true}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
