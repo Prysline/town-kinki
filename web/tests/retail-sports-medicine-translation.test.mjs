@@ -12,6 +12,7 @@ const source=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",i
 const rows=source.split(/\r?\n/).filter(x=>
   x.startsWith("スポーツ用品<>")||x.startsWith("薬<>")).map(x=>x.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 
 test("運動用品 16 筆、藥品 17 筆原版名稱完整覆蓋且無多餘的翻譯鍵",()=>{
   assert.equal(rows.filter(x=>x[0]==="スポーツ用品").length,16);
@@ -77,8 +78,8 @@ test("Web 顯示與搜尋使用中文，購買、使用與裝備操作仍傳原�
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
   assert.match(app,/document\.createTextNode\(displayProductName\(item\.name\)\)/);
   assert.match(app,/name\.textContent=displayRetailItemName\(item\.name\)/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemName\(purchase\.name\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemName\(purchase\.name\)/);
   assert.match(app,/displayRetailItemName\(entry\.name\)/);
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);

@@ -15,6 +15,7 @@ const rows=raw.split(/\r?\n/).map((line,i)=>({
   line:i+1,fields:line.split("<>")
 })).filter(row=>row.fields[0]==="ゲーム");
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 
 test("遊戲分類原版 17 列、17 個不同名稱均有繁中顯示，無多餘譯名",()=>{
   assert.equal(rows.length,17);
@@ -98,8 +99,8 @@ test("沿用共用 UI 入口、中文搜尋及原始 API 識別，沒有修改 a
   assert.match(app,/from "\.\/retail-item-translations\.js"/);
   assert.doesNotMatch(app,/from "\.\/retail-game-translations\.js"/);
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
   assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);

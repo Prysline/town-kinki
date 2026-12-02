@@ -181,7 +181,13 @@ test("百貨店實體地圖入口、商品與現金操作需連上真正交易�
     assert.deepEqual(townCellAction(describeTile(key)),{kind:"facility",panelId:"retail-panel"});
   for(const id of ["retail-panel","retail-shop-select","retail-search","retail-items","retail-purchases"])
     assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(script,/function renderRetail\(\)/);
+  const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
+  assert.match(retailView,/function renderRetail\(\)/);
+  assert.match(script,/import \{ createRetailView \} from "\.\/modules\/retail-view\.js"/);
+  assert.match(script,/createRetailView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitRetailPurchase\}\)/);
+  assert.match(retailView,/onPurchase:submitRetailPurchase/);
+  assert.match(script,/el\("retail-shop-select"\)\.addEventListener\("change",renderRetail\)/);
+  assert.match(script,/el\("retail-search"\)\.addEventListener\("input",renderRetail\)/);
   assert.match(script,/api\("retail\/buy",pendingRetailPurchase\)/);
   assert.match(script,/item\.stock<=0/);
   assert.match(script,/renderRetail\(\)/);

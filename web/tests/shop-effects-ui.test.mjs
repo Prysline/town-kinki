@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { groupedStatLines } from "../public/shop-effects.js";
 import { readFileSync } from "node:fs";
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const server=readFileSync(new URL("../src/server.mjs",import.meta.url),"utf8");
 
@@ -39,7 +40,7 @@ test("原版ランダム品為每個欄位獨立隨機，不能當固定增益",
 });
 test("百貨與自販機都使用單張列表與共享結帳，販賣機後端提供原版完整明細",()=>{
   assert.match(app,/function renderShopTable\(/);
-  assert.match(app,/renderShopTable\(el\("retail-items"\),goods/);
+  assert.match(retailView,/renderShopTable\(el\("retail-items"\),goods/);
   assert.match(app,/renderShopTable\(el\("vending-items"\),goods/);
   assert.match(app,/shopCartSelections\.set/);
   assert.match(app,/effects=retailEffectDetails\(item\)/);
