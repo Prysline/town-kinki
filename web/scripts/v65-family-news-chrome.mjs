@@ -323,7 +323,7 @@ test("V65 real Chrome marriage naming independence breakup and third-town news, 
  await click(chrome,"#town-news-refresh");await until(chrome,"window.v65Hold===true","舊帳號新聞回應已暫停");await switchTo(1);await evaluate(chrome,"window.v65Release();true");await pause(250);assert.equal(await evaluate(chrome,"document.querySelector('#town-news-list').childElementCount"),0);await evaluate(chrome,"window.fetch=window.v65RealFetch");
  await openFamily();await click(chrome,sec("新聞居民2（配偶）")+" "+btn("分手／離婚"));await until(chrome,"document.querySelector('#family-retry')?.hidden===true&&!"+has(sec("新聞居民2（配偶）")),"真離婚完成");
  const last=await expectNews("別れ","新聞居民2 與 新聞居民1 分開了。",5);const saved=news();
- await srv.stop({preserveData:true});srv=await start("multi",null,dir);await chrome.send("Page.reload");await ready("新聞居民1");assert.deepEqual(await expectNews("別れ","新聞居民2 與 新聞居民1 分開了。",5),last);assert.deepEqual(news(),saved);
+ await srv.stop({preserveData:true});srv=await start("multi",null,dir);await chrome.send("Page.navigate",{url:srv.url});await ready("新聞居民1");assert.deepEqual(await expectNews("別れ","新聞居民2 與 新聞居民1 分開了。",5),last);assert.deepEqual(news(),saved);
  console.log("V65_NEWS_CHROME "+JSON.stringify({actualHTTP:true,chrome:true,marriage:true,naming:true,independence:true,breakup:true,thirdTown:true,literalText:true,staleScopeRejected:true,retry:true,restart:true,widths:[1440,768,375],controlledMarriageMemories:true,controlledChild:true,controlledAge:true,human:false}));
  }finally{await chrome?.stop();await srv.stop();}
 });
