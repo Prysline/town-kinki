@@ -3996,8 +3996,8 @@ function render() {
   syncedAtRealMs=Date.now();
   updateTownTheme();
   physicalCouponSaleUI.sync();
-  syncPrivateMailScope();
   text("mode", solo ? "單機模式" : "多人模式");
+  syncPrivateMailScope();
   const lobby=solo && Boolean(state.character) && soloAtHome;
   el("auth").hidden = solo || Boolean(state.user);
   el("create").hidden = !state.user || Boolean(state.character);
