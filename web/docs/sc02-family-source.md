@@ -134,3 +134,8 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 - A13.31 4cbd29dd98a31c4710cef92a2852ebc1ce5ab0ce / aa079871c32869beb949971b246faa8283421cb5 已推送，#165 重新查得 mergeable=true、仍 Draft。CI 尚待證。
 - 實查 legacy-inventory.mjs 的 id AUTOINCREMENT、gift-shop.mjs 的 nextLine 依現存 max+1，刪除最高列後可再用 source_line；legacy-item-use.mjs 使用餘量 FK ON DELETE CASCADE，使用歷史獨立。追加受控真 SQLite／正式核心寄券→出售→再次寄券，實際 source_line 再用但 itemId 不同；舊身分新 request 拒絕，舊 receipt 重送不碰新物，舊 request 偷換 itemId 拒絕，另售新物保留正有效券帳、第三者、現金、雙筆信史及回執。無 runtime 修改，既有 rollback／重啟／Chrome 測試保持。待實際 CI。
 - basic.cgi L2588–2590 的購入不足60秒只追加訊息，L2609–2624 仍寫回清掃；L2598 的使用冷卻則 error。Web 現有直接非法早賣 HTTP 拒絕且不清掃，仍是明記適配差異；本批未改拒絕契約或擅自擴張副作用。kekkon.cgi L769–775/L1574–1579 的可選禮品皆來自ギフト物品列，不據此推論 K 點附件權威；另查原版實際入口。
+
+### A13.33：一般站內信 K 點附件（後端候選，尚待 CI／瀏覽器）
+- 原版 `command.pl` L2603–2639、L2824–2938：一般站內信表單含 `okuru_kpoint`，預設零；普通寄件者限數字，禁止寄給自己；L2848–2861 從寄件人 `kpoint` 扣除、餘額不得小於零，收件人加點；L2880–2881、2912–2913 收寄副本保留附件通知；同一信箱保留50封。 `town_lib.pl` L187/248/253/275 角色資料權威，`town_maker.cgi` L235–256 稅折扣讀同一資產。 `kekkon.cgi` 家庭告白／命名沒有獨立 K 點附件分支，不虛構家庭專屬點數。
+- 沿用 `characters.kpoint`（可為負值），寄件餘額不得不足、收件人允許從負數增加。安全整數限制與整筆 SQLite 交易屬 Web 安全及資料一致性契約，非遊戲平衡調整。兩邊信件及回執追加附件量欄位，既有資料預設0；重送比較量、文字及收件者，舊回執不二次扣款，刪除寄件帳號不使收件副本附件消失。M 的 mailbox adapter 保留，傳遞可選欄位 `kpointAmount`。
+- 本批僅一般文字＋K點，不是原版同封禮品＋K點複合分支；尚未接正式 UI、實際 HTTP 整合及跨程序重啟驗證，不能列為完整移植。新增實際 SQLite／M route handler 受控測試，待 CI。管理者特殊寄件與家庭通知不在本批。
