@@ -1664,7 +1664,7 @@ test("Chrome M1：裝備屋原價購入、鍛造、出售與換裝真實 UI",{
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","裝備屋測試建角");
+    await until(chrome,"Boolean(document.querySelector('#create')&&!document.querySelector('#create').hidden&&document.querySelector('#create-form [name=name]')&&!document.querySelector('#create-form [name=name]').disabled&&document.querySelector('#create-form [name=name]').getBoundingClientRect().width&&document.querySelector('#create-form [name=name]').getBoundingClientRect().height&&document.querySelector('#create-submit'))","裝備屋測試建角及表單實際可操作");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"裝備模組驗收");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
@@ -1715,5 +1715,84 @@ test("Chrome M1：裝備屋原價購入、鍛造、出售與換裝真實 UI",{
     assert.match(await evaluate(chrome,"document.querySelector('#equipment-inventory').textContent"),/已裝備/);
     assert.equal(await evaluate(chrome,"document.querySelectorAll('#equipment-inventory button').length"),0);
     assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#equipment-history li'),x=>x.textContent)"),receipts);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("Chrome M1：多人禮品店真轉換寄送、雙方信件與三視埠",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-gift-view-"));
+  const directory=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(directory,"multi");
+    // 僅隔離測試地圖，角色、購入與贈禮皆走正式 HTTP/UI。
+    const seed=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{
+      const tiles=Array(192).fill("");tiles[0]="自販機";tiles[1]="ギフト屋";
+      seed.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(3,'和歌山アイランド','legacy-import',?,?) ON CONFLICT(town_id) DO UPDATE SET original_name=excluded.original_name,source=excluded.source,tiles_json=excluded.tiles_json,updated_at=excluded.updated_at").run(JSON.stringify(tiles),Date.now());
+    }finally{seed.close();}
+    await web.stop();web=await startWeb(directory,"multi");
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"Boolean(document.querySelector('#auth'))","禮品測試登入");
+    const post=(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+    const password="m1-gift-test-password";
+    for(const [username,name] of [["m1giftrecipient","模組收禮居民"],["m1giftsender","模組送禮居民"]]){
+      assert.equal((await post("register",{username,password})).status,200);
+      assert.equal((await post("character",{name,gender:"other",stats})).status,200);
+      assert.equal((await post("move",{townId:3})).status,200);
+    }
+    const configured=await get();assert.equal(configured.giftShopAvailable,true);
+    const product=configured.vendingGoods.find(x=>x.unit==="回"&&x.price<=1000&&x.stock>=1&&x.category!=="ギフト"&&x.name!=="クーポン");
+    assert.ok(product,"真自販機貨架應有可轉換品");
+    const acquired=await post("retail/buy",{shop:"vending",sku:product.sku,quantity:1,requestId:"m1_gift_ui_acquire"});
+    assert.equal(acquired.status,200);
+    const source=acquired.body.giftSources.find(x=>x.name===product.name&&x.canConvert);
+    assert.ok(source);
+    // 保證只用既有合法資產，不注入角色現金。
+    assert.ok(acquired.body.character.money>=50000);
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A2：\"]'))","實際禮品店地圖");
+    await click(chrome,'.map-cell[aria-label^="A2："]');
+    await until(chrome,"document.querySelector('#facility-pane-shops')?.hidden===false&&Boolean(document.querySelector('#gift-sources .training-tile button'))","真實轉換畫面");
+    const sourceButton="#gift-sources .training-tile button";
+    assert.match(await evaluate(chrome,"document.querySelector("+JSON.stringify(sourceButton)+").textContent"),/50,000/);
+    assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(sourceButton)+").disabled"),false);
+    await evaluate(chrome,"window.confirm=()=>true");await click(chrome,sourceButton);
+    await until(chrome,"document.querySelector('#gift-events li')?.textContent.includes('轉換禮品')&&Boolean(document.querySelector('#gift-sources input[type=text]'))","真實轉換入庫");
+    const converted=await get();
+    assert.equal(converted.character.money,acquired.body.character.money-50000);
+    const gift=converted.giftSources.find(x=>x.name===product.name&&x.canSend);
+    assert.ok(gift);assert.equal(gift.quantity,source.quantity);
+    // Full conversion (quantity 0) changes the category in place, not the source line.
+    assert.equal(gift.sourceLine,source.sourceLine);
+    assert.equal(gift.category,"ギフト");
+    assert.equal(gift.canConvert,false);
+    assert.equal(converted.giftSources.some(x=>x.sourceLine===source.sourceLine&&x.canConvert),false);
+    assert.equal(converted.giftEvents[0].giftSourceLine,source.sourceLine);
+    await fill(chrome,"#gift-sources input[type=text]","模組收禮居民");
+    const message="原版移植真實寄禮";
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#gift-sources textarea');e.value="+JSON.stringify(message)+";e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await click(chrome,"#gift-sources .training-tile button");
+    await until(chrome,"document.querySelector('#gift-events li')?.textContent.includes('寄送給 模組收禮居民')","真實寄禮收據");
+    const sent=await get();
+    assert.equal(sent.character.money,converted.character.money);
+    assert.equal(sent.giftSources.find(x=>x.sourceLine===gift.sourceLine)?.quantity??0,gift.quantity-1);
+    assert.ok(sent.mailbox.some(x=>x.direction==="sent"&&x.otherName==="模組收禮居民"&&x.message===message&&x.type==="gift"));
+    const receipts=await evaluate(chrome,"Array.from(document.querySelectorAll('#gift-events li'),x=>x.textContent)");
+    assert.equal(receipts.length,2);
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#gift-events li'),x=>x.textContent)"),receipts);
+    }
+    assert.equal((await post("login",{username:"m1giftrecipient",password})).status,200);
+    const received=await get();
+    assert.ok(received.legacyInventory.some(x=>x.name===product.name&&x.origin==="gift"&&x.category==="ギフト商品"&&x.durability===1));
+    assert.ok(received.mailbox.some(x=>x.direction==="inbox"&&x.otherName==="模組送禮居民"&&x.message===message&&x.type==="gift"));
+    assert.equal(received.giftEvents.length,0);
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
