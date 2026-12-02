@@ -331,10 +331,27 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       "g.price>0&&g.price<=Math.min(10000,s.character.money)&&g.details?.usage!=='gift');"+
       "return goods.find(g=>g.details?.usage==='supported')?.sku||goods[0]?.sku||null;})()");
     assert.ok(sku,"瀏覽器測試需至少一件可負擔的真實百貨商品");
+    // M1：同一真實貨架透過拆出的百貨 renderer 搜尋，原 SKU 與結帳接線不變。
+    const skuSelector='#retail-items input[type="radio"][value='+JSON.stringify(sku)+']';
+    const productLabel=await evaluate(chrome,"document.querySelector("+JSON.stringify(skuSelector)+")?.closest('label')?.textContent?.trim()");
+    assert.ok(productLabel,"真實貨架提供繁中商品顯示名稱");
+    await fill(chrome,"#retail-search",productLabel);
+    assert.equal(await evaluate(chrome,"Boolean(document.querySelector("+JSON.stringify(skuSelector)+"))"),true);
+    await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-items .shop-product-row').length"),0);
+    assert.match(await evaluate(chrome,"document.querySelector('#retail-items').textContent"),/目前沒有符合條件的上架商品/);
+    await fill(chrome,"#retail-search","");
+    assert.equal(await evaluate(chrome,"Boolean(document.querySelector("+JSON.stringify(skuSelector)+"))"),true);
     await click(chrome,'#retail-items input[type="radio"][value='+JSON.stringify(sku)+']');
     await until(chrome,"!document.querySelector('#retail-items .shop-checkout button')?.disabled","可購買商品");
     await click(chrome,"#retail-items .shop-checkout button");
     await until(chrome,"document.querySelector('#retail-purchases li')!==null","百貨真實入帳收據");
+    const retailReceipt=await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent");
+    assert.match(retailReceipt,/百貨一/);
+    assert.ok(retailReceipt.includes(productLabel),"真實交易收據應顯示所購商品");
+    await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+    assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+    await fill(chrome,"#retail-search","");
     await click(chrome,"#profile-tab-inventory");
     assert.equal(await evaluate(chrome,"document.querySelector('#inventory-panel')?.hidden"),false);
     assert.ok((await evaluate(chrome,"document.querySelectorAll('#legacy-inventory-list .inventory-item').length"))>0,
@@ -350,6 +367,12 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       assert.ok((await evaluate(chrome,"document.querySelector('#bank-available-balance')?.textContent?.length"))>0);
       assert.match(await evaluate(chrome,"document.querySelector('#bank-tax-status')?.textContent"),/歷史累計未繳 50,000 元/,
         width+"px 銀行應持續呈現歷史欠稅");
+      await click(chrome,"#facility-tab-shops");
+      assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+      await fill(chrome,"#retail-search","__M1_RETAIL_NO_MATCH_20261129__");
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-items .shop-product-row').length"),0);
+      assert.equal(await evaluate(chrome,"document.querySelector('#retail-purchases li').textContent"),retailReceipt);
+      await fill(chrome,"#retail-search","");
     }
     await viewport(chrome,1440,900);
     await click(chrome,"#logout");
@@ -370,6 +393,131 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
 
 
 
+
+
+test("M1/M2 Chrome 骰子：真實地圖、取消／下注、遺失回應重試、三視埠、快轉及重啟",{timeout:150000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-dice-module-"));
+  const dataDir=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  const state=()=>fetch(web.url+"/api/state").then(r=>r.json());
+  const post=(path,data,headers={})=>fetch(web.url+"/api/"+path,{
+    method:"POST",headers:{"Content-Type":"application/json",...headers},body:JSON.stringify(data)
+  });
+  const saved=()=>{
+    const db=new DatabaseSync(join(dataDir,"solo.sqlite"));
+    try{return {
+      character:db.prepare("SELECT money,bank,kpoint FROM characters").get(),
+      rows:db.prepare("SELECT request_id,guess,stake,die_one,die_two,won,delta,played_at FROM arcade_dice_rounds ORDER BY id").all()
+    };}finally{db.close();}
+  };
+  const enter=async()=>{
+    for(let attempt=0;attempt<3;attempt++){
+      await click(chrome,'#town-map button[aria-label^="D9："]');
+      if(await evaluate(chrome,"document.activeElement?.id==='arcade-dice-panel'&&!document.querySelector('#facility-pane-games').hidden"))return;
+    }
+    assert.fail("真實地圖點擊未聚焦骰子設施");
+  };
+  try{
+    web=await startWeb(dataDir);
+    // 受控時鐘：角色建立前固定在台北中午，避免測試跨日另觸發事件。
+    const db0=new DatabaseSync(join(dataDir,"solo.sqlite"));
+    try{
+      const parts=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Taipei",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
+      const get=type=>Number(parts.find(x=>x.type===type)?.value??0);
+      const offset=(12*3600000-((get("hour")*60+get("minute"))*60+get("second"))*1000+86400000)%86400000;
+      db0.prepare("UPDATE solo_clock SET offset_ms=? WHERE id=1").run(offset);
+    }finally{db0.close();}
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","骰子建角入口");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"骰子模組驗證");
+    await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","骰子建角完成");
+    const seed=new DatabaseSync(join(dataDir,"solo.sqlite"));
+    try{seed.prepare("UPDATE characters SET money=200000").run();}finally{seed.close();}
+    await click(chrome,"#solo-starter-create");
+    await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","骰子試玩街區");
+    await enter();
+    assert.deepEqual(await evaluate(chrome,"[...document.querySelector('#arcade-dice-stake').options].map(x=>Number(x.value))"),[10000,50000,100000,500000,1000000]);
+    assert.equal(await evaluate(chrome,"document.querySelector('#arcade-dice-submit').disabled"),false);
+    const initial=saved();
+    assert.equal(initial.rows.length,0);
+    assert.equal(initial.character.money,200000);
+    const blocked=await post("arcade/dice/play",{guess:"even",stake:10000,requestId:"m1_dice_bad_origin"},{Origin:"https://example.invalid"});
+    assert.equal(blocked.status,403);
+    assert.equal((await fetch(web.url+"/api/arcade/dice/play")).status,404);
+    assert.deepEqual(saved(),initial);
+    // 沿用既有真實提交後遺失回應工具；只截取此 URL，非替換伺服器亂數或交易。
+    await loseBattleResponse(chrome,"arcade/dice/play");
+    await evaluate(chrome,"window.confirm=()=>false");
+    await click(chrome,"#arcade-dice-submit");
+    assert.equal(await evaluate(chrome,"window.hRetry.requests.length"),0);
+    assert.deepEqual(saved(),initial);
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,"#arcade-dice-submit");
+    await until(chrome,"window.hRetry.lost&&!document.querySelector('#arcade-dice-submit').disabled","骰子已提交但回應遺失可重試");
+    const first=saved();
+    assert.equal(first.rows.length,1);
+    const row=first.rows[0];
+    assert.equal(row.stake,10000);assert.equal(row.guess,"even");
+    assert.equal(Boolean(row.won),(row.die_one+row.die_two)%2===0);
+    assert.equal(row.delta,row.won?10000:-10000);
+    assert.equal(first.character.money,initial.character.money+row.delta);
+    assert.equal(first.character.bank,initial.character.bank);
+    assert.equal(first.character.kpoint,initial.character.kpoint);
+    await click(chrome,"#arcade-dice-submit");
+    await until(chrome,"document.querySelector('#result-dialog').open&&document.querySelector('#result-dialog-message').textContent.includes('已結算')","同請求重試結果");
+    await verifyBattleRetry(chrome);
+    assert.deepEqual(saved(),first);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#arcade-dice-history li').length"),1);
+    assert.equal(await evaluate(chrome,"document.querySelector('#arcade-dice-submit').disabled"),true);
+    assert.match(await evaluate(chrome,"document.querySelector('#arcade-dice-status').textContent"),/冷卻中/);
+    const premature=await post("arcade/dice/play",{guess:"odd",stake:10000,requestId:"m1_dice_too_early"});
+    assert.equal(premature.status,400);assert.deepEqual(saved(),first);
+    await viewport(chrome,768,900);
+    await click(chrome,"#profile-tab-status");
+    // 若建角自然抽到20秒限時事件，只等原有事件結束，不更改機率或解除 guard。
+    if(await evaluate(chrome,"document.querySelector('#solo-time-panel button[data-advance=\"5m\"]').disabled"))await pause(21000);
+    await until(chrome,"!document.querySelector('#solo-time-panel button[data-advance=\"5m\"]').disabled","既有事件已結束可快轉");
+    await click(chrome,'#solo-time-panel button[data-advance="5m"]');
+    await until(chrome,"!document.querySelector('#arcade-dice-submit').disabled","骰子快轉後可下注");
+    await enter();
+    await viewport(chrome,375,812);
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#arcade-dice-guess');e.value='odd';e.dispatchEvent(new Event('change',{bubbles:true}));return e.value;})()");
+    await click(chrome,"#arcade-dice-submit");
+    await until(chrome,"document.querySelectorAll('#arcade-dice-history li').length===2","手機第二局");
+    const second=saved();
+    assert.equal(second.rows.length,2);
+    assert.equal(second.rows[1].guess,"odd");assert.equal(second.rows[1].stake,10000);
+    assert.ok(second.rows[1].played_at-row.played_at>=300000);
+    assert.equal(second.character.money,first.character.money+second.rows[1].delta);
+    assert.equal(second.character.bank,first.character.bank);
+    assert.equal(second.character.kpoint,first.character.kpoint);
+    await dismiss(chrome);
+    // 真實伺服器重啟及同一 SQLite，不用新建測試角色。
+    await web.stop();web=await startWeb(dataDir);
+    await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重啟載入");
+    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+    await until(chrome,"!document.querySelector('#game')?.hidden","重啟續玩");
+    await enter();
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#arcade-dice-history li').length"),2);
+    assert.deepEqual(saved(),second);
+    const restored=await state();
+    assert.equal(restored.arcadeDice.history.length,2);
+    assert.equal(restored.character.money,second.character.money);
+    // POST 入浴 guard 保留在新 handler 之前，即使是可重送的既有骰子請求。
+    const bath=await post("onsen/enter",{bathKey:"futuu",requestId:"m1_dice_onsen_guard"});
+    assert.equal(bath.status,200);
+    const beforeGuard=saved();
+    const guard=await post("arcade/dice/play",{guess:row.guess,stake:row.stake,requestId:row.request_id});
+    assert.equal(guard.status,409);assert.deepEqual(saved(),beforeGuard);
+    console.log("UI_DICE_MODULE "+JSON.stringify({widths:[1440,768,375],cancelled:true,lostResponse:true,replayed:true,cooldown:true,restart:true,originGuard:true,onsenGuard:true,rounds:2}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
 
 test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公路選車出發",{
   timeout:180000
@@ -726,6 +874,89 @@ test("Chrome：健身房減重→真實百貨寵物／信用卡→背包使用�
     await web?.stop();
     rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});
   }
+});
+
+
+test("M1 Chrome 職業介紹所：150職業、搜尋篩選、條件展開保留、實際應徵與薪資偏好",{timeout:120000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-jobs-module-"));
+  const dataDir=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  const state=()=>fetch(web.url+"/api/state").then(r=>r.json());
+  const select=async(id,value)=>{
+    const selected=await evaluate(chrome,`(()=>{const e=document.getElementById(${JSON.stringify(id)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event("change",{bubbles:true}));return e.value;})()`);
+    assert.equal(selected,value);
+  };
+  try{
+    web=await startWeb(dataDir);
+    const db0=new DatabaseSync(join(dataDir,"solo.sqlite"));
+    try{
+      const parts=new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Taipei",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
+      const get=type=>Number(parts.find(x=>x.type===type)?.value??0);
+      const offset=(12*3600000-((get("hour")*60+get("minute"))*60+get("second"))*1000+86400000)%86400000;
+      db0.prepare("UPDATE solo_clock SET offset_ms=? WHERE id=1").run(offset);
+    }finally{db0.close();}
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","職業建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"職業模組驗證");
+    await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","職業主畫面");
+    await click(chrome,"#facility-tab-jobs");
+    const initial=await state();
+    assert.equal(initial.jobs.length,150);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#jobs .job').length"),150);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#jobs .job.active').length"),1);
+    assert.match(await evaluate(chrome,"document.querySelector('#jobs .job.active .job-main span').textContent"),/日薪打工/);
+    const police=initial.jobs.find(j=>j.originalName==="警官");
+    assert.ok(police);assert.ok(police.reason);
+    await fill(chrome,"#job-search",police.name);
+    const detailSelector='#jobs details[data-job-key='+JSON.stringify(police.key)+']';
+    const rowExpr=`document.querySelector(${JSON.stringify(detailSelector)})?.closest(".job")`;
+    await until(chrome,`Boolean(${rowExpr})`,"警官搜尋");
+    assert.equal(await evaluate(chrome,`${rowExpr}.querySelector("button").disabled`),true);
+    assert.match(await evaluate(chrome,`${rowExpr}.querySelector(".job-eligibility").textContent`),/目前未達就職條件/);
+    await click(chrome,detailSelector+" summary");
+    assert.equal(await evaluate(chrome,`document.querySelector(${JSON.stringify(detailSelector)}).open`),true);
+    assert.match(await evaluate(chrome,`document.querySelector(${JSON.stringify(detailSelector)}).textContent`),/身高.*要求/);
+    assert.ok(await evaluate(chrome,`document.querySelector(${JSON.stringify(detailSelector)}).querySelectorAll(".job-stats-grid .job-condition").length`) > 0);
+    await click(chrome,"#profile-tab-status");await click(chrome,"#refresh");
+    await until(chrome,`document.querySelector(${JSON.stringify(detailSelector)})?.open===true`,"重繪保留條件展開");
+    await click(chrome,"#facility-tab-jobs");
+    await select("job-filter","available");
+    assert.equal(await evaluate(chrome,`Boolean(${rowExpr})`),false);
+    await select("job-filter","all");
+    await fill(chrome,"#job-search","__不存在的職業__");
+    assert.match(await evaluate(chrome,"document.querySelector('#jobs').textContent"),/沒有符合條件的職業/);
+    // 隔離 SQLite 受控資格：沿用正式第48階段警官測試的身高、體重及能力。
+    const seed=new DatabaseSync(join(dataDir,"solo.sqlite"));
+    try{
+      const stats=Object.fromEntries(Object.keys(initial.character.stats).map(k=>[k,Math.max(200,police.requirements[k]??0)]));
+      seed.prepare("UPDATE characters SET height=180,weight=65,bmi=20.1,stats_json=?,body_energy=200,brain_energy=200").run(JSON.stringify(stats));
+    }finally{seed.close();}
+    const eligible=await state();
+    assert.equal(eligible.jobs.find(j=>j.key===police.key).reason,null);
+    await click(chrome,"#profile-tab-status");await click(chrome,"#refresh");
+    await click(chrome,"#facility-tab-jobs");await fill(chrome,"#job-search",police.name);await select("job-filter","available");
+    await until(chrome,`Boolean(${rowExpr})&&!${rowExpr}.querySelector("button").disabled`,"警官可應徵");
+    await viewport(chrome,768,900);
+    // CDP 真實點擊該列的應徵按鈕，不以直接 POST 代替玩家入口。
+    const index=await evaluate(chrome,`[...document.querySelectorAll("#jobs .job")].indexOf(${rowExpr})+1`);
+    assert.ok(index>0);
+    await click(chrome,`#jobs .job:nth-child(${index}) button`);
+    await until(chrome,`Boolean(${rowExpr}?.classList.contains("active"))`,"應徵後任職");
+    const hired=await state();assert.equal(hired.character.jobId,police.key);
+    assert.equal(hired.character.jobExperience,0);assert.equal(hired.character.jobWorkCount,0);
+    assert.equal(hired.character.workCount,initial.character.workCount);
+    await dismiss(chrome);
+    await viewport(chrome,375,812);
+    await select("salary-payment","bank");
+    await until(chrome,"!document.querySelector('#salary-payment').disabled&&document.querySelector('#salary-payment').value==='bank'","薪資偏好保存");
+    const saved=await state();assert.equal(saved.character.salaryPayment,"bank");
+    assert.equal(saved.character.jobId,police.key);assert.equal(saved.character.money,hired.character.money);assert.equal(saved.character.bank,hired.character.bank);
+    console.log("UI_JOBS_MODULE "+JSON.stringify({widths:[1440,768,375],jobs:150,locked:true,search:true,filter:true,expanded:true,hired:police.key,payment:"bank"}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
 
 test("Chrome 多人街頭格鬥：真實按鈕送出戰鬥、展開戰報、手機視窗",{
@@ -1291,6 +1522,66 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
     assert.equal(after.onsen.active,null);assert.equal(after.character.money,bath.character.money);
     assert.equal(after.character.bodyEnergy,21);assert.equal(after.character.brainEnergy,23);
     console.log("UI_ONSEN "+JSON.stringify({widths:[1440,768,375],options:8,reload:true,exit:true}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("Chrome M1：自販機真實地圖入口、原價結帳、獨立收據及移除建築",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-vending-view-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","自販機測試建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"自販模組驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const tile=(symbol)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/map/tile',{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify({row:0,column:0,symbol}))+"});return {status:r.status,body:await r.json()}})()");
+    const initial=await get();
+    assert.equal(initial.vendingAvailable,false);
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-status').textContent"),/沒有原版自動販賣機/);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#vending-items .shop-product-row').length"),0);
+    const placed=await tile("自販機");assert.equal(placed.status,200);
+    const goods=placed.body.vendingGoods;
+    assert.equal(goods.length,10);
+    const product=goods.find(x=>x.price<=1000&&x.stock>=3);
+    assert.ok(product,"原版自販機貨架須有初始可負擔的商品");
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A1：\"]'))","配置自販機後實際地圖");
+    await click(chrome,'.map-cell[aria-label^="A1："]');
+    await until(chrome,"document.querySelector('#facility-pane-shops')?.hidden===false&&document.querySelectorAll('#vending-items .shop-product-row').length===10","真實自販機貨架");
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-status').textContent"),/不乘三/);
+    const radio='#vending-items input[type="radio"][value='+JSON.stringify(product.sku)+']';
+    const label=await evaluate(chrome,"document.querySelector("+JSON.stringify(radio)+")?.closest('label')?.textContent?.trim()");
+    assert.ok(label);
+    await click(chrome,radio);
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#vending-items .shop-checkout select');e.value='2';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    assert.match(await evaluate(chrome,"document.querySelector('#vending-items .shop-checkout').textContent"),new RegExp("合計 "+new Intl.NumberFormat("zh-TW").format(product.price*2)+" 元"));
+    const before=await get();
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,"#vending-items .shop-checkout button");
+    await until(chrome,"document.querySelector('#vending-purchases li')!==null","自販機真購買收據");
+    const bought=await get(),receipt=await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent");
+    assert.ok(receipt.includes(label));
+    assert.match(receipt,/×2/);
+    assert.equal(bought.character.money,before.character.money-product.price*2);
+    assert.equal(bought.vendingGoods.find(x=>x.sku===product.sku).stock,product.stock-2);
+    assert.ok(bought.legacyInventory.some(x=>x.origin==="retail"&&x.name===product.name));
+    assert.equal(bought.retailPurchases[0].shop,"vending");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#retail-purchases li').length"),0);
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.equal(await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent"),receipt);
+    }
+    const removed=await tile("空地");assert.equal(removed.status,200);assert.equal(removed.body.vendingAvailable,false);
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&document.querySelector('#vending-status')?.textContent.includes('沒有原版自動販賣機')","移除自販機後刷新");
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#vending-items .shop-product-row').length"),0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#vending-purchases li').textContent"),receipt);
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
 

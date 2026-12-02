@@ -13,6 +13,7 @@ const rows=raw.split(/\r?\n/).map((line,i)=>({
   line:i+1,fields:line.split("<>")
 })).filter(row=>row.fields[0]==="日用品");
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 const retail=readFileSync(new URL("../src/retail.mjs",import.meta.url),"utf8");
 
 test("日用品原版 15 列／15 種名稱完整覆蓋，原文商品鍵不被改動",()=>{
@@ -104,7 +105,7 @@ test("日用品走共用翻譯入口，不新增 app.js 分類特例或修改 AP
   assert.match(app,/from "\.\/retail-item-translations\.js"/);
   assert.doesNotMatch(app,/from "\.\/retail-daily-goods-translations\.js"/);
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
   assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);
