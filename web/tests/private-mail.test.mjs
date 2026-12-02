@@ -9,6 +9,8 @@ import {initGiftTables,sendGift,listGiftMail} from "../src/gift-shop.mjs";
 import {MAIL_LIMIT,initPrivateMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry}
   from "../src/private-mail.mjs";
 
+import {createMailboxRoutes} from "../src/routes/mailbox.mjs";
+
 const now=Date.parse("2026-11-21T09:00:00Z");
 const gift=parseLegacyRetailCatalog(decodeLegacyText(
   readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))))
@@ -201,5 +203,26 @@ test("既有第46階段信件外鍵先升級第47階段，再無損轉為共用�
     db.prepare("DELETE FROM users WHERE id=1").run();
     assert.equal(listMailbox(db,2).length,2);
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});
+
+
+test("M2 信箱 handler：實際 SQLite 收寄、快照時機、重送與錯誤契約",()=>{
+  const db=fixture(),user={id:1},res={},calls=[];
+  class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+  const routes=createMailboxRoutes({db,gameNow:()=>{calls.push("clock");return now;},
+    snapshot:actor=>{assert.equal(actor,user);calls.push("snapshot");return {mailbox:listMailbox(db,actor.id)};},
+    sendJson:(response,status,value)=>{assert.equal(response,res);calls.push("send");return {status,value};},HttpError});
+  const payload={recipientName:"收件角色",message:"測試原路由契約",requestId:"m2_mail_route_01"};
+  try{
+    const sent=routes.handleMailSend(res,user,payload);
+    assert.deepEqual(calls,["clock","snapshot","send"]);assert.equal(sent.status,200);assert.equal(sent.value.mailResult.replayed,false);
+    assert.equal(sent.value.mailbox[0].message,payload.message);assert.equal(listMailbox(db,2)[0].createdAt,now);
+    calls.length=0;const replay=routes.handleMailSend(res,user,payload);assert.equal(replay.value.mailResult.replayed,true);assert.equal(listMailbox(db,2).length,1);
+    assert.deepEqual(calls,["clock","snapshot","send"]);calls.length=0;
+    assert.throws(()=>routes.handleMailSend(res,user,{...payload,message:"偷改"}),e=>e instanceof HttpError&&e.status===400&&/請求編號/.test(e.message));
+    assert.deepEqual(calls,["clock"]);calls.length=0;
+    assert.throws(()=>routes.handleMailDelete(res,user,{mailId:listMailbox(db,2)[0].id}),e=>e instanceof HttpError&&e.status===400&&/本人/.test(e.message));assert.deepEqual(calls,[]);
+    const deleted=routes.handleMailDelete(res,user,{mailId:sent.value.mailbox[0].id});assert.deepEqual(calls,["snapshot","send"]);assert.equal(deleted.value.mailResult.deleted,true);assert.deepEqual(deleted.value.mailbox,[]);assert.equal(listMailbox(db,2).length,1);
   }finally{db.close();}
 });

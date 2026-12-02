@@ -1,0 +1,24 @@
+name: V58 natural crafting shelves and wages (validation only)
+on:
+  push:
+    branches: ['validation/v58-crafting-natural-shelf-20261202']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v58-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git -C "$RUNNER_TEMP/v58-base" rev-parse HEAD^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git -C "$RUNNER_TEMP/v58-base" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v58-crafting-natural-shelf.mjs "$RUNNER_TEMP/v58-base/web/scripts/"
+          node --test "$RUNNER_TEMP/v58-base/web/scripts/v58-crafting-natural-shelf.mjs"
