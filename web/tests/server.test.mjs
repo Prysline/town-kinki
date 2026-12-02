@@ -8113,3 +8113,25 @@ test("AP-05 多人 HTTP：本人浴池、禁止他人出浴及多人快轉，登
     assert.equal((await api(srv.url,"onsen/leave",{visitId},login.cookie)).status,200);
   }finally{await srv.stop();}
 });
+
+
+test("M2 食堂真 HTTP：角色儲存故障回滾共用庫存、原狀態與重新用餐",async()=>{
+  const srv=await start("solo");
+  try{
+    const created=await api(srv.url,"character",{name:"食堂回滾居民",gender:"other",stats:defaultStats()});assert.equal(created.status,200);
+    const meal=created.result.meals.find(m=>!m.reason&&m.stock>2);assert.ok(meal);
+    const db=new DatabaseSync(join(srv.directory,"solo.sqlite"));
+    try{
+      const character=()=>({...db.prepare("SELECT money,weight,last_meal_at,stats_json FROM characters").get()});
+      const stock=()=>db.prepare("SELECT remaining FROM dining_stock WHERE meal_key=?").get(meal.key).remaining;
+      const before=character(),remaining=stock();
+      db.exec("CREATE TRIGGER m2_meal_save_failure BEFORE UPDATE ON characters WHEN NEW.last_meal_at<>OLD.last_meal_at BEGIN SELECT RAISE(ABORT,'m2-meal-save-failure'); END;");
+      const failed=await api(srv.url,"meal/eat",{key:meal.key});assert.ok([409,500].includes(failed.status),"既有外層 SQLite/error 映射");
+      assert.deepEqual(character(),before);assert.equal(stock(),remaining);
+      db.exec("DROP TRIGGER m2_meal_save_failure");
+      const success=await api(srv.url,"meal/eat",{key:meal.key});assert.equal(success.status,200);assert.equal(success.result.mealResult.paid,meal.price);
+      assert.equal(character().money,before.money-meal.price);assert.equal(character().weight,Math.round((before.weight+meal.calories/1000)*100)/100);assert.ok(character().last_meal_at>before.last_meal_at);assert.equal(stock(),remaining-1);
+      assert.equal((await api(srv.url,"meal/eat",{key:meal.key})).status,400);assert.equal(stock(),remaining-1);
+    }finally{db.close();}
+  }finally{await srv.stop();}
+});

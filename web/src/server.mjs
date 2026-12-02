@@ -16,8 +16,9 @@ import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import { trainDestinations, travelByTrain } from "./transport.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
-import { parseLegacyMeals, eatMeal, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
-import { initDiningStockTables, ensureDiningRotation, listedDiningMeals, takeDiningStock } from "./dining-stock.mjs";
+import { parseLegacyMeals, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
+import {createDiningRoutes} from "./routes/dining.mjs";
+import { initDiningStockTables, ensureDiningRotation, listedDiningMeals } from "./dining-stock.mjs";
 import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote, treatAtHospital } from "./health.mjs";
 import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getCouponBalance } from "./events.mjs";
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
@@ -592,6 +593,8 @@ const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gam
 
 const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
 
+const {handleMealEat}=createDiningRoutes({db,meals,mealsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -1136,25 +1139,7 @@ async function handle(req, res) {
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),wholesaleResult:result});
     }
-    if (path === "/api/meal/eat") {
-      const meal=mealsByKey.get(data.key);
-      if (!meal) throw new HttpError(404,"找不到食堂餐點");
-      const now=gameNow();
-      const result=mutateCharacter(user.id,old=>{
-        try {
-          // 從原始來源選中的菜單與庫存只能由伺服器認定。
-          // 角色扣款與共用庫存扣一份都在 mutateCharacter 的同一筆交易。
-          ensureDiningRotation(db,meals,calendarDay(now,GAME_TIMEZONE));
-          const eaten=eatMeal(recoverEnergy(old,now),meal,now);
-          const remaining=takeDiningStock(db,meal);
-          return {...eaten,remaining};
-        } catch(error){throw new HttpError(400,error.message);}
-      });
-      return sendJson(res,200,{...snapshot(user),mealResult:{
-        name:result.meal,paid:result.paid,gained:result.gained,
-        weightGain:result.weightGain,remaining:result.remaining
-      }});
-    }
+    if (path === "/api/meal/eat") return handleMealEat(res,user,data);
 
     if (path === "/api/train") {
       const lesson=trainingByKey.get(data.key);
