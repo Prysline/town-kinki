@@ -168,7 +168,7 @@ test("徒步公路移動是持久的兩階段：步行可鍛鍊5項、未到10�
   }finally{db.close();}
 });
 
-test("原版自行車15秒，五項身體能力門檻3/3/5/3/3；一次事故損耐久1",()=>{
+test("原版自行車15秒，五項身體能力門檻3/3/5/5/5；一次事故損耐久1",()=>{
   const db=setup();
   try{
     const sourceLine=giveVehicle(db,"自転車");
@@ -177,7 +177,7 @@ test("原版自行車15秒，五項身體能力門檻3/3/5/3/3；一次事故損
       rolls:[0,2,4,2,3,0]});
     assert.equal(t.seconds,15);
     assert.equal(t.vehicleName,"自転車");
-    assert.deepEqual(t.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3});
+    assert.deepEqual(t.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3,kyakuryoku:4});
     const row=db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=1 AND source_line=?")
       .get(sourceLine);
     assert.equal(row.remaining,3,"原版腳踏車初始耐久4，事故立即扣1");
@@ -744,7 +744,7 @@ test("第65階段五輛原版百貨車實際交易入庫後可公路出發，腳
     assert.equal(trip.lost,undefined);
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before,
       "搭本人已購百貨車不需重付車資");
-    assert.deepEqual(trip.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3});
+    assert.deepEqual(trip.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3,kyakuryoku:4});
     const remaining=db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=1 AND source_line=?").get(bicycle.sourceLine);
     assert.equal(remaining.remaining,3);
     const done=arrive(db,{tripId:trip.id,now:NOW+15000});
@@ -914,5 +914,46 @@ test("第66階段：ギフト原始類別及百貨收據不可偽造，耐久零
     db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,0)")
       .run(1,bought.sourceLine);
     assert.equal(roadOverview(db,1,rules,NOW).choices.length,0);
+  }finally{db.close();}
+});
+
+test("V51 自行車原版臂腿門檻各5；真購車固定抽樣不改健康門檻",()=>{
+  const db=setupRetailRoad();
+  try{
+    db.prepare("UPDATE characters SET money=100000000 WHERE user_id=1").run();
+    const bike=buyRetailVehicle(db,"自転車");
+    const before=scores(db);
+    const trip=start(db,{vehicleSourceLine:bike.sourceLine,requestId:"v51_a_bike_fix",
+      rolls:[2,3,4,3,4,9],lostRoll:4});
+    const expected={tairyoku:3,speed:5,wanryoku:4,kyakuryoku:5};
+    assert.deepEqual(trip.exercise,expected);
+    const after=scores(db);
+    for(const key of ["tairyoku","kenkou","speed","wanryoku","kyakuryoku"])
+      assert.equal(after[key],before[key]+(expected[key]??0));
+    const done=arrive(db,{tripId:trip.id,now:NOW+15000});
+    assert.equal(done.accident,false);assert.deepEqual(done.exercise,expected);
+  }finally{db.close();}
+});
+test("V51 真購禮品類ベスパ事故保留耐久與原始列，事故迷路仍改道且重送無副作用",()=>{
+  const db=setupRetailRoad();
+  try{
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ベスパ");
+    const before=roadOverview(db,1,rules,NOW).choices.find(x=>x.sourceLine===gift.sourceLine);
+    assert.equal(before.category,"ギフト");
+    const items=()=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 ORDER BY source_line").all();
+    const usage=()=>db.prepare("SELECT * FROM legacy_item_usage WHERE user_id=1 ORDER BY source_line").all();
+    const original=items(),used=usage();
+    const request={vehicleSourceLine:gift.sourceLine,requestId:"v51_a_gift_fix",rolls:[0],lostRoll:0,rerouteTown:2};
+    const trip=start(db,request);
+    assert.equal(trip.accident,undefined);
+    assert.equal(start(db,request).replayed,true);
+    assert.deepEqual(items(),original);assert.deepEqual(usage(),used);
+    const done=arrive(db,{tripId:trip.id,now:NOW+before.seconds*1000});
+    assert.equal(done.accident,true);assert.equal(done.lost,true);assert.equal(done.rerouted,true);
+    assert.equal(done.toTownId,2);assert.equal(done.durabilityAfter,null);
+    assert.equal(roadOverview(db,1,rules,NOW+before.seconds*1000).choices.find(x=>x.sourceLine===gift.sourceLine).remaining,before.remaining);
+    assert.equal(arrive(db,{tripId:trip.id,now:NOW+before.seconds*1000}).replayed,true);
+    assert.deepEqual(items(),original);assert.deepEqual(usage(),used);
   }finally{db.close();}
 });

@@ -283,7 +283,8 @@ function exerciseWalk(db,char,vehicle,randomIndex){
   let stats;
   try{stats=JSON.parse(char.stats_json);}catch{throw new Error("原版公路移動角色能力存檔毀損");}
   if(!stats||typeof stats!=="object")throw new Error("原版公路移動角色能力存檔毀損");
-  const bounds=vehicle===null?[5,5,5,5,5]:[3,3,5,3,3];
+  // town_lib.pl L613-632: bicycle only lowers stamina and health to 3.
+  const bounds=vehicle===null?[5,5,5,5,5]:[3,3,5,5,5];
   const exercise={};
   for(let i=0;i<5;i++){
     const idx=randomIndex(15);
@@ -307,6 +308,9 @@ function exerciseWalk(db,char,vehicle,randomIndex){
 }
 function debitAccident(db,userId,vehicle,now){
   if(!vehicle)return null;
+  // town_maker.cgi L281 excludes unopened ギフト from the accident debit.
+  // Keep accident/reroute flags; no durability mutation or fake usage receipt.
+  if(vehicle.category==="ギフト")return null;
   const row=db.prepare([
     "SELECT i.*,u.remaining AS web_remaining,u.last_used_at_ms",
     "FROM legacy_inventory_items i LEFT JOIN legacy_item_usage u",

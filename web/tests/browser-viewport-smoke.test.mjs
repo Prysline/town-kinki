@@ -463,6 +463,22 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(trip.pending.vehicleSourceLine,line);
     assert.equal(trip.money,before.money);
     assert.equal(trip.coupons,0);
+    // V48: after real arrival the same rendered controls must accept a new route,
+    // without reload, refresh, or a synthetic DOM reset.
+    await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false","真公路倒數完成");
+    await click(chrome,"#road-travel-arrive");
+    await until(chrome,"document.querySelector('#road-travel-status')?.textContent?.includes('目前尚未出發')","真公路抵達");
+    const controls=await evaluate(chrome,"({destination:document.querySelector('#road-travel-to').disabled,vehicle:document.querySelector('#road-travel-vehicle').disabled,start:document.querySelector('#road-travel-start').disabled,arrive:document.querySelector('#road-travel-arrive').disabled})");
+    assert.deepEqual(controls,{destination:false,vehicle:false,start:false,arrive:true});
+    const arrived=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return {pending:s.roadTravel.pending,history:s.roadTravel.history.length,town:s.character.townId}})()");
+    assert.equal(arrived.pending,null);assert.equal(arrived.history,1);
+    const nextTown=(arrived.town+1)%4;
+    await evaluate(chrome,`(()=>{const d=document.querySelector('#road-travel-to'),v=document.querySelector('#road-travel-vehicle');d.value="${nextTown}";v.value="walk";d.dispatchEvent(new Event('change',{bubbles:true}));v.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
+    await click(chrome,"#road-travel-start");
+    await until(chrome,"document.querySelector('#road-travel-status')?.textContent?.includes('公路旅程進行中')","抵達後無刷新再次選城選車出發");
+    const next=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.roadTravel.pending})()");
+    assert.equal(next.requestedToTownId,nextTown);assert.equal(next.vehicleSourceLine,null);
+    console.log("A_V48_ROAD_ARRIVAL_CHROME "+JSON.stringify({arrival:true,selectors:true,secondJourney:true,refresh:false}));
   }finally{
     await chrome?.stop();
     await web?.stop();

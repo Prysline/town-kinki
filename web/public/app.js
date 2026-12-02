@@ -1198,7 +1198,8 @@ async function startRoadJourney(destination,vehicleValue){
     "？原版路程 "+seconds+" 秒，旅行時間未滿時不可抵達；"+
     (byBus?"巴士車資500元從現金扣款，不會迷路、事故或鍛鍊。":
       (sourceLine===null?"步行可能增加身體能力。":
-        "有 1/10 機率發生事故，事故會扣所選載具1點耐久。")+
+        "有 1/10 機率發生事故，"+(opt?.category==="ギフト"?
+          "原版禮品類載具不扣事故耐久。":"事故會扣所選載具1點耐久。"))+
       "原版會判定迷路：從和歌山以外出發，持有三輪滑板車必迷路，否則有1/5機率；事故與迷路同時發生時可能改道至其他城鎮，實際結果到站時才會公布。")))return;
   const key=String(destination)+":"+vehicleValue;
   if(!pendingRoadStart||pendingRoadStart.key!==key)
@@ -1238,8 +1239,9 @@ async function finishRoadJourney(tripId){
     notify((trip.replayed?"此旅程先前已完成，未重複處理事故。":"已抵達")+place+
       "；使用 "+(trip.byBus?"巴士":displayRetailItemName(trip.vehicleName))+
       "。"+(trip.byBus?"巴士車資"+trip.farePaid+"元，無事故、迷路或鍛鍊。":
-      trip.accident?"原版交通事故：載具耐久−1，剩餘 "+
-        trip.durabilityAfter+"。":"沒有發生需要扣耐久的事故。")+
+      trip.accident?(trip.durabilityAfter===null?"原版交通事故：未扣載具耐久。":
+        "原版交通事故：載具耐久−1，剩餘 "+trip.durabilityAfter+"。"):
+        "沒有發生需要扣耐久的事故。")+
       lostDescription+
       (exercise.length?"出發時獲得鍛鍊："+exercise.join("、")+"。":""));
   }catch(error){notify(error.message,true);}
@@ -1303,7 +1305,7 @@ function renderRoadTravel(){
         " → "+(state.towns.find(x=>x.id===trip.toTownId)?.name??trip.toTownId)+
         "｜"+(trip.byBus?"巴士":displayRetailItemName(trip.vehicleName))+
         " "+trip.seconds+"秒"+(trip.byBus?"｜車資"+trip.farePaid+"元":"")+
-        (trip.accident?"｜事故耐久−1":"")+
+        (trip.accident?(trip.durabilityAfter===null?"｜事故未扣耐久":"｜事故耐久−1"):"")+
         (trip.rerouted?"｜事故加迷路，四城重新抽選"+
           (trip.toTownId===trip.requestedToTownId?"（剛好原地）":"（實際改道）"):
           trip.lost?"｜觸發迷路但未改道":"");
@@ -1342,11 +1344,15 @@ function updateRoadCountdown(){
     (byBus?"｜巴士車資"+info.busFare+"元，原版5秒、不會迷路或事故，也不會鍛鍊。":
       "｜可用寶箱／百貨載具 "+(info.choices??[]).length+
       " 件｜有載具時事故機率 1/"+(info.accidentDenominator??10)+
-      "，事故扣1耐久；徒步不扣載具。"+
+      "，一般載具事故扣1耐久；禮品類及徒步不扣載具。"+
       (state.character.townId===3?"｜從和歌山出發不會迷路。":
         (info.choices??[]).some(item=>item.name==="ローラースルーゴーゴー")?
           "｜持有輪滑車，原版必觸發迷路；若又發生事故，改從四城抽實際目的地。":
           "｜原版另有1/5迷路機率；只有同時發生事故才會重抽目的地。")));
+  // render() may run while the arrival request is busy; re-enable both selectors
+  // when the shared busy flag is cleared, without rebuilding the selected options.
+  el("road-travel-to").disabled=roadTravelBusy||Boolean(pending);
+  el("road-travel-vehicle").disabled=roadTravelBusy||Boolean(pending);
   el("road-travel-start").disabled=roadTravelBusy||Boolean(pending)||!valid;
   el("road-travel-arrive").disabled=roadTravelBusy||!pending||left>0;
   text("road-travel-result",pending?
@@ -1354,7 +1360,8 @@ function updateRoadCountdown(){
     (info.history?.length?
       "最近一次已完成："+(state.towns.find(t=>t.id===info.history[0].toTownId)?.name??"目的地")+
       (info.history[0].byBus?"；巴士已付車資"+info.history[0].farePaid+"元，無事故或迷路。":
-        info.history[0].accident?"；當次事故扣載具1點耐久。":"；當次沒有事故扣耐久。")+
+        info.history[0].accident?(info.history[0].durabilityAfter===null?"；當次事故未扣載具耐久。":
+          "；當次事故扣載具1點耐久。"):"；當次沒有事故扣耐久。")+
       (info.history[0].rerouted?"原版事故且迷路：目的地重新抽選。":
         info.history[0].lost?"當次迷路提示沒有改道。":""):
       "尚無已完成行程。"));
