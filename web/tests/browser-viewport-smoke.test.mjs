@@ -1839,3 +1839,68 @@ test("Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻",{timeout:
     console.log("UI_DINING "+JSON.stringify({menus:2,widths:[1440,768,375],stock:true,cooldown:true,reload:true,human:false}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("Chrome：釣場模組真購餌、釣魚扣耐久、冷卻及重新載入",{
+  timeout:180000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-fishing-view-"));
+  const dataDir=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(dataDir);
+    chrome=await openChrome(join(workspace,"chrome-profile"));
+    await chrome.send("Page.enable");
+    await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","新角色建立畫面");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"Chrome釣場居民");
+    await click(chrome,"#create-submit");
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#solo-starter-create')&&!document.querySelector('#solo-starter-create').disabled","建角及街區入口就緒");
+    await click(chrome,"#solo-starter-create");
+    await until(chrome,"document.querySelector('#solo-play-guide')?.hidden===false","試玩街區完成");
+    await click(chrome,'#solo-play-guide button[data-facility="fishing-panel"]');
+    await until(chrome,"document.querySelectorAll('#fishing-bait-goods .training-tile').length===4","四種原版魚餌");
+    const state=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const before=await state(),idx=before.fishing.baitGoods.findIndex(x=>x.name==="小エビ");
+    assert.ok(idx>=0);
+    const shrimp=before.fishing.baitGoods[idx];
+    assert.equal(shrimp.price,100);
+    assert.equal(shrimp.stock,50);
+    const selector="#fishing-bait-goods .training-tile:nth-child("+(idx+1)+") button";
+    await click(chrome,selector);
+    await until(chrome,"document.querySelector('#fishing-bait-select')?.options.length===1 && document.querySelectorAll('#fishing-history li').length===1","買餌完成");
+    const bought=await state();
+    assert.equal(bought.character.money,before.character.money-100);
+    assert.equal(bought.fishing.baitGoods[idx].stock,49);
+    const bait=bought.fishing.baitOptions[0];
+    assert.equal(bait.name,"小エビ");
+    assert.equal(bait.remaining,1);
+    assert.equal(await evaluate(chrome,"document.querySelector('#fishing-bait-select').value"),String(bait.sourceLine));
+    await click(chrome,"#fishing-cast");
+    await until(chrome,"document.querySelectorAll('#fishing-history li').length===2 && document.querySelector('#fishing-cast')?.disabled","釣魚完成且冷卻");
+    const cast=await state(),result=cast.fishing.history[0];
+    assert.equal(result.action,"cast");
+    assert.equal(typeof result.caught,"boolean");
+    assert.equal(cast.fishing.baitOptions.some(x=>x.sourceLine===bait.sourceLine),false);
+    if(result.caught)assert.ok(["小魚","ミニたこ","ホタルイカ"].includes(result.catchName));
+    assert.equal(cast.character.money,bought.character.money);
+    for(const width of [768,375]){
+      await viewport(chrome,width,900);
+      assert.equal(await evaluate(chrome,"document.querySelector('#fishing-cast').disabled"),true);
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#fishing-history li').length"),2);
+    }
+    await chrome.send("Page.reload");
+    await until(chrome,"document.querySelectorAll('#fishing-history li').length===2","重載後紀錄");
+    const restored=await state();
+    assert.equal(restored.character.money,cast.character.money);
+    assert.deepEqual(restored.fishing.history,cast.fishing.history);
+    assert.equal(restored.fishing.readyAt,cast.fishing.readyAt);
+    console.log("UI_FISHING "+JSON.stringify({widths:[1440,768,375],buy:true,cast:true,cooldown:true,reload:true,human:false}));
+  }finally{
+    await chrome?.stop();
+    await web?.stop();
+    rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});
+  }
+});
