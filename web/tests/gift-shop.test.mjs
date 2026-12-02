@@ -7,6 +7,7 @@ import {parseLegacyRetailCatalog} from "../src/retail.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
 import {inventorySlotUsage} from "../src/inventory-life.mjs";
+import {initPrivateMailTables,listMailbox} from "../src/private-mail.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
   convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction,listPhysicalCouponSaleOptions,sellReceivedCoupon
@@ -623,4 +624,60 @@ test("實體券出售：流水號再用不誤售新物品、舊回執重送及�
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM physical_coupon_sales WHERE user_id=2").get().n,2);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
+});
+
+test("A13.35 原版同封一般禮品與 K 點：單一回執、兩側附件、資產與故障原子回滾",()=>{
+  const db=fixture();
+  try{
+    initPrivateMailTables(db);
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=CASE user_id WHEN 1 THEN 12 WHEN 2 THEN -4 ELSE 8 END");
+    seed(db,{category:"ギフト",durability:5});
+    const input={sourceLine:1000001,quantity:2,recipientName:"收件人",message:"兩種附件",requestId:"gift_kpoint_combo_01",now,kpointAmount:5};
+    const balances=()=>db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:13}),/不足/);
+    assert.equal(owned(db).durability,5);assert.deepEqual(balances(),[12,-4,8]);
+    assert.equal(db.prepare("SELECT count(*) n FROM gift_events").get().n,0);
+    db.exec("CREATE TRIGGER combo_reject_sent BEFORE INSERT ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'combo blocked'); END");
+    assert.throws(()=>sendGift(db,1,input),/combo blocked/);
+    assert.equal(owned(db).durability,5);assert.deepEqual(balances(),[12,-4,8]);
+    assert.deepEqual(listMailbox(db,2),[]);
+    db.exec("DROP TRIGGER combo_reject_sent");
+    const out=sendGift(db,1,input);
+    assert.equal(out.kpointAmount,5);assert.equal(out.replayed,false);
+    assert.equal(owned(db).durability,3);assert.equal(owned(db,2,out.giftSourceLine).durability,2);
+    assert.deepEqual(balances(),[7,1,8]);
+    for(const userId of [1,2]){
+      const [m]=listMailbox(db,userId);
+      assert.equal(m.type,"gift");assert.equal(m.kpointAmount,5);assert.equal(m.quantity,2);
+      assert.equal(m.giftName,"油取り紙");assert.equal(m.message,"兩種附件");
+    }
+    assert.equal(sendGift(db,1,input).replayed,true);
+    assert.equal(sendGift(db,1,input).kpointAmount,5);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:4}),/請求編號/);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:0}),/請求編號/);
+    assert.deepEqual(balances(),[7,1,8]);assert.deepEqual(listMailbox(db,3),[]);
+    assert.equal(db.prepare("SELECT count(*) n FROM gift_events").get().n,1);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{db.close();}
+});
+test("A13.35 有效券帳＋K 點同封：點數不足不扣券；零列收件人與重送沿原權威",()=>{
+  const db=fixture();
+  try{
+    initPrivateMailTables(db);initCharacterEvents(db);
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=7 WHERE user_id=1");
+    db.exec("INSERT INTO character_coupons VALUES(1,4),(2,0)");
+    const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+    const input={giftCoupon:true,quantity:2,recipientName:"收件人",message:"券與 K 點",requestId:"coupon_kpoint_combo",now,kpointAmount:3,couponTemplate};
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:8}),/不足/);
+    assert.equal(getCouponBalance(db,1),4);assert.equal(getCouponBalance(db,2),0);
+    assert.equal(sendGift(db,1,input).kpointAmount,3);
+    assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,2),2);
+    assert.equal(sendGift(db,1,input).replayed,true);
+    assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,2),2);
+    assert.deepEqual(db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint),[4,3,0]);
+    assert.equal(listMailbox(db,2)[0].kpointAmount,3);
+    assert.equal(listMailbox(db,2)[0].giftName,"クーポン");
+  }finally{db.close();}
 });

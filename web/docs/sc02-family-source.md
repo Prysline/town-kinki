@@ -147,3 +147,8 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 - 沿 enterpriseReceiptScope、會話儲存及記憶體備援隔離未確認封包；登出先失效、延遲回應不覆寫新帳號，重送保持同收件者／訊息／數量／ID，明確 400 才解除未確認。未自動寄送，無伺服器規則變更。
 - 新增實際前端函式 VM 受控延遲測試及三帳號真 HTTP/SQLite/程序重啟案例，保留既有測試。執行結果待 exact CI；非真玩家驗收。
 - M #195 尚未併入正式，本切片以現行 renderMailbox 加最小附件顯示，後續 M/G 合併須搬移新增 textContent 與保留家庭通知、帳號 guard。未修改其他分支。
+
+### A13.35 一般寄禮＋K 點同封交易候選
+- command.pl::mail_do L2840–2861、L2877–2881、L2909–2913：正常禮品或有效券帳先移轉，再移轉 K 點，雙副本同封附記。Web 既有安全契約要求一筆 SQLite 交易，不仿原版分段檔案寫回的部分提交風險。
+- gift_events 新增預設 0 的 kpoint_amount，普通 gift/send 選填 kpointAmount；正額沿 private-mail 共用角色權威 helper，不新建點數帳本。既有 gift_events 回執同一 ID 必須比對點數。雙方 gift_mail_messages 同一封各保留點數；舊零額 API 形狀與家庭送禮規則不變。
+- 新增實際 SQLite 普通禮品／有效券帳測試：先轉禮後點數不足、雙副本寫入故障 rollback、原 ID 重送與改量拒絕、收件既有零券帳。一般 compose 的禮品選擇、複合 HTTP／Chrome 證據仍待後續；不宣告完整交付。

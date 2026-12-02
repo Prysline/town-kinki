@@ -67,6 +67,21 @@ function initMailKpointColumns(db){
   }catch(error){db.exec("ROLLBACK");throw error;}
 }
 
+// Caller owns BEGIN/COMMIT; ordinary text and gift mail use the same asset authority.
+export function transferMailKpointsInTransaction(db,senderId,recipientId,amount){
+  if(!Number.isSafeInteger(amount)||amount<0)throw new Error("K 點附件必須為非負安全整數");
+  if(amount===0)return;
+  if(senderId===recipientId)throw new Error("不能寄站內信給自己");
+  const balance=db.prepare("SELECT kpoint FROM characters WHERE user_id=?");
+  const from=balance.get(senderId)?.kpoint,to=balance.get(recipientId)?.kpoint;
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to))throw new Error("K 點資產資料不正確");
+  if(from<amount)throw new Error("K 點不足");
+  if(!Number.isSafeInteger(to+amount))throw new Error("收件人 K 點超出安全整數範圍");
+  const set=db.prepare("UPDATE characters SET kpoint=? WHERE user_id=?");
+  if(set.run(from-amount,senderId).changes!==1||set.run(to+amount,recipientId).changes!==1)
+    throw new Error("K 點附件交易失敗");
+}
+ 
 export function sendPrivateMail(db,userId,{recipientName,message,requestId,now,kpointAmount=0}={}){
   if(!Number.isSafeInteger(userId)||userId<=0||
      typeof requestId!=="string"||!REQUEST.test(requestId)||
@@ -98,18 +113,7 @@ export function sendPrivateMail(db,userId,{recipientName,message,requestId,now,k
       .get(name);
     if(!recipient)throw new Error("找不到指定的收件角色");
     if(recipient.user_id===userId)throw new Error("不能寄站內信給自己");
-    // command.pl::mail_do: debit sender, reject insufficient K points, credit recipient.
-    // characters.kpoint is the existing asset authority. No new balance.
-    if(kpointAmount){
-      const balance=db.prepare("SELECT kpoint FROM characters WHERE user_id=?");
-      const from=balance.get(userId)?.kpoint,to=balance.get(recipient.user_id)?.kpoint;
-      if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to))throw new Error("K 點資產資料不正確");
-      if(from<kpointAmount)throw new Error("K 點不足");
-      if(!Number.isSafeInteger(to+kpointAmount))throw new Error("收件人 K 點超出安全整數範圍");
-      const set=db.prepare("UPDATE characters SET kpoint=? WHERE user_id=?");
-      if(set.run(from-kpointAmount,userId).changes!==1||set.run(to+kpointAmount,recipient.user_id).changes!==1)
-        throw new Error("K 點附件交易失敗");
-    }
+    transferMailKpointsInTransaction(db,userId,recipient.user_id,kpointAmount);
     const created=db.prepare([
       "INSERT INTO private_mail_events(user_id,request_id,recipient_user_id,",
       "recipient_name,message,created_at,kpoint_amount) VALUES(?,?,?,?,?,?,?)"

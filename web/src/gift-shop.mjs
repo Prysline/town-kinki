@@ -1,6 +1,7 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
 import { heldInventoryRows,inventoryLife,activeCouponGiftSlots,clearExhaustedCouponRows } from "./inventory-life.mjs";
 import {getCouponBalance} from "./events.mjs";
+import {transferMailKpointsInTransaction} from "./private-mail.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
 export const GIFT_CONVERSION_FEE=50000;
@@ -76,6 +77,8 @@ export function initGiftTables(db){
   // 既有第37階段交易表保留舊資料，新增請求文字比對避免同一 ID 偷換信件。
   if(!db.prepare("PRAGMA table_info(gift_events)").all().some(c=>c.name==="message"))
     db.exec("ALTER TABLE gift_events ADD COLUMN message TEXT NOT NULL DEFAULT ''");
+  if(!db.prepare("PRAGMA table_info(gift_events)").all().some(c=>c.name==="kpoint_amount"))
+    db.exec("ALTER TABLE gift_events ADD COLUMN kpoint_amount INTEGER NOT NULL DEFAULT 0 CHECK(kpoint_amount>=0)");
   migrateMailOwnership(db);
 }
 function giftMessage(message){
@@ -84,13 +87,15 @@ function giftMessage(message){
     throw new Error("寄禮訊息必須為 1～1,000 字元的非空文字");
   return message.trim();
 }
-function recordGiftMail(db,eventId,sender,recipient,itemName,quantity,message,now){
+function recordGiftMail(db,eventId,sender,recipient,itemName,quantity,message,now,kpointAmount=0){
   const insert=db.prepare([
     "INSERT INTO gift_mail_messages(user_id,event_id,direction,other_name,",
     "message,gift_name,quantity,created_at) VALUES(?,?,?,?,?,?,?,?)"
   ].join(" "));
   insert.run(recipient.user_id,eventId,"inbox",sender.name,message,itemName,quantity,now);
   insert.run(sender.user_id,eventId,"sent",recipient.name,message,itemName,quantity,now);
+  if(kpointAmount&&db.prepare("UPDATE gift_mail_messages SET kpoint_amount=? WHERE event_id=?").run(kpointAmount,eventId).changes!==2)
+    throw new Error("K 點附信副本寫入失敗");
   // 原版按每位角色單一 mail.cgi 檔保存收件＋寄件（合計 50 筆）。
   const prune=db.prepare([
     "DELETE FROM gift_mail_messages WHERE user_id=? AND id NOT IN (",
@@ -156,46 +161,50 @@ function updateItem(db,row,fields,purchasedAt=row.purchased_at){
       .run(Number(fields[21]),row.user_id,row.source_line);
   }
 }
-function transact(db,userId,requestId,now,action,sourceLine,quantity,toUserId,work,message="",couponSource=false){
+function transact(db,userId,requestId,now,action,sourceLine,quantity,toUserId,work,message="",couponSource=false,kpointAmount=0){
   requireArgs(userId,requestId,now);
+  if(!Number.isSafeInteger(kpointAmount)||kpointAmount<0||(action!=="send"&&kpointAmount!==0))
+    throw new Error("K 點附件必須為非負安全整數，且只能附於一般寄信");
   if(!Number.isSafeInteger(sourceLine)||(couponSource?sourceLine!==0:sourceLine<=0)||
      !Number.isSafeInteger(quantity)||quantity<0||quantity>1000000)
     throw new Error("禮品來源及數量必須為安全整數");
   db.exec("BEGIN IMMEDIATE");
   try{
     const previous=db.prepare([
-      "SELECT action,source_line,quantity,recipient_user_id,result_source_line,fee,name,message",
+      "SELECT action,source_line,quantity,recipient_user_id,result_source_line,fee,name,message,kpoint_amount",
       "FROM gift_events WHERE user_id=? AND request_id=?"
     ].join(" ")).get(userId,requestId);
     if(previous){
       if(previous.action!==action||previous.source_line!==sourceLine||
-         previous.quantity!==quantity||
+         previous.quantity!==quantity||previous.kpoint_amount!==kpointAmount||
          (previous.recipient_user_id??null)!==(toUserId??null)||
          (previous.message!==message&&!(previous.message===""&&
            action==="send"&&message===DEFAULT_GIFT_MESSAGE)))
-        throw new Error("禮品請求編號已用於其他商品、數量、收件人或訊息");
+        throw new Error("禮品請求編號已用於其他商品、數量、收件人、訊息或 K 點附件");
       db.exec("COMMIT");
       return {action,sourceLine,quantity,name:previous.name,
         recipientUserId:previous.recipient_user_id??null,
-        giftSourceLine:previous.result_source_line,fee:previous.fee,replayed:true};
+        giftSourceLine:previous.result_source_line,fee:previous.fee,replayed:true,...(kpointAmount?{kpointAmount}:{})};
     }
     const result=work();
+    // Original mail_do transfers the gift first, then the K points. Web rolls both back on failure.
+    if(kpointAmount)transferMailKpointsInTransaction(db,userId,toUserId,kpointAmount);
     db.prepare([
       "INSERT INTO gift_events(user_id,request_id,action,source_line,quantity,",
-      "recipient_user_id,result_source_line,fee,name,created_at,message)",
-      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+      "recipient_user_id,result_source_line,fee,name,created_at,message,kpoint_amount)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
     ].join(" ")).run(userId,requestId,action,sourceLine,quantity,toUserId??null,
-      result.giftSourceLine,result.fee,result.name,now,message);
+      result.giftSourceLine,result.fee,result.name,now,message,kpointAmount);
     if(action==="send"){
       const event=db.prepare("SELECT last_insert_rowid() AS id").get().id;
       // 建立寄件及收件資料與道具移轉共用同一個 BEGIN IMMEDIATE。
       recordGiftMail(db,Number(event),
         db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(userId),
         db.prepare("SELECT user_id,name FROM characters WHERE user_id=?").get(toUserId),
-        result.name,quantity,message,now);
+        result.name,quantity,message,now,kpointAmount);
     }
     db.exec("COMMIT");
-    return {action,sourceLine,quantity,...result,recipientUserId:toUserId??null,replayed:false};
+    return {action,sourceLine,quantity,...result,recipientUserId:toUserId??null,replayed:false,...(kpointAmount?{kpointAmount}:{})};
   }catch(error){db.exec("ROLLBACK");throw error;}
 }
 function effectForGift(effect,category){
@@ -319,7 +328,7 @@ export function convertToGift(db,userId,{
   });
 }
 export function sendGift(db,userId,{
-  sourceLine,quantity,recipientName,message,requestId,now,giftCoupon=false,couponTemplate
+  sourceLine,quantity,recipientName,message,requestId,now,giftCoupon=false,couponTemplate,kpointAmount=0
 }={}){
   if(typeof giftCoupon!=="boolean"||(giftCoupon&&sourceLine!==undefined&&sourceLine!==null))
     throw Error("無效優惠券來源選擇");
@@ -336,7 +345,7 @@ export function sendGift(db,userId,{
   const source=giftCoupon?0:sourceLine;
   return transact(db,userId,requestId,now,"send",source,quantity,recipient.user_id,()=>
     giftCoupon?{...transferActiveCoupon(db,userId,recipient,couponTemplate,now,quantity),fee:0,recipientName:recipient.name}:
-    transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now),mailBody,giftCoupon);
+    transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now),mailBody,giftCoupon,kpointAmount);
 }
 function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
     const sender=db.prepare("SELECT name FROM characters WHERE user_id=?").get(userId);
