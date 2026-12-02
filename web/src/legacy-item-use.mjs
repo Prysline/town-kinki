@@ -230,7 +230,9 @@ function parseArchivedItem(row){
   const bodyCost= signedNumber(raw[27]||"0","身體能量消耗");
   const brainCost=signedNumber(raw[28]||"0","頭腦能量消耗");
   // 原版負熱量會使體重減少；對未核實的負熱量資料維持拒絕。
-  const calories=signedNumber(raw[25]||"0","熱量");
+  // Original company seizou supports one decimal in the ordinary 回 item calorie field.
+  const decimalCalories=effect==="無"&&unit==="回"&&/^\d{1,5}\.\d$/.test(raw[25])&&Number(raw[25])<=99999;
+  const calories=decimalCalories?Number(raw[25]):signedNumber(raw[25]||"0","熱量");
   if(calories<0&&!originalEdge)return null;
   const lastUsedSec=nonnegative(raw[26]||"0","最後使用時間",Number.MAX_SAFE_INTEGER);
   const originalRemaining=nonnegative(String(row.durability),"原始耐久",1000000);
