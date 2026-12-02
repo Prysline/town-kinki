@@ -13,6 +13,8 @@ import {
 const equipmentSource=decodeLegacyText(readFileSync(new URL("../../dat_dir/soubi.cgi",import.meta.url)));
 const vendingSource=decodeLegacyText(readFileSync(new URL("../../dat_dir/jihanki.cgi",import.meta.url)));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const vendingView=readFileSync(new URL("../public/modules/vending-view.js",import.meta.url),"utf8");
+const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("裝備屋 27 個原版名稱全部對照繁體中文，SKU／類別／原始名稱不變",()=>{
   const items=parseLegacyEquipmentCatalog(equipmentSource);
@@ -62,14 +64,14 @@ test("商店、背包、裝備與購買紀錄使用中文顯示，提交 API 保
   assert.match(app,/import \{ displayEquipmentName,displayVendingName,displayKnownItemName/);
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName/);
   assert.match(app,/document\.createTextNode\(displayProductName\(item\.name\)\)/);
-  assert.match(app,/displayVendingName\(entry\.name\)/);
+  assert.match(vendingView,/displayVendingName\(entry\.name\)/);
   assert.match(app,/displayVendingName\(result\.name\)/);
   assert.match(app,/name\.textContent=displayRetailItemName\(item\.name\)/);
-  assert.match(app,/displayEquipmentName\(item\.name\)/);
-  assert.match(app,/displayEquipmentName\(tx\.name\)/);
+  assert.match(equipmentView,/displayEquipmentName\(item\.name\)/);
+  assert.match(equipmentView,/displayEquipmentName\(tx\.name\)/);
   assert.match(app,/displayEquipmentName\(result\.name\)/);
   assert.match(app,/displayKnownItemCategory\(category\)/);
-  assert.match(app,/sku:item\.sku,itemId:null,name:item\.name/);
-  assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
+  assert.match(equipmentView,/sku:item\.sku,itemId:null,name:item\.name/);
+  assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
 });

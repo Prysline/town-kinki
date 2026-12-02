@@ -110,7 +110,7 @@ test("合成原有材料數量、珍稀配方、多餘冒號例外和分類都�
 test("合成清單、材料、選單、確認、通知及歷史顯示繁中，API 仍提交原始配方鍵",()=>{
   const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
   const start=app.indexOf("let pendingCraftingAction=null;");
-  const end=app.indexOf("function renderRetail(){",start);
+  const end=app.indexOf("const {renderRetail}=createRetailView(",start);
   assert.ok(start>=0&&end>start);
   const view=readFileSync(new URL("../public/modules/crafting-view.js",import.meta.url),"utf8");
   const section=app.slice(start,end)+"\n"+view;
