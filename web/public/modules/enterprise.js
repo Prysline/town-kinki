@@ -1,0 +1,126 @@
+// HS-03/04 UI adapter. All prices/eligibility and mutations are authoritative on server.
+export const enterpriseLabels=Object.freeze({branch:"分店",operation:"運營公司",corporation:"股份有限公司",resale:"持有物販賣店"});
+export function remodelCost(design,multiplier){
+ if(!design?.supported)return null;
+ const value=Math.trunc(design.priceWan*multiplier)*10000;
+ return Number.isSafeInteger(value)&&value>=0?value:null;
+}
+export function createEnterpriseUI({getState,setState,getSpot,api,render,notify,money,statLabels,displayJobName,closeRoom,selectFacilityTab}){
+ const el=id=>document.getElementById(id);
+ const node=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
+ const option=(value,label)=>{const n=node("option",label);n.value=value;return n;};
+ const select=entries=>{const n=node("select");for(const [value,label] of entries)n.append(option(value,label));return n;};
+ const field=(label,input)=>{const n=node("label",label);n.append(input);return n;};
+ const button=label=>{const n=node("button",label);n.type="button";return n;};
+ let busy=false,view=null,scope=null;
+ const pending=new Map();
+ function identity(){const s=getState();return JSON.stringify([s?.mode,s?.user?.username,s?.character?.name]);}
+ function checkScope(){const next=identity();if(scope!==next){pending.clear();view=null;scope=next;}}
+ function close(){view=null;el("enterprise-visit-panel").hidden=true;}
+ function paymentOptions(){
+  return [["cash","現金"],...(getState()?.classroomCreditCards??[]).map(c=>["credit:"+c.sourceLine,c.name+"（本人信用卡）"])];
+ }
+ function paymentData(value){return value==="cash"?{payment:"cash"}:{payment:"credit",cardSourceLine:Number(value.split(":")[1])};}
+ async function mutate(path,data){
+  checkScope();
+  const actor=scope,key=JSON.stringify([path,data]);
+  let id=pending.get(key);if(!id){id=crypto.randomUUID();pending.set(key,id);}
+  try{
+   const next=await api(path,{...data,requestId:id});
+   if(identity()!==actor)throw Error("登入狀態已變更，請重新查詢");
+   pending.delete(key);setState(next);render();return next.enterpriseResult;
+  }catch(e){
+   if(e.status>=400&&e.status<500)pending.delete(key);
+   else notify("尚未確認交易結果；請以相同選項重送確認。",true);
+   throw e;
+  }
+ }
+ function renderBuild(){
+  checkScope();
+  const root=el("enterprise-build-panel"),s=getState(),rules=s?.enterpriseCatalog,catalog=s?.houseCatalog;
+  const oldKind=root.querySelector("select[name=kind]")?.value,oldImage=root.querySelector("select[name=image]")?.value,oldPayment=root.querySelector("select[name=payment]")?.value;
+  root.replaceChildren();root.hidden=!rules||!catalog||!s.houses?.length;
+  if(root.hidden)return;
+  root.append(node("h3","追加建物"),node("p","每種類一棟；外觀價格依原版倍率，股份有限公司及持有物販賣店另需通過基本能力審查。"));
+  const available=rules.kinds.filter(k=>!s.houses.some(h=>h.kind===k));
+  if(s.houses.length>=rules.maxBuildings||!available.length){root.append(node("p","已達追加建物上限。"));return;}
+  const kinds=select(available.map(k=>[k,enterpriseLabels[k]]));kinds.name="kind";
+  const designs=select(catalog.designs.filter(d=>remodelCost(d,rules.appearanceMultiplier)!==null).map(d=>[d.id,d.id.split("/").pop()+"（"+money(remodelCost(d,rules.appearanceMultiplier))+"）"]));designs.name="image";
+  const pay=select(paymentOptions());pay.name="payment";
+  for(const [n,v] of [[kinds,oldKind],[designs,oldImage],[pay,oldPayment]])if([...n.options].some(o=>o.value===v))n.value=v;
+  const quote=node("p","選定空地、建物及外觀後，向伺服器確認報價。");
+  const submit=button("查詢報價並建造");
+  const spot=getSpot(),tile=spot?s.map?.cells[spot.row*16+spot.column]:null;
+  submit.disabled=busy||!["空地","空地2","空地3","空地4"].includes(tile?.raw)||!designs.value;
+  submit.addEventListener("click",async()=>{
+   if(busy)return;
+   const args={kind:kinds.value,image:designs.value,row:spot.row,column:spot.column,...paymentData(pay.value)};
+   busy=true;submit.disabled=true;
+   try{
+    const q=await api("enterprise/quote?kind="+encodeURIComponent(args.kind)+"&image="+encodeURIComponent(args.image));
+    quote.textContent="地價 "+money(q.landWan*10000)+"；外觀 "+money(q.appearanceWan*10000)+"；追加費 "+money(q.extraWan*10000)+"；合計 "+money(q.total);
+    if(!window.confirm("確認建造"+enterpriseLabels[args.kind]+"，支付 "+money(q.total)+"？"))return;
+    const r=await mutate("enterprise/build",args);
+    notify("追加建物已建造，費用 "+money(r.quote.total)+"。");
+   }catch(e){notify(e.message,true);}finally{busy=false;renderBuild();}
+  });
+  root.append(field("建物種類",kinds),field("外觀",designs),field("付款",pay),quote,submit);
+ }
+ function makeRemodelForm(house,catalog){
+  const form=node("form");form.className="house-remodel-form";
+  const rules=getState().enterpriseCatalog;
+  const designs=select([["","保持現狀（免費）"],...catalog.designs.filter(d=>remodelCost(d,rules.appearanceMultiplier)!==null).map(d=>[d.id,d.id.split("/").pop()+"（"+money(remodelCost(d,rules.appearanceMultiplier))+"）"])]);
+  const desc=node("p","追加建物只改外觀，依原版倍率收取現金，不調整室內等級。");
+  const submit=node("button","確認改裝");submit.type="submit";submit.disabled=busy;
+  form.append(node("strong","追加建物改裝"),desc,field("外觀",designs),submit);
+  form.addEventListener("submit",async e=>{
+   e.preventDefault();if(busy)return;
+   const image=designs.value,amount=image?remodelCost(catalog.designs.find(d=>d.id===image),rules.appearanceMultiplier):0;
+   if(amount===null||!window.confirm("確認改裝「"+house.name+"」，現金支付 "+money(amount)+"？"))return;
+   busy=true;submit.disabled=true;
+   try{const r=await mutate("enterprise/remodel",{houseId:house.id,image});notify("追加建物改裝完成，費用 "+money(r.quote.total)+"。");}
+   catch(e){notify(e.message,true);}finally{busy=false;render();}
+  });
+  return form;
+ }
+ async function loadView(houseId){const next=await api("enterprise/overview?houseId="+encodeURIComponent(houseId));view=next;renderVisit();}
+ async function open(houseId){
+  checkScope();if(busy)return;closeRoom();
+  busy=true;
+  try{await mutate("enterprise/action",{houseId,action:"open"});await loadView(houseId);selectFacilityTab("house");el("enterprise-visit-panel").scrollIntoView({behavior:"smooth",block:"start"});}
+  catch(e){notify(e.message,true);}finally{busy=false;renderVisit();}
+ }
+ async function operate(data){
+  if(busy||!view)return;
+  const houseId=view.houseId;busy=true;renderVisit();
+  try{
+   const result=await mutate("enterprise/action",{houseId,...data});await loadView(houseId);
+   notify(result.cost===undefined?"企業操作完成。":"教育完成，費用 "+money(result.cost)+"，能力提升 "+result.gain+"。");
+  }catch(e){notify(e.message,true);}finally{busy=false;renderVisit();}
+ }
+ function renderVisit(){
+  const s=getState(),panel=el("enterprise-visit-panel"),body=el("enterprise-visit-body");
+  if(!view||!s?.townHouses?.some(h=>h.id===view.houseId)){close();return;}
+  panel.hidden=false;body.replaceChildren();el("enterprise-visit-title").textContent=enterpriseLabels[view.kind];
+  body.append(node("p","員工 "+view.employees.length+" / "+view.employeeLimit+"；每日收益投影 "+money(view.income.ownerTotal)));
+  const reload=button("重新訪問");reload.disabled=busy;reload.addEventListener("click",()=>open(view.houseId));body.append(reload);
+  if(view.owner&&view.employees.length<view.employeeLimit){const hire=button("新增員工");hire.disabled=busy;hire.addEventListener("click",()=>operate({action:"hire"}));body.append(hire);}
+  for(const [i,e] of view.employees.entries()){
+   const p=node("p","員工 "+(i+1)+"｜"+displayJobName(e.job||"浮浪者")+"｜綜合能力 "+e.score+"｜畫面收益 "+money(e.displayIncome??0));
+   const stats=node("p",Object.entries(e.stats).map(([k,v])=>(statLabels[k]??k)+" "+v).join("、"));body.append(p,stats);
+  }
+  if(!view.canTrain){body.append(node("p","你沒有企業教育權限。"));return;}
+  const indices=select([...view.employees.map((_,i)=>[String(i),"員工 "+(i+1)]),...(view.kind==="corporation"?[["all","全員"]]:[])]);
+  const stats=select([...Object.entries(statLabels),...(view.kind==="corporation"?[["food","食材"]]:[])]);
+  const amounts=select([1,2,3,5,10,20,30,50,80,100,200,300,500,800,1000].filter(n=>view.kind!=="corporation"||n>=10).map(n=>[String(n),String(n)]));
+  const pay=select(paymentOptions()),train=button("確認教育");train.disabled=busy||!view.employees.length;
+  train.addEventListener("click",()=>{
+   const amount=Number(amounts.value);
+   if(!window.confirm("確認教育？實際教育費、能力及冷卻由伺服器檢查。"))return;
+   operate({action:indices.value==="all"?"train-all":"train",indices:indices.value==="all"?[]:[Number(indices.value)],stat:stats.value,amount,...paymentData(pay.value)});
+  });
+  body.append(field("員工",indices),field("教育項目",stats),field("投入量",amounts),field("付款",pay),train);
+ }
+ el("enterprise-visit-close").addEventListener("click",close);
+ return {renderBuild,renderVisit,makeRemodelForm,open,close};
+}
