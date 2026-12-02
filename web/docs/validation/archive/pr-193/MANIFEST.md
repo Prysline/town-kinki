@@ -18,6 +18,6 @@ Excluded candidate/other path: `web/public/app.js` (modified)
 
 Excluded candidate/other path: `web/public/modules/recycle-view.js` (added)
 
-Excluded candidate/other path: `web/tests/browser-viewport-smoke.test.mjs` (modified)
+- `web/tests/browser-viewport-smoke.test.mjs` — `edd891b10fa43865712392afd153753cb747bbbb` (modified) — V-specific common-test change; archive only
 
 Excluded candidate/other path: `web/tests/home-ui.test.mjs` (modified)

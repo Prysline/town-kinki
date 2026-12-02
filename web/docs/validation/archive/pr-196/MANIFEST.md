@@ -18,8 +18,8 @@ Excluded candidate/other path: `web/public/app.js` (modified)
 
 Excluded candidate/other path: `web/public/modules/gift-view.js` (added)
 
-Excluded candidate/other path: `web/tests/browser-viewport-smoke.test.mjs` (modified)
+- `web/tests/browser-viewport-smoke.test.mjs` — `121172b7f92037b0deec02cf2ed7f550c8ac9606` (modified) — V-specific common-test change; archive only
 
-Excluded candidate/other path: `web/tests/event-gift-ui-translation.test.mjs` (modified)
+- `web/tests/event-gift-ui-translation.test.mjs` — `a1f34e2750eb6494a899ddf6fa4e4b8aa789018d` (modified) — V-specific common-test change; archive only
 
-Excluded candidate/other path: `web/tests/home-ui.test.mjs` (modified)
+- `web/tests/home-ui.test.mjs` — `d81d30e3daebe1b8c6181b25cdc3eb23ce88881f` (modified) — V-specific common-test change; archive only
