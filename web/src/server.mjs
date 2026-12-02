@@ -50,7 +50,7 @@ import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVe
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
-import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate} from "./gift-shop.mjs";
+import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate,listPhysicalCouponSaleOptions,sellReceivedCoupon} from "./gift-shop.mjs";
 import {initPrivateMailTables,initFamilyMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
@@ -525,6 +525,7 @@ function snapshot(user) {
     equipmentTransactions:updated?listEquipmentTransactions(db,user.id):[],
     giftShopAvailable,
     giftSources:updated?listGiftSources(db,user.id,now,familyCouponTemplate):[],
+    physicalCouponSaleOptions:updated?listPhysicalCouponSaleOptions(db,user.id,now,familyCouponTemplate):[],
     giftEvents:updated?listGiftEvents(db,user.id):[],
     giftMail:updated?listGiftMail(db,user.id):[],
     mailbox:updated?listMailbox(db,user.id):[],
@@ -911,6 +912,13 @@ async function handle(req, res) {
         result=useLegacyItem(db,user.id,data.sourceLine,data.requestId,gameNow());
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),itemUseResult:result});
+    }
+
+    if (path === "/api/inventory/coupon/sell") {
+      let result;
+      try {result=sellReceivedCoupon(db,user.id,{sourceLine:data.sourceLine,itemId:data.itemId,requestId:data.requestId,now:gameNow(),couponTemplate:familyCouponTemplate});}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,{...snapshot(user),physicalCouponSaleResult:result});
     }
 
     if (path === "/api/inventory/insurance/buy") {

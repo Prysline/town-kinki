@@ -9,7 +9,7 @@ import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
 import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
-  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction
+  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction,listPhysicalCouponSaleOptions,sellReceivedCoupon
 } from "../src/gift-shop.mjs";
 
 const original=decodeLegacyText(readFileSync(new URL("../../gifutoya.cgi",import.meta.url)));
@@ -544,6 +544,47 @@ test("原版一般寄券依指定份數：無券列容量拒絕、零券列合�
   assert.equal(merged.giftSourceLine,0);assert.equal(getCouponBalance(db,2),5);
   assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=1").get(),undefined);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,10);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+
+test("原版背包實體券直接出售：60秒、剩餘耐久、零元、本人券列清掃與原子回執",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const source=decodeLegacyText(readFileSync(new URL("../../basic.cgi",import.meta.url)));
+  assert.match(source,/\$uritobasi_kisei\s*=\s*60;/);
+  assert.match(source,/\$uritobasi_jyougen\s*=\s*100000000;/);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.exec("INSERT INTO character_coupons VALUES(1,5)");
+  const sent=sendGift(db,1,{giftCoupon:true,quantity:3,recipientName:"收件人",requestId:"physical_sale_send",now,couponTemplate});
+  const row=owned(db,2,sent.giftSourceLine);
+  db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(2,?,2,?)").run(row.source_line,now);
+  db.exec("INSERT INTO character_coupons VALUES(2,0),(3,0)");
+  const opts={sourceLine:row.source_line,itemId:row.id,requestId:"physical_sale_receipt",now:now+60000,couponTemplate};
+  assert.deepEqual(listPhysicalCouponSaleOptions(db,2,now+59999,couponTemplate),[{itemId:row.id,sourceLine:row.source_line,quantity:2,price:0,readyAt:now+60000,canSell:false}]);
+  assert.equal(listPhysicalCouponSaleOptions(db,2,now+60000,couponTemplate)[0].canSell,true);
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,now:now+59999}),/出售時間/);
+  assert.throws(()=>sellReceivedCoupon(db,3,opts),/本人/);
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,itemId:row.id+1}),/本人/);
+  db.exec("CREATE TRIGGER fail_physical_coupon_receipt BEFORE INSERT ON physical_coupon_sales BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>sellReceivedCoupon(db,2,opts),/fault/);
+  assert.ok(owned(db,2,row.source_line));
+  assert.equal(db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=2 AND source_line=?").get(row.source_line).remaining,2);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get());
+  db.exec("DROP TRIGGER fail_physical_coupon_receipt");
+  assert.deepEqual(sellReceivedCoupon(db,2,opts),{itemId:row.id,sourceLine:row.source_line,quantity:2,price:0,replayed:false});
+  assert.equal(owned(db,2,row.source_line),undefined);
+  assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get(),undefined);
+  assert.equal(db.prepare("SELECT 1 FROM legacy_item_usage WHERE user_id=2 AND source_line=?").get(row.source_line),undefined);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=3").get());
+  assert.equal(getCouponBalance(db,1),2);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  db.exec("INSERT INTO character_coupons VALUES(2,0)");
+  assert.equal(sellReceivedCoupon(db,2,opts).replayed,true);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get());
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,itemId:row.id+1}),/請求編號/);
+  assert.equal(listGiftMail(db,2).length,1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });

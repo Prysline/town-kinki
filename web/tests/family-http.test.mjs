@@ -383,5 +383,31 @@ test("一般寄券 HTTP：指定份數、收到實體券部分轉換、重啟回
   assert.equal(used.result.giftSources.some(x=>x.name==="クーポン"),false);
   assert.equal((await call(b,"inventory/legacy/use",use)).result.itemUseResult.replayed,true);
   assert.equal((await call(b,"gift/convert",{...conversion,quantity:1,requestId:"general_coupon_exhausted"})).status,400);
+  // Separate genuinely mailed physical coupon; controlled aging only (not a natural 60-second run).
+  const sentToThird=await call(a,"gift/send",{...send,quantity:1,recipientName:"寄券居民3",requestId:"physical_sale_http_send"});
+  assert.equal(sentToThird.status,200,JSON.stringify(sentToThird.result));
+  const preSale=await read(c),q=preSale.physicalCouponSaleOptions[0];
+  assert.equal(q.quantity,1);assert.equal(q.price,0);assert.equal(q.canSell,false);
+  const sale={itemId:q.itemId,sourceLine:q.sourceLine,requestId:"physical_sale_http_receipt"};
+  assert.equal((await call(c,"inventory/coupon/sell",sale)).status,400);
+  assert.equal((await call(b,"inventory/coupon/sell",sale)).status,400);
+  const controlled=new DatabaseSync(join(directory,"multi.sqlite"));
+  try{
+   const old=controlled.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE id=?").get(q.itemId);
+   const fields=JSON.parse(old.raw_fields_json),purchased=Math.floor(Date.now()/1000)-61;
+   fields[30]=String(purchased);
+   controlled.prepare("UPDATE legacy_inventory_items SET purchased_at=?,raw_fields_json=? WHERE id=?").run(purchased,JSON.stringify(fields),q.itemId);
+  }finally{controlled.close();}
+  const ready=await read(c);assert.equal(ready.physicalCouponSaleOptions[0].canSell,true);
+  const sold=await call(c,"inventory/coupon/sell",sale);assert.equal(sold.status,200,JSON.stringify(sold.result));
+  assert.equal(sold.result.physicalCouponSaleResult.price,0);
+  assert.equal(sold.result.physicalCouponSaleResult.quantity,1);
+  assert.equal(sold.result.couponBalance,0);
+  assert.equal(sold.result.character.money,preSale.character.money);
+  assert.deepEqual(sold.result.physicalCouponSaleOptions,[]);
+  assert.equal(sold.result.giftSources.some(x=>x.name==="クーポン"),false);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await call(c,"inventory/coupon/sell",sale)).result.physicalCouponSaleResult.replayed,true);
+  assert.equal((await read(b)).couponBalance,2);
  }finally{await srv.stop();}
 });

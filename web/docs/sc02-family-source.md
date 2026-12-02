@@ -110,3 +110,7 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 ### A-13.27a：公路候選繁中顯示修正
 - A-13.27 push run 46929425717 / job 143633529737：實際 checkout c7a70f87de1ce9f3e187bbfefc4aca825e369ffc；1061/1064，fail 3，cancelled/skipped/todo 0。三項失敗 #350、#515、#519 均為 index.html 新增玩家說明混入日文假名；A_V48_ROAD_ARRIVAL_CHROME 四欄均符合預期。僅修顯示文字，不改規則、原始識別或任何測試。
 - A-13.26 push 46929152366 / 143632513201 與 PR 46929278975 / 143632972078 原始 TAP 均 1062/1062，四種 SC02 Chrome marker 保留；PR checkout 714694a023595e4263931ae8cff56cc9e241e839，tree 24f61df0f49c93c39fc37e7af6a186a3fa12823a。
+
+
+### A-13.28：實體券背包直接出售（後端／HTTP 候選）
+原版 basic.cgi L4–7、item L2326–2333、item_do L2586–2605、L2609/L2624：購入60秒後，非寄送用禮品，剩餘耐久乘單價（已收實體券單價0），整列移除，並同次寫回清掃零券列。不是 recycle.cgi 的30分鐘／20萬元上限／回收貨架。僅開放原版33欄一致的本人 Web 已收實體券；不開放其他未核對物品。Web 以 itemId + sourceLine 綁定防止已刪列流水號重用，以獨立回執防重送。未達時間的直接 HTTP 拒絕且不清掃（原 CGI 的早賣訊息路徑仍待完整對照）。不修改現金、正券帳、寄件史或回收貨架；受控測試含60秒邊界、剩餘2份、交易故障、跨帳號、重啟及重送。新增 snapshot 唯讀 physicalCouponSaleOptions 與 POST /api/inventory/coupon/sell；背包真 Chrome 介面尚未串接，不列完整移植。

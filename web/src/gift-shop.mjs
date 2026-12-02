@@ -1,5 +1,5 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
-import { heldInventoryRows,inventoryLife,activeCouponGiftSlots } from "./inventory-life.mjs";
+import { heldInventoryRows,inventoryLife,activeCouponGiftSlots,clearExhaustedCouponRows } from "./inventory-life.mjs";
 import {getCouponBalance} from "./events.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
@@ -57,6 +57,10 @@ export function initGiftTables(db){
     "name TEXT NOT NULL,created_at INTEGER NOT NULL,",
     "UNIQUE(user_id,request_id));",
     "CREATE INDEX IF NOT EXISTS gift_events_user_idx ON gift_events(user_id,id);",
+    "CREATE TABLE IF NOT EXISTS physical_coupon_sales(",
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
+    "request_id TEXT NOT NULL,item_id INTEGER NOT NULL,source_line INTEGER NOT NULL,",
+    "quantity INTEGER NOT NULL CHECK(quantity>0),created_at INTEGER NOT NULL,UNIQUE(user_id,request_id));",
     "CREATE TABLE IF NOT EXISTS gift_mail_messages(",
     "id INTEGER PRIMARY KEY AUTOINCREMENT,",
     "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,",
@@ -98,7 +102,7 @@ function recordGiftMail(db,eventId,sender,recipient,itemName,quantity,message,no
 }
 function sourceRow(db,userId,sourceLine){
   return db.prepare([
-    "SELECT i.*,u.remaining AS used_remaining FROM legacy_inventory_items i",
+    "SELECT i.*,u.remaining AS used_remaining,u.last_used_at_ms AS used_at_ms FROM legacy_inventory_items i",
     "LEFT JOIN legacy_item_usage u ON u.user_id=i.user_id AND u.source_line=i.source_line",
     "WHERE i.user_id=? AND i.source_line=?"
   ].join(" ")).get(userId,sourceLine);
@@ -207,6 +211,54 @@ function isReceivedCoupon(row,template){
   return /^[1-9][0-9]*$/.test(f[21])&&Number.isSafeInteger(Number(f[21]))&&f[22]==="回"&&f[30]===String(row.purchased_at)&&f[31]==="0"&&
     typeof f[29]==="string"&&f[29].startsWith(String(template[29]??"").split("\t")[0]+"\t")&&f[29].endsWith("さんからの贈り物です。")&&
     f.every((v,i)=>[0,21,29,30,31].includes(i)||v===template[i]);
+}
+// basic.cgi::item_do, not recycle.cgi: original purchase wait 60 seconds,
+// whole remaining durability * unit price (received coupon = 0), no shop stock.
+function physicalCouponSaleQuote(row,template,now){
+  if(!isReceivedCoupon(row,template))return null;
+  const quantity=rest(row,now);
+  if(!Number.isSafeInteger(quantity)||quantity<=0||quantity>row.durability||
+     !Number.isSafeInteger(row.purchased_at)||row.purchased_at<=0)return null;
+  const last=row.used_at_ms??(row.last_used_at??0)*1000;
+  const readyAt=Math.max((row.purchased_at+60)*1000,Math.floor(last/1000)*1000);
+  if(!Number.isSafeInteger(last)||last<0||!Number.isSafeInteger(readyAt))return null;
+  return {itemId:row.id,sourceLine:row.source_line,quantity,price:0,readyAt,canSell:now>=readyAt};
+}
+export function listPhysicalCouponSaleOptions(db,userId,now,couponTemplate){
+  return db.prepare([
+    "SELECT i.*,u.remaining AS used_remaining,u.last_used_at_ms AS used_at_ms FROM legacy_inventory_items i",
+    "LEFT JOIN legacy_item_usage u ON u.user_id=i.user_id AND u.source_line=i.source_line",
+    "WHERE i.user_id=? AND i.original_id='__web_gift__' AND i.original_name='クーポン' ORDER BY i.source_line"
+  ].join(" ")).all(userId).flatMap(row=>{
+    const quote=physicalCouponSaleQuote(row,couponTemplate,now);
+    return quote?[quote]:[];
+  });
+}
+export function sellReceivedCoupon(db,userId,{sourceLine,itemId,requestId,now,couponTemplate}={}){
+  requireArgs(userId,requestId,now);
+  if(!Number.isSafeInteger(sourceLine)||sourceLine<1||!Number.isSafeInteger(itemId)||itemId<1)
+    throw Error("無效實體券識別");
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const previous=db.prepare("SELECT item_id,source_line,quantity FROM physical_coupon_sales WHERE user_id=? AND request_id=?").get(userId,requestId);
+    if(previous){
+      if(previous.item_id!==itemId||previous.source_line!==sourceLine)throw Error("實體券請求編號已用於其他物品");
+      db.exec("COMMIT");
+      return {itemId,sourceLine,quantity:previous.quantity,price:0,replayed:true};
+    }
+    if(!db.prepare("SELECT 1 FROM characters WHERE user_id=?").get(userId))throw Error("請先建立角色");
+    const row=sourceRow(db,userId,sourceLine);
+    const quote=physicalCouponSaleQuote(row,couponTemplate,now);
+    if(!quote||row.id!==itemId)throw Error("只能出售本人有效的已收實體優惠券");
+    if(!quote.canSell)throw Error("實體優惠券尚未達原版出售時間");
+    if(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=? AND id=?").run(userId,sourceLine,itemId).changes!==1)
+      throw Error("實體券已不存在");
+    clearExhaustedCouponRows(db,userId,now);
+    db.prepare("INSERT INTO physical_coupon_sales(user_id,request_id,item_id,source_line,quantity,created_at) VALUES(?,?,?,?,?,?)")
+      .run(userId,requestId,itemId,sourceLine,quote.quantity,now);
+    db.exec("COMMIT");
+    return {itemId,sourceLine,quantity:quote.quantity,price:0,replayed:false};
+  }catch(error){db.exec("ROLLBACK");throw error;}
 }
 export function convertToGift(db,userId,{
   sourceLine,quantity=0,requestId,now,hasBuilding,couponTemplate
