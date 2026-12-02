@@ -49,7 +49,8 @@ import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVe
 import {createRetailRoutes} from "./routes/retail.mjs";
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
-import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {createEquipmentRoutes} from "./routes/equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
 import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
 import {createMailboxRoutes} from "./routes/mailbox.mjs";
@@ -982,26 +983,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),bLeagueResult:result});
     }
     if (path === "/api/equipment/buy"||path === "/api/equipment/equip"||
-        path === "/api/equipment/sell"||path === "/api/equipment/forge") {
-      const now=gameNow();
-      const guards={now,requestId:data.requestId,hasBuilding:(symbol,townId)=>{
-        const map=publicTownMap(db,townId,false);
-        return map.configured&&map.cells.some(cell=>cell.key===symbol);
-      }};
-      let result;
-      try{
-        if(path === "/api/equipment/buy")
-          result=buyEquipment(db,user.id,equipmentCatalog,{...guards,sku:data.sku});
-        else if(path === "/api/equipment/equip")
-          result=equipEquipment(db,user.id,{...guards,itemId:data.itemId});
-        else if(path === "/api/equipment/sell")
-          result=sellEquipment(db,user.id,equipmentCatalog,{...guards,itemId:data.itemId});
-        else result=forgeEquipment(db,user.id,{
-          ...guards,itemId:data.itemId,powerUp:data.powerUp,usesUp:data.usesUp
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),equipmentResult:result});
-    }
+        path === "/api/equipment/sell"||path === "/api/equipment/forge") return handleEquipment(res,user,data,path);
     if(path === "/api/mail/send")return handleMailSend(res,user,data);
     if(path === "/api/mail/delete")return handleMailDelete(res,user,data);
     if(path === "/api/gift/convert"||path === "/api/gift/send"){
@@ -1264,6 +1246,7 @@ async function handle(req, res) {
 }
 
 const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME_TIMEZONE,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
