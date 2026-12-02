@@ -1,0 +1,21 @@
+name: V29 gift independent differential (validation only)
+on:
+  push:
+    branches: [validation/v29-gift-diff-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 2d53721a2b2c6333f2678904243516016d625313^{tree})" = "a5f041f0aff357f74a27945556befd19bc3f05f6"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor 2d53721a2b2c6333f2678904243516016d625313 HEAD
+          git worktree add --detach "$RUNNER_TEMP/v29-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v29-gift-diff.mjs "$RUNNER_TEMP/v29-base" "$GITHUB_WORKSPACE"
