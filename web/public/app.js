@@ -4680,8 +4680,8 @@ function render() {
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();
-  physicalCouponSaleUI.sync();
   updateTownTheme();
+  physicalCouponSaleUI.sync();
   text("mode", solo ? "單機模式" : "多人模式");
   const lobby=solo && Boolean(state.character) && soloAtHome;
   el("auth").hidden = solo || Boolean(state.user);

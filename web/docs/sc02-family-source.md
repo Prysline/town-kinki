@@ -118,3 +118,9 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 
 ### A-13.29：實體券直接出售背包 UI 候選
 獨立 physical-coupon-sale.js 介面接正式 quote/POST，使用伺服器遊戲時鐘倒數、繁中零元確認、本人 receipt scope 暫存原請求；回應遺失可重送，帳號切換丟棄晚到回應，不自行轉換券或建立回收商品。沿用既有一般寄券 Chrome 場景延伸實際背包點擊、受控取得時間、回應遺失與同請求重送、容量／金錢／有效券帳／信件不變。舊 Chrome marker 保留。自然60秒等待與獨立 V 驗證尚未執行。
+
+
+### A-13.30：時鐘色系與實體券同步順序修正（候選）
+- A13.28 Push 46930311030/job143636785778 原始1065/1065；A13.29 Push 46930472808/job143637411820 原始1064/1065、fail1、cancelled/skipped/todo0，not ok1021 time-theme.test.mjs:53。原 SC02_PHYSICAL_COUPON_SALE_CHROME 五欄為true，仍保留完整紅燈。
+- A13.29 render 在兩項伺服器時鐘賦值與 updateTownTheme 間插入 physicalCouponSaleUI.sync()。該同步會重建 DOM 並呼叫 tick，依 browserGameNow 倒數；正常路徑已有新時鐘，但其例外可能阻斷當次色系更新。恢復原時鐘賦值→色系更新→實體券同步，保留所有原斷言、原版 top.pl 色系、倒數及每秒 tick。新增 VM 執行實際 app 時鐘/渲染及 interval 前段的受控接線測試（隔離其他 UI、出售 adapter spy），驗單機快轉、多人時鐘、跨時段及出售 DOM 故障後色系已更新；不是完整瀏覽器測試。原真 Chrome 出售測試不改。尚待本批實際 CI。
+- 正式基線開工實查 d735158ed7f9a378b8d406c5f084428dbd753323 / fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4，較使用者保存點更新；尚未合成 M 正式模組。僅寫 A 分支，不合併、不 force。
