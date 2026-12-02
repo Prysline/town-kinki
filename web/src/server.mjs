@@ -9,7 +9,7 @@ import {
   createCharacterData, recoverEnergy, jobEligibility, selectJob, performWork,
   maxBodyEnergy, maxBrainEnergy
 } from "./engine.mjs";
-import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability, performTraining } from "./training.mjs";
+import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability } from "./training.mjs";
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import { trainDestinations, travelByTrain } from "./transport.mjs";
@@ -51,7 +51,8 @@ import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesa
   from "./wholesale.mjs";
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,
   buyPlayerStore,listPlayerShopSales} from "./player-store.mjs";
-import { listValidClassroomCreditCards, requireClassroomCreditCard } from "./legacy-credit.mjs";
+import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
+import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import { initBankTables, settleBankInterest, bankOperation, bankOverview, bankLedger, recordBankEntry, transferToPlayer, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, borrowBankLoan, payoffBankLoan, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
@@ -636,6 +637,8 @@ function safeFile(res, dir, requestPath, prefix) {
   res.end(readFileSync(target));
 }
 
+const trainingRoutes=createTrainingRoutes({db,trainingByKey,GAME_TIMEZONE,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
+
 async function handle(req, res) {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -1215,36 +1218,7 @@ async function handle(req, res) {
     }
 
     if (path === "/api/train") {
-      const lesson=trainingByKey.get(data.key);
-      if(!lesson)throw new HttpError(404,"找不到訓練課程");
-      const payment=data.payment??"cash";
-      if(!["cash","credit"].includes(payment))
-        throw new HttpError(400,"此課程不支援指定付款方式");
-      const now=gameNow();
-      const today=calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try{
-        if(payment==="credit"){
-          // 在任何銀行異動前先驗證本人原版卡片、購買日與剩餘有效天數。
-          requireClassroomCreditCard(db,user.id,data.sourceLine,now);
-          // 與現有銀行交易一致，先就舊餘額完成當天利息結算。
-          settleBankInterest(db,user.id,today,now);
-        }
-        result=mutateCharacter(user.id,old=>{
-          if(payment==="credit")requireClassroomCreditCard(db,user.id,data.sourceLine,now);
-          const trained=performTraining(old,lesson,now,today,payment);
-          if(payment==="credit")
-            // 帳簿和角色餘額一起在 mutateCharacter 的 SQLite 交易內寫入。
-            recordBankEntry(db,user.id,"ordinary",
-              ({school:"學校",gym:"健身房",classroom:"教室"})[lesson.type]+"信用付款（受講料）",
-              lesson.price,0,trained.character.bank,now);
-          return trained;
-        },()=>refreshBankTaxSnapshot(db,user.id,today));
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),trainingResult:{
-        name:result.lesson,gained:result.gained,paid:result.paid,
-        weightLoss:result.weightLoss,payment:result.payment
-      }});
+      return trainingRoutes.handleTrain(res,user,data);
     }
 
     if (path === "/api/bank" || path === "/api/bank/term") {
