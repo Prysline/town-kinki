@@ -105,3 +105,8 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 ### A-13.27 — V48/V51 三項公路缺陷修復（候選）
 - 依凍結 town_lib.pl L613–632 自転車五項門檻 3/3/5/5/5（不是3/3/5/3/3），保留既有 RNG 呼叫、來源 guard 與一般車扣耐久。town_maker.cgi L281 明確排除ギフト：選中合法禮品類車事故仍保留事故旗標/迷路改道，durabilityAfter=null、不寫 usage、不扣耐久；同名多列原版第一匹配與 Web 明確選車適配不在此批改變。UI 顯示區分有無扣耐久、歷史不重算。
 - V48 到站時 render 在 busy=true 執行；原 finally 清旗標後 countdown 只更新按鈕。將兩個 select disabled 狀態同步納入 countdown，保留 pending/busy 限制，無刷新恢復。既有自行車測試更新錯誤原版門檻及期望（增加腿力斷言），另添真 SQLite 合法購車兩個差分測試；既有券獎車 Chrome 延伸至抵達、兩選單復原、再次出發。未改 V/M 分支及其測試。CI 待證，交 V 重驗原嚴格斷言。
+
+
+### A-13.27a：公路候選繁中顯示修正
+- A-13.27 push run 46929425717 / job 143633529737：實際 checkout c7a70f87de1ce9f3e187bbfefc4aca825e369ffc；1061/1064，fail 3，cancelled/skipped/todo 0。三項失敗 #350、#515、#519 均為 index.html 新增玩家說明混入日文假名；A_V48_ROAD_ARRIVAL_CHROME 四欄均符合預期。僅修顯示文字，不改規則、原始識別或任何測試。
+- A-13.26 push 46929152366 / 143632513201 與 PR 46929278975 / 143632972078 原始 TAP 均 1062/1062，四種 SC02 Chrome marker 保留；PR checkout 714694a023595e4263931ae8cff56cc9e241e839，tree 24f61df0f49c93c39fc37e7af6a186a3fa12823a。
