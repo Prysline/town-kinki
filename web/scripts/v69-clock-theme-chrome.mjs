@@ -293,7 +293,7 @@ test("V69 solo player fast-forward changes actual theme using server zone", {tim
     assert.equal(before.gameTimeOffsetMs,0);
     assert.ok(before.gameTimeMs>=taipei(6,40)&&before.gameTimeMs<taipei(7));
     await assertPhase(chrome,"night");
-    await until(chrome,"document.querySelector('#solo-time-panel button[data-advance=30m]')?.disabled===false","合法快轉按鈕");
+    await until(chrome,"document.querySelector('#solo-time-panel button[data-advance=\"30m\"]')?.disabled===false","合法快轉按鈕");
     await click(chrome,'#solo-time-panel button[data-advance="30m"]');
     await until(chrome,"document.documentElement.dataset.townTime==='morning'","單機快轉即時色系");
     const after=await getState(chrome);
