@@ -300,6 +300,15 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
         cell+" 真正地圖點擊應聚焦可操作的設施");
       assert.equal(result?.paneOpen,true,
         cell+" 的所屬設施分頁應開啟");
+      if(cell==="D8"){
+        await until(chrome,"document.querySelector('#crafting-recipes')?.children.length===12","合成屋十二原始配方");
+        const actual=await evaluate(chrome,"(async()=>{const j=await(await fetch('/api/state')).json();const recipes=j.crafting.recipes;return {available:j.crafting.available,keys:[...document.querySelector('#crafting-select').options].map(o=>o.value),expected:recipes.map(r=>r.key),disabled:[...document.querySelector('#crafting-select').options].map(o=>o.disabled),expectedDisabled:recipes.map(r=>r.maxBatches===0),submitDisabled:document.querySelector('#crafting-submit').disabled,expectedSubmitDisabled:!recipes.some(r=>r.maxBatches>0),history:document.querySelector('#crafting-history').textContent}})()");
+        assert.equal(actual.available,true);
+        assert.deepEqual(actual.keys,actual.expected);
+        assert.deepEqual(actual.disabled,actual.expectedDisabled);
+        assert.equal(actual.submitDisabled,actual.expectedSubmitDisabled);
+        assert.match(actual.history,/尚無合成紀錄/);
+      }
     }
     await click(chrome,"#facility-tab-bank");
     await fill(chrome,'#bank-form [name="amount"]',"100");
