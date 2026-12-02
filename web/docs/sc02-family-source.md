@@ -95,3 +95,8 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 ### A-13.25 — A-13.24 原始紅燈契約補核（候選）
 - A-13.24 PR 46696616425/job 142818271467、Push 46696593959/job 142818198188 實際 TAP 均 1060/1061，fail=1、cancelled/skipped/todo=0；PR checkout db3d2a2448457b6842eba7e4784b02804f89963c tree 9712de98762e9cea490d3f1056cf103acafb7018 等同候選。唯一失敗 home-ui.test.mjs:621 舊快捷鍵單行斷言；四個既有 SC02 Chrome markers 均出現（含 SC02_COUPON_EMPTY_ROW_CHROME）。本批保留舊選頁語義並新增明確清掃、tab click/keyboard、passive view 不清掃斷言；不改 runtime、不刪測試。待本批雙 CI。
 - 凍結 basic.cgi::item_do L2395–2415、L2581–2625：符合選中品項且非ギフト的列先排除已耗盡且冷卻過期；使用成功記使用時間、回制耐久減1；賣出依購入限制、日/回剩餘耐久、冷卻與上限；全列清掃 L2609 使用嚴格 < $now_time，並於 L2624 寫回。未選品項、冷卻/體力等 error 提前終止；僅因購入時間不足的賣出不是 error，不能把所有拒絕一概等同。下一切片須實讀 runtime 的普通使用/賣出交易與原版 prezento 欄位；不得塞入 snapshot 或把實體クーポン當有效券帳。
+
+
+### A-13.26 — item_do 成功使用清掃與實體券一般使用（候選）
+- basic.cgi L2411–2415 排除ギフト；L2574–2583 記使用時間及回制減1；L2609、L2624 全列清掃寫回。dat_dir/prezento.cgi L2 クーポン 33 欄為回制、間隔0、能力/價格/熱量/耗能0；command.pl 受贈轉ギフト商品，單價0，非有效券帳。現有 useLegacyItem 已可按普通回制使用，不添加券兌換效果。新增成功 useLegacyItem 同一 SQLite 交易清掃本人零券帳，拒絕/重送不清掃，保持原始實體列與使用歷史、正餘額及他人資料。舊隔離 fixtures 無券表時不產生新權威。
+- 新單元測試以 DELETE trigger 故障驗證完整回滾；HTTP 擴充真的收到實體券後普通使用、已耗盡不能轉換、正券帳仍2、費用不變、跨帳號、重啟及重送。受控空列為 fixture；非真人，CI 尚待證。普通背包直接賣出與 recycle.cgi 回收貨架是不同原版入口，未把回收路由當 item_do 賣出或新增貨架副作用，仍待核對。

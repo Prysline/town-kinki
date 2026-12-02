@@ -305,6 +305,25 @@ test("SC-02 HTTP received physical coupon -> paid gift conversion -> original co
   assert.equal(afterOpen.giftSources.find(x=>x.name==="クーポン").quantity,1);
   assert.equal(afterOpen.couponRedemptions.filter(x=>x.originalName==="福引券").length,1);
   assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭1",1]]);
+  // Controlled empty ledger beside a genuinely received physical coupon.
+  const empty=new DatabaseSync(join(directory,"multi.sqlite"));try{
+   empty.prepare("INSERT INTO character_coupons SELECT user_id,0 FROM characters WHERE name IN ('券家庭2','券家庭3')").run();
+  }finally{empty.close();}
+  const physical=afterOpen.giftSources.find(x=>x.name==="クーポン");
+  const use={sourceLine:physical.sourceLine,requestId:"coupon_physical_use"};
+  assert.equal((await call(c,"inventory/legacy/use",use)).status,400);
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭1",1],["券家庭2",0],["券家庭3",0]]);
+  const used=await call(b,"inventory/legacy/use",use);
+  assert.equal(used.status,200,JSON.stringify(used.result));
+  assert.equal(used.result.itemUseResult.replayed,false);
+  assert.equal(used.result.couponBalance,0);
+  assert.equal(used.result.character.money,afterOpen.character.money);
+  assert.equal(used.result.giftSources.some(x=>x.name==="クーポン"),false);
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭1",1],["券家庭3",0]]);
+  assert.equal((await call(b,"gift/convert",{sourceLine:physical.sourceLine,quantity:1,requestId:"coupon_used_convert"})).status,400);
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+  assert.equal((await call(b,"inventory/legacy/use",use)).result.itemUseResult.replayed,true);
+  assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭1",1],["券家庭3",0]]);
  }finally{await srv.stop();}
 });
 
@@ -355,5 +374,14 @@ test("一般寄券 HTTP：指定份數、收到實體券部分轉換、重啟回
   assert.equal(final.mailbox.filter(x=>x.giftName==="クーポン").length,1);
   const third=await read(c);assert.equal(third.couponBalance,0);
   assert.equal(third.giftSources.some(x=>x.name==="クーポン"),false);
+  // Ordinary use after partial conversion consumes only the physical remainder.
+  const use={sourceLine:row.sourceLine,requestId:"general_coupon_use_left"};
+  const used=await call(b,"inventory/legacy/use",use);
+  assert.equal(used.status,200,JSON.stringify(used.result));
+  assert.equal(used.result.couponBalance,2);
+  assert.equal(used.result.character.money,final.character.money);
+  assert.equal(used.result.giftSources.some(x=>x.name==="クーポン"),false);
+  assert.equal((await call(b,"inventory/legacy/use",use)).result.itemUseResult.replayed,true);
+  assert.equal((await call(b,"gift/convert",{...conversion,quantity:1,requestId:"general_coupon_exhausted"})).status,400);
  }finally{await srv.stop();}
 });
