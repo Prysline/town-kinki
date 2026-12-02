@@ -1,0 +1,21 @@
+name: V28 equipment independent differential (validation only)
+on:
+  push:
+    branches: [validation/v28-equipment-diff-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse dba0d5f48297147cc59dd5f2221201bf5cd5c56b^{tree})" = "af0f00256e40b7262c3b09d6fc9d4358c6e7644f"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor dba0d5f48297147cc59dd5f2221201bf5cd5c56b HEAD
+          git worktree add --detach "$RUNNER_TEMP/v28-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v28-equipment-diff.mjs "$RUNNER_TEMP/v28-base" "$GITHUB_WORKSPACE"
