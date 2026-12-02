@@ -1796,3 +1796,46 @@ test("Chrome M1：多人禮品店真轉換寄送、雙方信件與三視埠",{
     assert.equal(received.giftEvents.length,0);
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+
+test("Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻",{timeout:90000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-dining-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"!document.querySelector('#create')?.hidden","建角");
+    await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"食堂模組居民");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
+    await click(chrome,"#solo-starter-create");await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
+    await click(chrome,"#facility-tab-dining");await until(chrome,"!document.querySelector('#facility-pane-dining').hidden","食堂分頁");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const selectMenu=async menu=>{
+      await evaluate(chrome,"(()=>{const e=document.querySelector('#meal-menu');e.value="+JSON.stringify(menu)+";e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    };
+    const rows=()=>evaluate(chrome,"Array.from(document.querySelectorAll('#meal-list .training-tile'),e=>({name:e.querySelector('strong').textContent,text:e.textContent,disabled:e.querySelector('button').disabled}))");
+    const before=await get();assert.equal(before.mealCooldownMs,0);
+    for(const menu of ["main","second"]){
+      await selectMenu(menu);const actual=await rows(),expected=before.meals.filter(m=>m.menu===menu);
+      assert.ok(expected.length>0&&expected.length<=30);assert.deepEqual(actual.map(x=>x.name),expected.map(x=>x.name));
+      assert.deepEqual(actual.map(x=>x.disabled),expected.map(x=>Boolean(x.reason)));
+      for(let i=0;i<expected.length;i++)assert.ok(actual[i].text.includes("剩餘 "+expected[i].stock+" 份"));
+    }
+    const menu="main";await selectMenu(menu);const options=before.meals.filter(m=>m.menu===menu);
+    const index=options.findIndex(m=>!m.reason&&m.stock>2);assert.ok(index>=0,"合法可用餐點");const meal=options[index];
+    await click(chrome,"#meal-list .training-tile:nth-child("+(index+1)+") button");
+    await until(chrome,"document.querySelector('#result-dialog-message').textContent.includes('已享用')&&document.querySelector('#meal-status').textContent.includes('距離下次用餐')","用餐收據及冷卻");
+    const after=await get();assert.equal(after.character.money,before.character.money-meal.price);
+    assert.equal(after.character.weight,Math.round((before.character.weight+meal.calories/1000)*100)/100);
+    assert.equal(after.meals.find(x=>x.key===meal.key).stock,meal.stock-1);assert.ok(after.mealCooldownMs>0&&after.mealCooldownMs<=3600000);
+    for(const m of ["main","second"]){await selectMenu(m);assert.ok((await rows()).every(x=>x.disabled));}
+    const receipt=await evaluate(chrome,"document.querySelector('#result-dialog-message').textContent");assert.ok(receipt.includes(meal.name));
+    await dismiss(chrome);await selectMenu("main");const stable=await rows();
+    for(const width of [768,375]){await viewport(chrome,width,width===375?812:1024);assert.deepEqual(await rows(),stable);}
+    await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","重載");
+    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+    await until(chrome,"!document.querySelector('#game')?.hidden","重載主畫面");await click(chrome,"#facility-tab-dining");await selectMenu("main");
+    const restored=await get();assert.equal(restored.character.money,after.character.money);assert.equal(restored.character.weight,after.character.weight);assert.equal(restored.meals.find(x=>x.key===meal.key).stock,meal.stock-1);assert.ok(restored.mealCooldownMs>0);assert.ok((await rows()).every(x=>x.disabled));
+    console.log("UI_DINING "+JSON.stringify({menus:2,widths:[1440,768,375],stock:true,cooldown:true,reload:true,human:false}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});

@@ -16,10 +16,13 @@ const jobScript=readFileSync(new URL("../public/modules/jobs.js",import.meta.url
 test("原版兩間食堂每日菜單與共用庫存呈現完整且售完時不可下單",()=>{
   assert.match(html,/id="meal-menu-day"/);
   assert.match(html,/兩間食堂各每日抽選最多 30 道/);
-  assert.match(script,/state\.mealMenuDay/);
-  assert.match(script,/meal\.stock/);
-  assert.match(script,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
-  assert.match(script,/button\.disabled=Boolean\(meal\.reason\)/);
+  const diningView=readFileSync(new URL("../public/modules/dining-view.js",import.meta.url),"utf8");
+  assert.match(script,/createDiningView\(\{getState:\(\)=>state,el,text,money,labels,action\}\)/);
+  assert.match(script,/renderDiningMenu\(\);/);
+  assert.match(diningView,/state\.mealMenuDay/);
+  assert.match(diningView,/meal\.stock/);
+  assert.match(diningView,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
+  assert.match(diningView,/button\.disabled=Boolean\(meal\.reason\)/);
 });
 test("三棟訓練建築各一份付款選單：本人卡片、餘額及來源行號",()=>{
   assert.match(html,/原版信用卡/);
