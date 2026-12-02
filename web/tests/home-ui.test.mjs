@@ -283,9 +283,14 @@ test("原版「リサイ」回收商店真實地圖入口、二手貨架與本�
       "recycle-sellable","recycle-history"])
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 recycle\.cgi/);
-  assert.match(script,/function renderRecycle\(\)/);
-  assert.match(script,/state\.recycleListings/);
-  assert.match(script,/state\.recycleSellable/);
+  const recycleView=readFileSync(new URL("../public/modules/recycle-view.js",import.meta.url),"utf8");
+  assert.match(recycleView,/function renderRecycle\(\)/);
+  assert.match(script,/createRecycleView\(\{getState:\(\)=>state,el,text,money,submitRecycleAction\}\)/);
+  assert.match(recycleView,/submitRecycleAction\("buy",\{/);
+  assert.match(recycleView,/submitRecycleAction\("sell",\{/);
+  assert.match(recycleView,/state\.recycleHistory/);
+  assert.match(recycleView,/state\.recycleListings/);
+  assert.match(recycleView,/state\.recycleSellable/);
   assert.match(script,/api\("recycle\/"\+action,body\)/);
   assert.match(script,/if\(cell\.key==="リサイ"\)renderRecycle\(\)/);
 });
