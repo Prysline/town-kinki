@@ -37,6 +37,7 @@ const groups=[
 ];
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
 const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
+const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("共用入口保留所有已確認品項、花卉、日用品與遊戲名稱對照",()=>{
   const unique=new Map();
@@ -78,7 +79,7 @@ test("app.js 僅載入共用入口，且所有交易仍使用來源 SKU 和原�
   assert.match(retailView,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
-  assert.match(app,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
+  assert.match(equipmentView,/const duplicate=owned\.some\(x=>x\.name===item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);
 });
 

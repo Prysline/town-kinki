@@ -1653,3 +1653,67 @@ test("Chrome M1：回收商店合法購入後冷卻、真出售買回、本人�
     assert.equal(await evaluate(chrome,"document.querySelectorAll('#recycle-market .training-tile').length"),0);
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("Chrome M1：裝備屋原價購入、鍛造、出售與換裝真實 UI",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-equipment-view-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"!document.querySelector('#create')?.hidden","裝備屋測試建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"裝備模組驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const tile=symbol=>evaluate(chrome,"(async()=>{const r=await fetch('/api/map/tile',{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify({row:0,column:0,symbol}))+"});return {status:r.status,body:await r.json()}})()");
+    const initial=await get();assert.equal(initial.equipmentAvailable,false);
+    const placed=await tile("装備屋");assert.equal(placed.status,200);
+    const index=placed.body.equipmentGoods.findIndex(x=>x.name==="HBの鉛筆");
+    assert.ok(index>=0);const pencil=placed.body.equipmentGoods[index];assert.equal(pencil.price,50);
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A1：\"]'))","裝備屋地圖");
+    await click(chrome,'.map-cell[aria-label^="A1："]');
+    await until(chrome,"document.querySelector('#facility-pane-shops')?.hidden===false&&document.querySelectorAll('#equipment-goods .training-tile').length===27","裝備屋實際貨架");
+    const goodsButton="#equipment-goods .training-tile:nth-child("+(index+1)+") button";
+    const start=await get();
+    await evaluate(chrome,"window.confirm=()=>true");await click(chrome,goodsButton);
+    await until(chrome,"document.querySelectorAll('#equipment-inventory .training-tile').length===1","原價購入裝備");
+    let state=await get();assert.equal(state.character.money,start.character.money-50);
+    let owned=state.equipmentItems[0];assert.equal(owned.status,"stored");
+    assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(goodsButton)+").disabled"),true);
+    const holder="#equipment-inventory .training-tile";
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#equipment-inventory select[aria-label$=\"鍛造使用次數\"]');e.value='1';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    assert.match(await evaluate(chrome,"document.querySelector('#equipment-inventory').textContent"),/鍛造費 1,000 元/);
+    await click(chrome,holder+" .filters:last-child button");
+    await until(chrome,"document.querySelector('#equipment-history li')?.textContent.includes('鍛造')","真鍛造");
+    let forged=await get();assert.equal(forged.character.money,state.character.money-1000);
+    assert.equal(forged.equipmentItems[0].uses,owned.uses+1);
+    assert.equal(forged.equipmentItems[0].power,owned.power);
+    await click(chrome,holder+" button.secondary");
+    await until(chrome,"document.querySelector('#equipment-history li')?.textContent.includes('出售')","真出售");
+    let sold=await get();assert.equal(sold.equipmentItems.length,0);
+    assert.equal(sold.character.money,forged.character.money+Math.floor(pencil.price*owned.level/10));
+    await click(chrome,goodsButton);
+    await until(chrome,"document.querySelectorAll('#equipment-inventory .training-tile').length===1","合法再次購入");
+    await click(chrome,holder+" button");
+    await until(chrome,"document.querySelector('#equipment-history li')?.textContent.includes('換裝')","真換裝");
+    const worn=await get();assert.equal(worn.equipmentItems[0].status,"equipped");
+    assert.equal(await evaluate(chrome,"document.querySelector('#equipment-inventory button.secondary')===null"),true);
+    const receipts=await evaluate(chrome,"Array.from(document.querySelectorAll('#equipment-history li'),x=>x.textContent)");
+    assert.equal(receipts.length,5);
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#equipment-history li'),x=>x.textContent)"),receipts);
+    }
+    const removed=await tile("空地");assert.equal(removed.status,200);
+    await chrome.send("Page.reload");
+    await until(chrome,"!document.querySelector('#game')?.hidden&&document.querySelector('#equipment-status')?.textContent.includes('沒有裝備商店')","移除建築仍保留本人裝備");
+    assert.match(await evaluate(chrome,"document.querySelector('#equipment-inventory').textContent"),/已裝備/);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#equipment-inventory button').length"),0);
+    assert.deepEqual(await evaluate(chrome,"Array.from(document.querySelectorAll('#equipment-history li'),x=>x.textContent)"),receipts);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
