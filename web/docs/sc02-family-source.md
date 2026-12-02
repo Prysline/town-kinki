@@ -90,3 +90,8 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 ### A-13.24 — 零券帳列的原版背包開啟觸發
 - `coupon.cgi::coupon_do` 扣至零保留列；`basic.cgi::item` L2222 依最後使用日與間隔排除耗盡列，L2366–2371 寫回本人持有物；`dat_dir/prezento.cgi` 第 2 行クーポン為回制、間隔 0、使用日時空白。因此 Web 有效券帳只在明確開啟背包時清除本人 quantity=0 列，不在 GET state、render、新聞、兌換或回執重送隱性清除。不刪歷史匯入券、實體券或兌換回執。新增 POST inventory/open，認證本人、建角、既有溫泉限制；回應只含 removed，不用回應更新狀態。這是原版持有物整理行為對 Web 的最小觸發對應，不是額外經濟規則。
 - HTTP 補證扣至零後 GET／重啟／回執保留、他人無法清除、明確本人開啟後刪除、正餘額保留、下次收券回到實體券分支。Chrome 實際點背包並核對 SQLite 列移除；候選 CI 尚待原始日誌。原版 item_do 的其他清掃、實體券一般使用/賣出仍待獨立來源核對。
+
+
+### A-13.25 — A-13.24 原始紅燈契約補核（候選）
+- A-13.24 PR 46696616425/job 142818271467、Push 46696593959/job 142818198188 實際 TAP 均 1060/1061，fail=1、cancelled/skipped/todo=0；PR checkout db3d2a2448457b6842eba7e4784b02804f89963c tree 9712de98762e9cea490d3f1056cf103acafb7018 等同候選。唯一失敗 home-ui.test.mjs:621 舊快捷鍵單行斷言；四個既有 SC02 Chrome markers 均出現（含 SC02_COUPON_EMPTY_ROW_CHROME）。本批保留舊選頁語義並新增明確清掃、tab click/keyboard、passive view 不清掃斷言；不改 runtime、不刪測試。待本批雙 CI。
+- 凍結 basic.cgi::item_do L2395–2415、L2581–2625：符合選中品項且非ギフト的列先排除已耗盡且冷卻過期；使用成功記使用時間、回制耐久減1；賣出依購入限制、日/回剩餘耐久、冷卻與上限；全列清掃 L2609 使用嚴格 < $now_time，並於 L2624 寫回。未選品項、冷卻/體力等 error 提前終止；僅因購入時間不足的賣出不是 error，不能把所有拒絕一概等同。下一切片須實讀 runtime 的普通使用/賣出交易與原版 prezento 欄位；不得塞入 snapshot 或把實體クーポン當有效券帳。
