@@ -1,3 +1,4 @@
+import {createCraftingRoutes} from "../src/routes/crafting.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -230,5 +231,34 @@ test("角色刪除後合成交易與本人材料隨外鍵清理，其他玩家�
     assert.equal(db.prepare("SELECT COUNT(*) n FROM crafting_transactions").get().n,0);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,0);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,1);
+  }finally{db.close();}
+});
+
+// Real SQLite; response and snapshot are controlled adapters, not a live HTTP test.
+test("M2 crafting handler preserves debit, replay, rejection and snapshot order",()=>{
+  const db=setup();
+  try{
+    const fridge=seed(db,"冷蔵庫",2),coffee=seed(db,"コーヒー",2);
+    const recipe=recipes.find(r=>r.name==="アイスコーヒー");
+    let snapshots=0;
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog:recipes,gameNow:()=>now,
+      snapshot:user=>{assert.equal(user.id,1);snapshots++;return {remaining:remaining(db,coffee)};},
+      sendJson:(res,status,value)=>({status,value}),HttpError});
+    const data={recipeKey:recipe.key,quantity:1,requestId:"m2_craft_route_0001"};
+    const made=handleCraftingMake(null,{id:1},data);
+    assert.equal(made.status,200);
+    assert.equal(made.value.remaining,1);
+    assert.equal(remaining(db,fridge),1);
+    assert.equal(made.value.craftingResult.fee,0);
+    assert.equal(made.value.craftingResult.addedDurability,1);
+    assert.equal(handleCraftingMake(null,{id:1},data).value.craftingResult.replayed,true);
+    assert.equal(remaining(db,coffee),1);
+    assert.equal(remaining(db,fridge),1);
+    assert.throws(()=>handleCraftingMake(null,{id:1},{...data,quantity:2,requestId:"m2_craft_route_0002"}),e=>e.status===400);
+    assert.equal(snapshots,2);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM crafting_transactions").get().n,1);
+    assert.equal(remaining(db,coffee),1);
+    assert.equal(remaining(db,fridge),1);
   }finally{db.close();}
 });

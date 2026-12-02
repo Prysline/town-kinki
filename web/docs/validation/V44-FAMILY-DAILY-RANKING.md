@@ -1,0 +1,2 @@
+# V44
+Pinned A 69730895c4f626a1f6cae378bd037281490985c5 / 2b7af068a8efaa8d06690dad36df98412763115d. Source town_lib.pl L1892–1923 child remittance floor((salary*age+total*10)/4). Clock controlled across actual dates, original job salary, temporary child/wallet/map, actual enterprise construction, real transfer, ledger failure trigger, transaction rollback and passive receiver isolation, next-day settlement. Ranking actual profile and consent, old receipt at later time, failure rollback, restart. Controlled only; no human acceptance, no runtime changes. CI pending.

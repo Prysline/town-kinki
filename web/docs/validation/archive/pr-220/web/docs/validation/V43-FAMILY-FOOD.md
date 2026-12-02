@@ -1,0 +1,2 @@
+# V43
+Pinned A 69730895c4f626a1f6cae378bd037281490985c5, tree 2b7af068a8efaa8d06690dad36df98412763115d. Controlled child, wallet, town map, time, RNG and optional source-catalog stock fixture. Actual HTTP purchase/feeding/replay/reacquisition, SQLite receipt fault and archive/restart. Formula uses documented server-age adaptation (original write path uninitialized now_time), not literal historical runtime parity. Not natural conception, random retail rotation or human acceptance. No runtime changes. CI pending.

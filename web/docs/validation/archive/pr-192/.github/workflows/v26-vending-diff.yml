@@ -1,0 +1,21 @@
+name: V26 vending independent differential (validation only)
+on:
+  push:
+    branches: [validation/v26-vending-diff-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 17c61e431f166912dd95c2911490ab1145288231^{tree})" = "fd94d655767e37c92320ae5843c2299c9a888c05"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor 17c61e431f166912dd95c2911490ab1145288231 HEAD
+          git worktree add --detach "$RUNNER_TEMP/v26-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v26-vending-diff.mjs "$RUNNER_TEMP/v26-base" "$GITHUB_WORKSPACE"
