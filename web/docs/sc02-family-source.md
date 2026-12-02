@@ -128,3 +128,9 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 
 ### A-13.31：以最新正式基線建立 A+M 整合候選
 正式 d735158ed7f9a378b8d406c5f084428dbd753323 / fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4，#250 V01–V66 歷史驗證證據收錄，Push46950934311/job143711629122 原始1009/1009、fail/cancelled/skipped/todo0。以共同祖先 c18f56e8df68f3c8998c1ba7733500026e34424b 全樹 blob 三方比對，四個不同內容的共同檔案逐區段合成，其他檔案沿原 blob SHA 保留；server 合併 mailbox route adapter 與 A 家庭初始化、實體券匯入；browser 兩窗末尾新增測試全部保留；app/home-ui 非重疊差分合成。原版、公路三修、M 新模組及原測試不得回退。此為 A 分支合成候選，不是正式 PR 合併、不是已驗收；需原始完整 CI 及 V64 重新驗證。A13.30 原始 CI 尚待取得。
+
+### A-13.32：實體券來源身分再用補證（候選）
+- A13.30 Push46951837155/job143715028228 原始1066/1066，fail/cancelled/skipped/todo0，checkout 2f7f04b935d9e02058519da2bd45d2aad0c1da3d / tree9bd618433da99c74e9720b1a8f4de92017e43339，舊色系斷言、新 VM 接線及 SC02_PHYSICAL_COUPON_SALE_CHROME 均通過。
+- A13.31 4cbd29dd98a31c4710cef92a2852ebc1ce5ab0ce / aa079871c32869beb949971b246faa8283421cb5 已推送，#165 重新查得 mergeable=true、仍 Draft。CI 尚待證。
+- 實查 legacy-inventory.mjs 的 id AUTOINCREMENT、gift-shop.mjs 的 nextLine 依現存 max+1，刪除最高列後可再用 source_line；legacy-item-use.mjs 使用餘量 FK ON DELETE CASCADE，使用歷史獨立。追加受控真 SQLite／正式核心寄券→出售→再次寄券，實際 source_line 再用但 itemId 不同；舊身分新 request 拒絕，舊 receipt 重送不碰新物，舊 request 偷換 itemId 拒絕，另售新物保留正有效券帳、第三者、現金、雙筆信史及回執。無 runtime 修改，既有 rollback／重啟／Chrome 測試保持。待實際 CI。
+- basic.cgi L2588–2590 的購入不足60秒只追加訊息，L2609–2624 仍寫回清掃；L2598 的使用冷卻則 error。Web 現有直接非法早賣 HTTP 拒絕且不清掃，仍是明記適配差異；本批未改拒絕契約或擅自擴張副作用。kekkon.cgi L769–775/L1574–1579 的可選禮品皆來自ギフト物品列，不據此推論 K 點附件權威；另查原版實際入口。

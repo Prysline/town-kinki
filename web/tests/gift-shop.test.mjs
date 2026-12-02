@@ -588,3 +588,39 @@ test("原版背包實體券直接出售：60秒、剩餘耐久、零元、本人
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
  }finally{db.close();}
 });
+
+test("實體券出售：流水號再用不誤售新物品、舊回執重送及正券帳保留",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.exec("INSERT INTO character_coupons VALUES(1,5)");
+  const send=(quantity,requestId,at)=>sendGift(db,1,{giftCoupon:true,quantity,recipientName:"收件人",requestId,now:at,couponTemplate});
+  const first=send(3,"physical_reuse_send_1",now);
+  const row=owned(db,2,first.giftSourceLine);
+  const old={sourceLine:row.source_line,itemId:row.id,requestId:"physical_reuse_sale_1",now:now+60000,couponTemplate};
+  assert.equal(sellReceivedCoupon(db,2,old).quantity,3);
+  assert.equal(owned(db,2,row.source_line),undefined);
+  const second=send(2,"physical_reuse_send_2",now+61000);
+  const next=owned(db,2,second.giftSourceLine);
+  assert.equal(next.source_line,row.source_line,"實際重用已刪除的物品流水號");
+  assert.notEqual(next.id,row.id,"正式 AUTOINCREMENT 身分不得重用");
+  assert.equal(next.durability,2);
+  // After receiving the physical row, a controlled positive active ledger coexists.
+  db.exec("INSERT INTO character_coupons VALUES(2,4),(3,7)");
+  const later=now+121000;
+  assert.throws(()=>sellReceivedCoupon(db,2,{...old,now:later,requestId:"physical_reuse_stale"}),/本人/);
+  assert.deepEqual(sellReceivedCoupon(db,2,{...old,now:later}),{itemId:row.id,sourceLine:row.source_line,quantity:3,price:0,replayed:true});
+  assert.throws(()=>sellReceivedCoupon(db,2,{...old,now:later,itemId:next.id}),/請求編號/);
+  assert.equal(owned(db,2,row.source_line).id,next.id);
+  assert.equal(getCouponBalance(db,2),4);
+  assert.equal(sellReceivedCoupon(db,2,{sourceLine:next.source_line,itemId:next.id,requestId:"physical_reuse_sale_2",now:later,couponTemplate}).quantity,2);
+  assert.equal(owned(db,2,next.source_line),undefined);
+  assert.equal(getCouponBalance(db,2),4);
+  assert.equal(getCouponBalance(db,3),7);
+  assert.equal(getCouponBalance(db,1),0);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  assert.equal(listGiftMail(db,2).length,2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM physical_coupon_sales WHERE user_id=2").get().n,2);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
