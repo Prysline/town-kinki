@@ -87,7 +87,8 @@ test("新基底玩家靜態介面沒有假名，大阪阿姨／B聯賽提示已�
   assert.ok(html.includes("大阪阿姨挑戰"));
   assert.ok(html.includes("阿姨的力量"));
   assert.ok(app.includes("所在城鎮沒有「B 聯賽」建築"));
-  assert.ok(app.includes("目前城鎮沒有裝備商店。"));
+  const equipmentView=read("../public/modules/equipment-view.js");
+  assert.ok(equipmentView.includes("目前城鎮沒有裝備商店。"));
   assert.ok(app.includes('!battle.reward.granted?"背包已滿，未取得 "+displayRetailItemName(battle.reward.name)'));
   assert.ok(app.includes('const category=el("wholesale-category")'),
     "原始商店分類仍由同一判定流程處理");

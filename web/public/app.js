@@ -7,9 +7,16 @@ import { displayBattleMonsterName } from "./battle-item-translations.js";
 import { displayOriginalItemComment } from "./item-comment-translations.js";
 import { displayEventDescription,displayGiftErrorMessage } from "./event-gift-display-translations.js";import { shouldShowCompactEnergy } from "./energy-visibility.js";
 import { townTimePhase } from "./time-theme.js";
+import { createJobsUI } from "./modules/jobs.js";
 import { groupedStatLines } from "./shop-effects.js";
 import { displayEquipmentName,displayVendingName,displayKnownItemName,displayEquipmentCategory,displayKnownItemCategory } from "./item-translations.js";
 import { itemCooldownRemaining,itemCooldownText,itemRemainingDurability,formatItemCountdown } from "./item-cooldown.js";
+import { createArcadeDiceUI } from "./modules/arcade-dice.js";
+import { createRetailView } from "./modules/retail-view.js";
+import { createVendingView } from "./modules/vending-view.js";
+import { createRecycleView } from "./modules/recycle-view.js";
+import { createEquipmentView } from "./modules/equipment-view.js";
+import { createGiftView } from "./modules/gift-view.js";
 const el = id => document.getElementById(id);
 let state = null;
 let requestedLegacyIconUrl = null;
@@ -1359,125 +1366,7 @@ function renderTowns() {
   }
 }
 
-// 原版 basic.cgi::job_change 有 17 個能力欄，但只列出實際大於 0 的需求。
-// 不顯示無門檻的能力或「不限」欄位；應徵資格仍在伺服器判定。
-const JOB_REQUIREMENT_KEYS = Object.freeze([
-  "kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu",
-  "looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku",
-  "love","unique","etti"
-]);
-function jobRequirementsPanel(job) {
-  const details=document.createElement("details");
-  details.className="job-requirements";
-  details.dataset.jobKey=job.key;
-  const demanded=JOB_REQUIREMENT_KEYS.filter(key=>Number(job.requirements?.[key]??0)>0);
-  const summary=document.createElement("summary");
-  summary.textContent=demanded.length?
-    "職業條件｜能力已達 "+demanded.filter(key=>
-      Number(state.character.stats[key]??0)>=Number(job.requirements[key])).length+
-    "/"+demanded.length+" 項（展開比較目前／要求）":"檢視職業條件與待遇";
-  details.append(summary);
-
-  const other=document.createElement("div");
-  other.className="job-condition-grid";
-  const status=[];
-  if(job.bmiMin||job.bmiMax){
-    const bmi=(job.bmiMin||"不限")+"～"+(job.bmiMax||"不限");
-    const current=state.physique?.bmi;
-    status.push(["BMI","目前 "+(Number.isFinite(current)?current:"未取得")+"／要求 "+bmi,
-      (job.bmiMin&&current<job.bmiMin)||
-      (job.bmiMax&&current>job.bmiMax)]);
-  }
-  if(job.minHeight>0)
-    status.push(["身高","目前 "+state.character.height+" cm／要求 "+
-      job.minHeight+" cm 以上",state.character.height<job.minHeight]);
-  if(job.gender)
-    status.push(["性別",job.gender==="male"?"男":"女",
-      state.character.gender!==job.gender]);
-  if(job.previousJob)
-    status.push(["前置精通",displayJobName(job.previousJob,state.jobs),
-      state.character.masteredJob!==job.previousJob]);
-  for(const [label,required,missing] of status){
-    const row=document.createElement("div");
-    row.className="job-condition"+(missing?" job-condition-missing":"");
-    row.textContent=label+"："+required;
-    other.append(row);
-  }
-  if(status.length)details.append(other);
-
-  const finance=document.createElement("p");
-  finance.className="small job-finance";
-  finance.textContent="每次基礎薪資 "+money(job.salary)+
-    " · 每 "+job.payEvery+" 次工作發薪 · 升級獎金倍率 ×"+
-    job.bonusRate+" · 升薪倍率 ×"+job.raiseRate+
-    " · 身體消耗 "+job.bodyCost+" · 頭腦消耗 "+job.brainCost;
-
-  if(demanded.length){
-    const requirements=document.createElement("div");
-    requirements.className="job-condition-grid job-stats-grid";
-    for(const key of demanded){
-      const current=Number(state.character.stats[key]??0);
-      const required=Number(job.requirements[key]);
-      const row=document.createElement("div");
-      const met=current>=required;
-      row.className="job-condition "+(met?"job-condition-met":"job-condition-missing");
-      row.textContent=labels[key]+"｜目前 "+current+" ／ 要求 "+required+
-        "｜"+(met?"已達標":"還差 "+(required-current));
-      requirements.append(row);
-    }
-    details.append(requirements);
-  }
-  details.append(finance);
-  return details;
-}
-function renderJobs() {
-  if (!state?.character) return;
-  el("salary-payment").value=state.character.salaryPayment==="bank"?"bank":"cash";
-  const target = el("jobs");
-  const search = el("job-search").value.trim().toLocaleLowerCase("zh-TW");
-  const availableOnly = el("job-filter").value === "available";
-  const expanded=new Set([...target.querySelectorAll("details[open][data-job-key]")]
-    .map(element=>element.dataset.jobKey));
-  const filtered = state.jobs.filter(job =>
-    (!availableOnly || !job.reason) && job.name.toLocaleLowerCase("zh-TW").includes(search)
-  );
-  text("job-count", "顯示：" + filtered.length + " / " + state.jobs.length);
-  target.replaceChildren();
-  for (const job of filtered) {
-    const row = document.createElement("div");
-    row.className = "job" + (job.key === state.character.jobId ? " active" : "");
-    const meta = document.createElement("div");
-    meta.className="job-main";
-    const title = document.createElement("span");
-    const desc = document.createElement("small");
-    // 原版 basic.cgi 的職業名稱後會顯示 (階級 - 1) 顆 *；這不是玩家目前的職業等級。
-    const rankStars=job.rank>1?"*".repeat(job.rank-1):"";
-    title.textContent = job.name + rankStars + (job.translated ? "" : "（未翻譯）");
-    const eligibility=document.createElement("small");
-    eligibility.className="job-eligibility"+(job.reason?" locked":"");
-    eligibility.textContent=job.key===state.character.jobId?"目前任職中":
-      job.reason?(job.previousJob&&job.reason.startsWith("需先精通")?
-        "尚未解鎖："+displayGameError(job.reason,state.jobs):"目前未達就職條件："+displayGameError(job.reason,state.jobs)):"可應徵";
-    desc.textContent = "薪資 " + money(job.salary) + "／每 " + job.payEvery +
-      " 次工作 · 體力 " + job.bodyCost + " · 頭腦 " + job.brainCost;
-    const requirements=jobRequirementsPanel(job);
-    requirements.open=expanded.has(job.key);
-    meta.append(title,eligibility,desc,requirements);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = job.key === state.character.jobId ? "任職中" : "應徵";
-    button.disabled = Boolean(job.reason) || job.key === state.character.jobId;
-    button.addEventListener("click", () => action("job", { key:job.key }, "已選擇職業：" + job.name));
-    row.append(meta, button);
-    target.append(row);
-  }
-  if (!filtered.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = "沒有符合條件的職業。";
-    target.append(empty);
-  }
-}
+const {renderJobs}=createJobsUI({getState:()=>state,el,text,money,labels,action});
 function renderInsurance() {
   const item=state?.insurance;
   if (!item||!state.character) return;
@@ -2927,35 +2816,10 @@ el("street-fight-play").onclick=async()=>{
   finally{streetFightBusy=false;updateStreetFightCountdown();}
 };
 
-let pendingArcadeDice=null;
-let arcadeDiceSubmitting=false;
-async function submitArcadeDice(guess,stake){
-  if(arcadeDiceSubmitting)return;
-  if(!window.confirm("確認下注 "+money(stake)+"，猜兩顆骰子總和是"+
-      (guess==="even"?"偶數":"奇數")+"嗎？猜中增加下注額，猜錯扣除同額。"))return;
-  const key=guess+":"+stake;
-  if(!pendingArcadeDice||pendingArcadeDice.key!==key)
-    pendingArcadeDice={key,requestId:crypto.randomUUID()};
-  arcadeDiceSubmitting=true;
-  el("arcade-dice-submit").disabled=true;
-  try{
-    state=await api("arcade/dice/play",{
-      guess,stake,requestId:pendingArcadeDice.requestId
-    });
-    const result=state.arcadeDiceResult;
-    pendingArcadeDice=null;
-    render();
-    notify(result.replayed?
-      "這局骰子遊戲已結算，不會重複扣款或領獎。":
-      "骰子結果："+result.dieOne+" ＋ "+result.dieTwo+" ＝ "+result.total+
-      "（"+(result.total%2===0?"偶數":"奇數")+"）。"+
-      (result.won?"猜中了，獲得 ":"猜錯了，扣除 ")+money(result.stake)+"。");
-  }catch(error){notify(error.message,true);}
-  finally{
-    arcadeDiceSubmitting=false;
-    if(state?.character)renderArcadeDice();
-  }
-}
+const {renderArcadeDice}=createArcadeDiceUI({
+  getState:()=>state,replaceState:next=>{state=next;},
+  api,render,notify,el,text,money,browserGameNow
+});
 let osakaPending=null,osakaBusy=false,osakaOwner=null;
 async function submitOsaka(mode){
   if(osakaBusy)return;
@@ -3031,65 +2895,6 @@ setInterval(()=>{
     button.title=cooling?"大阪挑戰間隔尚未結束":"";
   }
 },250);
-function renderArcadeDice(){
-  if(!state?.character)return;
-  const info=state.arcadeDice??{};
-  const available=info.available===true;
-  const remain=Math.max(0,(info.readyAt??0)-browserGameNow());
-  text("arcade-dice-status",!available?
-    "目前城鎮沒有遊樂中心；可使用單機地圖編輯器放置。":
-    remain>0?"骰子遊戲冷卻中，還需 "+Math.ceil(remain/1000)+" 秒（單機可快轉遊戲時間）。":
-      "遊樂中心已開放，現在可以擲骰。");
-  const stake=el("arcade-dice-stake"),previous=stake.value;
-  stake.replaceChildren();
-  for(const amount of info.rates??[]){
-    const option=document.createElement("option");
-    option.value=String(amount);
-    option.textContent=money(amount);
-    stake.append(option);
-  }
-  if((info.rates??[]).some(x=>String(x)===previous))stake.value=previous;
-  const guess=el("arcade-dice-guess"),submit=el("arcade-dice-submit");
-  function update(){
-    const amount=Number(stake.value);
-    const valid=(info.rates??[]).includes(amount);
-    const affordable=valid&&amount<=state.character.money;
-    text("arcade-dice-quote",!valid?"請選擇原版下注額。":
-      "下注 "+money(amount)+"｜猜中增加 "+money(amount)+"，猜錯扣除同額"+
-      (!affordable?"｜現金不足":""));
-    submit.disabled=arcadeDiceSubmitting||!available||remain>0||!affordable;
-  }
-  stake.onchange=update;guess.onchange=update;
-  submit.onclick=()=>{
-    const value=guess.value,amount=Number(stake.value);
-    if((value==="odd"||value==="even")&&(info.rates??[]).includes(amount)&&
-       available&&remain<=0&&amount<=state.character.money)
-      submitArcadeDice(value,amount);
-  };
-  update();
-  const history=el("arcade-dice-history");history.replaceChildren();
-  const rounds=info.history??[];
-  const newest=rounds[0];
-  text("arcade-dice-result",newest?
-    "最近一次："+newest.dieOne+" ＋ "+newest.dieTwo+" ＝ "+newest.total+
-    "，"+(newest.won?"獲勝 +":"失敗 −")+money(newest.stake):"尚無擲骰紀錄。");
-  if(!rounds.length){
-    const empty=document.createElement("p");empty.className="small";
-    empty.textContent="尚未進行骰子遊戲。";history.append(empty);
-  }else{
-    const list=document.createElement("ol");list.className="health-event-list";
-    for(const round of rounds){
-      const li=document.createElement("li");
-      li.textContent=new Date(round.playedAt).toLocaleString("zh-TW")+
-        "｜猜"+(round.guess==="even"?"偶數":"奇數")+
-        "｜"+round.dieOne+" + "+round.dieTwo+" = "+round.total+
-        "｜"+(round.won?"獲勝 +":"失敗 −")+money(round.stake);
-      list.append(li);
-    }
-    history.append(list);
-  }
-}
-
 let pendingFishingAction=null;
 async function submitFishingAction(actionName,payload,description){
   if(!window.confirm(description))return;
@@ -3284,48 +3089,7 @@ function renderCrafting(){
   }
 }
 
-function renderRetail(){
-  if(!state?.character)return;
-  const choices=state.retailAvailable??[];
-  const select=el("retail-shop-select");
-  for(const option of select.options)option.disabled=!choices.includes(option.value);
-  if(!choices.includes(select.value))select.value=choices[0]??"depart1";
-  const shop=select.value;
-  const search=el("retail-search").value.trim().toLocaleLowerCase("zh-TW");
-  const goods=(state.retailGoods??[]).filter(item=>item.shop===shop&&
-    (item.name.toLocaleLowerCase("zh-TW").includes(search)||
-     displayRetailItemName(item.name).toLocaleLowerCase("zh-TW").includes(search)||
-     item.category.toLocaleLowerCase("zh-TW").includes(search)||
-     displayRetailItemCategory(item.category).toLocaleLowerCase("zh-TW").includes(search)));
-  text("retail-status",!choices.length?
-    "目前城鎮沒有已配置的百貨店。請先在地圖中找到百貨店，單機模式可配置原版建築代碼。" :
-    !choices.includes(shop)?"這間百貨店不在目前城鎮。" :
-    (state.retailDay??"今日")+"｜符合搜尋的商品 "+goods.length+
-    " 種。請先選擇商品再統一結帳；每筆可買 1～5 件，一般持有上限 25 格、購入禮品 10 格。");
-  renderShopTable(el("retail-items"),goods,{
-    shopName:shop,
-    onPurchase:submitRetailPurchase,
-    emptyText:choices.length?"目前沒有符合條件的上架商品。":"尚無可進入的百貨店。"
-  });
-  const receipts=el("retail-purchases");
-  receipts.replaceChildren();
-  const list=document.createElement("ol");list.className="health-event-list";
-  for(const purchase of (state.retailPurchases??[]).filter(x=>x.shop!=="vending")){
-    const line=document.createElement("li");
-    line.textContent=new Date(purchase.createdAt).toLocaleString("zh-TW")+
-      "｜"+(purchase.shop==="depart2"?"百貨二":"百貨一")+"｜"+displayRetailItemName(purchase.name)+
-      " ×"+purchase.quantity+"｜"+(purchase.payment==="bank"?"信用卡／普通存款":"現金")+
-      "支付 "+money(purchase.paid)+
-      (purchase.merged?"｜已合併耐久":"")+
-      "｜目前對應持有物耐久 "+(purchase.remaining??"?")+(purchase.unit??"");
-    list.append(line);
-  }
-  if(!list.childElementCount){
-    const empty=document.createElement("p");empty.className="small";
-    empty.textContent="尚無百貨店購物紀錄。";
-    receipts.append(empty);
-  }else receipts.append(list);
-}
+const {renderRetail}=createRetailView({getState:()=>state,el,text,money,renderShopTable,submitRetailPurchase});
 
 
 let pendingVendingPurchase=null;
@@ -3353,41 +3117,7 @@ async function submitVendingPurchase(item,quantity,payment,cardSourceLine){
       (result.merged?"；同品耐久已合併。":"；物品已入庫。"));
   }catch(error){notify(error.message,true);}
 }
-function renderVending(){
-  if(!state?.character)return;
-  const available=state.vendingAvailable===true;
-  const goods=available?(state.vendingGoods??[]):[];
-  text("vending-status",!available?
-    "所在城鎮沒有原版自動販賣機。請在地圖中找到「自販機」，單機模式可先配置該建築。" :
-    "本期貨架："+(state.vendingPeriod??"尚未初始化")+
-    "（當地中午 12 點刷新）｜"+goods.length+
-    " 種飲料，均為自販機原始標價，不乘三。所有玩家共用庫存。");
-  renderShopTable(el("vending-items"),goods,{
-    shopName:"自動販賣機",
-    onPurchase:submitVendingPurchase,
-    emptyText:available?"本期沒有可售飲料。":"請先進入城鎮中的自動販賣機。"
-  });
-  const history=el("vending-purchases");
-  history.replaceChildren();
-  const list=document.createElement("ol");
-  list.className="health-event-list";
-  for(const entry of (state.retailPurchases??[]).filter(x=>x.shop==="vending")){
-    const line=document.createElement("li");
-    line.textContent=new Date(entry.createdAt).toLocaleString("zh-TW")+
-      "｜"+displayVendingName(entry.name)+" ×"+entry.quantity+"｜"+
-      (entry.payment==="bank"?"信用卡／普通存款":"現金")+"支付 "+money(entry.paid)+
-      (entry.merged?"｜已合併耐久":"")+
-      "｜目前對應持有物耐久 "+(entry.remaining??"?")+(entry.unit??"");
-    list.append(line);
-  }
-  if(list.childElementCount)history.append(list);
-  else{
-    const note=document.createElement("p");
-    note.className="small";
-    note.textContent="尚無自動販賣機購物紀錄。";
-    history.append(note);
-  }
-}
+const {renderVending}=createVendingView({getState:()=>state,el,text,money,renderShopTable,submitVendingPurchase});
 
 
 let pendingEquipmentAction=null;
@@ -3484,141 +3214,7 @@ function renderBLeague(){
   }else append(result,"p","尚無戰鬥紀錄。");
   for(const item of arena?.history??[])append(history,"p",item.rank.toUpperCase()+" 級｜"+displayBattleMonsterName(item.name)+"｜"+names[item.outcome]+"｜"+money(item.moneyDelta)+"｜K 點 +"+item.kpointDelta);
 }
-function renderEquipment(){
-  if(!state?.character)return;
-  const available=state.equipmentAvailable===true;
-  text("equipment-status",available?
-    "目前城鎮裝備屋營業中｜獨立原價商品 "+(state.equipmentGoods??[]).length+
-    " 種；可購買、換裝、出售及按原版費用鍛造，B 聯賽中可實際參戰。" :
-    "目前城鎮沒有裝備商店。請在地圖中找到該建築，單機模式可先配置。");
-  const goodsTarget=el("equipment-goods");
-  goodsTarget.replaceChildren();
-  const owned=state.equipmentItems??[];
-  for(const item of state.equipmentGoods??[]){
-    const tile=document.createElement("div");tile.className="training-tile";
-    const heading=document.createElement("strong");
-    heading.textContent=displayEquipmentName(item.name)+"｜"+displayEquipmentCategory(item.category);
-    const note=document.createElement("p");note.className="small";
-    note.textContent="威力 "+item.power+"｜命中 "+item.accuracy+"%｜可使用 "+item.uses+
-      " 次｜售價 "+money(item.price);
-    const button=document.createElement("button");button.type="button";
-    const duplicate=owned.some(x=>x.name===item.name);
-    const affordable=state.character.money>item.price;
-    button.disabled=!available||duplicate||!affordable;
-    button.textContent=duplicate?"已持有／已裝備":!affordable?"現金不足":"購買並存入倉庫";
-    button.addEventListener("click",()=>submitEquipmentAction("buy",{
-      sku:item.sku,itemId:null,name:item.name,amount:-item.price
-    }));
-    tile.append(heading,note,button);
-    goodsTarget.append(tile);
-  }
-  if(!available){
-    const note=document.createElement("p");note.className="small";
-    note.textContent="此地沒有裝備屋，無法購買；已有的本人裝備清單仍可查看。";
-    goodsTarget.append(note);
-  }
-  const warehouse=el("equipment-inventory");
-  warehouse.replaceChildren();
-  for(const item of owned){
-    const tile=document.createElement("div");tile.className="training-tile";
-    const title=document.createElement("strong");
-    title.textContent=displayEquipmentName(item.name)+"｜"+displayEquipmentCategory(item.category)+"｜"+
-      (item.status==="equipped"?"已裝備":"倉庫");
-    const note=document.createElement("p");note.className="small";
-    note.textContent="威力 "+item.power+"｜命中 "+item.accuracy+"%｜剩餘使用 "+item.uses+
-      " 次｜等級 "+item.level+"｜經驗 "+item.experience;
-    tile.append(title,note);
-    if(item.status==="stored"&&available){
-      const buttons=document.createElement("div");buttons.className="filters";
-      const wear=document.createElement("button");
-      wear.type="button";wear.textContent="裝備";
-      wear.addEventListener("click",()=>submitEquipmentAction("equip",{
-        sku:"item-"+item.id,itemId:item.id,name:item.name,amount:0
-      }));
-      const sell=document.createElement("button");
-      sell.type="button";sell.className="secondary";sell.textContent="出售";
-      const price=(state.equipmentGoods??[]).find(x=>x.sku===item.sku)?.price;
-      const credit=Number.isSafeInteger(price)?Math.floor(price*item.level/10):null;
-      sell.disabled=credit===null;
-      sell.addEventListener("click",()=>submitEquipmentAction("sell",{
-        sku:"item-"+item.id,itemId:item.id,name:item.name,amount:credit
-      }));
-      buttons.append(wear,sell);tile.append(buttons);
-    }
-    if(available){
-      const forge=document.createElement("div");
-      forge.className="filters";
-      const choices=[0,1,3,5,10,15,25,50];
-      function selector(label){
-        const wrapper=document.createElement("label");
-        wrapper.textContent=label;
-        const input=document.createElement("select");
-        input.setAttribute("aria-label",displayEquipmentName(item.name)+"鍛造"+label);
-        for(const count of choices){
-          const option=document.createElement("option");
-          option.value=String(count);
-          option.textContent=count?"＋"+count:"不增加";
-          input.append(option);
-        }
-        wrapper.append(input);
-        forge.append(wrapper);
-        return input;
-      }
-      const power=selector("威力");
-      const uses=selector("使用次數");
-      const quote=document.createElement("p");
-      quote.className="small";
-      const button=document.createElement("button");
-      button.type="button";
-      const update=()=>{
-        const p=Number(power.value),u=Number(uses.value);
-        const cost=p*10000+u*1000;
-        const tooHigh=item.power+p>1000000||item.uses+u>1000000;
-        quote.textContent="鍛造費 "+money(cost)+
-          (cost>state.character.money?"｜現金不足":tooHigh?"｜超過安全屬性上限":"");
-        button.disabled=(!p&&!u)||cost>state.character.money||tooHigh;
-        button.textContent="鍛造";
-      };
-      power.addEventListener("change",update);
-      uses.addEventListener("change",update);
-      button.addEventListener("click",()=>{
-        const powerUp=Number(power.value),usesUp=Number(uses.value);
-        submitEquipmentAction("forge",{
-          sku:"item-"+item.id+"-power-"+powerUp+"-uses-"+usesUp,
-          itemId:item.id,name:item.name,powerUp,usesUp,
-          amount:-(powerUp*10000+usesUp*1000)
-        });
-      });
-      update();
-      forge.append(quote,button);
-      tile.append(forge);
-    }
-    warehouse.append(tile);
-  }
-  if(!owned.length){
-    const note=document.createElement("p");note.className="small";
-    note.textContent="本人尚無從 Web 裝備屋購入的裝備；原版 7 欄倉庫舊檔尚未匯入此處。";
-    warehouse.append(note);
-  }
-  const history=el("equipment-history");
-  history.replaceChildren();
-  const list=document.createElement("ol");list.className="health-event-list";
-  for(const tx of state.equipmentTransactions??[]){
-    const row=document.createElement("li");
-    const label={buy:"購買",equip:"換裝",sell:"出售",forge:"鍛造"}[tx.action]??tx.action;
-    row.textContent=new Date(tx.createdAt).toLocaleString("zh-TW")+"｜"+
-      label+"｜"+displayEquipmentName(tx.name)+"｜"+
-      (tx.amount<0?"現金支出 "+money(-tx.amount):
-       tx.amount>0?"現金收入 "+money(tx.amount):"無金額變動");
-    list.append(row);
-  }
-  if(list.childElementCount)history.append(list);
-  else{
-    const note=document.createElement("p");note.className="small";
-    note.textContent="尚無裝備交易紀錄。";
-    history.append(note);
-  }
-}
+const {renderEquipment}=createEquipmentView({getState:()=>state,el,text,money,submitEquipmentAction});
 
 
 let pendingGiftAction=null;
@@ -3648,103 +3244,7 @@ async function submitGiftAction(action,{sourceLine,quantity,recipientName,name,m
       "已將「"+displayRetailItemName(result.name)+"」×"+quantity+" 送給「"+recipientName+"」。");
   }catch(error){notify(displayGiftErrorMessage(error.message),true);}
 }
-function renderGiftShop(){
-  if(!state?.character)return;
-  const available=state.giftShopAvailable===true;
-  text("gift-status",available?
-    "目前城鎮設有禮品店，轉換每次現金 50,000 元；本人未寄送禮品及收件方收到的禮品各有 10 格限制。":
-    "所在城鎮沒有禮品店；不能在此轉換物品，但已持有的禮品仍可寄送給其他角色。");
-  const target=el("gift-sources");
-  target.replaceChildren();
-  for(const item of state.giftSources??[]){
-    const tile=document.createElement("div");
-    tile.className="training-tile";
-    const heading=document.createElement("strong");
-    heading.textContent=displayRetailItemName(item.name)+"｜"+displayRetailItemCategory(item.category);
-    const detail=document.createElement("p");
-    detail.className="small";
-    detail.textContent="剩餘 "+item.quantity+item.unit+"｜物品來源 #"+item.sourceLine;
-    tile.append(heading,detail);
-    if(item.canConvert&&available){
-      const label=document.createElement("label");
-      label.textContent="轉換耐久（輸入 0 表示全部）";
-      const qty=document.createElement("input");
-      qty.type="number";qty.min="0";qty.max=String(item.quantity);
-      qty.step="1";qty.value="0";
-      label.append(qty);
-      const button=document.createElement("button");
-      button.type="button";
-      button.textContent="支付 50,000 元轉換為禮品";
-      button.disabled=state.character.money<50000;
-      button.addEventListener("click",()=>{
-        const count=Number(qty.value);
-        if(!Number.isSafeInteger(count)||count<0||count>item.quantity){
-          notify("轉換數量需為 0 或不超過剩餘耐久的正整數",true);return;
-        }
-        submitGiftAction("convert",{
-          sourceLine:item.sourceLine,quantity:count,name:item.name
-        });
-      });
-      tile.append(label,button);
-    }
-    if(item.canSend){
-      const label=document.createElement("label");
-      label.textContent="收件人角色名稱";
-      const person=document.createElement("input");
-      person.type="text";person.maxLength=40;person.placeholder="輸入對方完整角色名稱";
-      label.append(person);
-      const quantityLabel=document.createElement("label");
-      quantityLabel.textContent="寄送份數";
-      const qty=document.createElement("input");
-      qty.type="number";qty.min="1";qty.max=String(item.quantity);
-      qty.step="1";qty.value="1";
-      quantityLabel.append(qty);
-      const messageLabel=document.createElement("label");
-      messageLabel.textContent="隨禮附上的站內信內容（必填）";
-      const message=document.createElement("textarea");
-      message.rows=2;message.maxLength=1000;
-      message.placeholder="寫給收件人的訊息（最多 1,000 字）";
-      message.value="送給你的禮物";
-      messageLabel.append(message);
-      const button=document.createElement("button");
-      button.type="button";button.textContent="寄禮並寄送雙方站內信";
-      button.addEventListener("click",()=>{
-        const count=Number(qty.value);
-        const to=person.value.trim();
-        if(!to||!Number.isSafeInteger(count)||count<1||count>item.quantity||
-           !message.value.trim()||message.value.length>1000){
-          notify("請填寫收件人、有效份數及 1～1,000 字的信件內容",true);return;
-        }
-        submitGiftAction("send",{sourceLine:item.sourceLine,
-          quantity:count,recipientName:to,name:item.name,message:message.value.trim()});
-      });
-      tile.append(label,quantityLabel,messageLabel,button);
-    }
-    target.append(tile);
-  }
-  if(!target.childElementCount){
-    const note=document.createElement("p");note.className="small";
-    note.textContent="尚無可安全轉換或寄送的本人 Web 物品；原版匯入的 33 欄封存不會直接改寫。";
-    target.append(note);
-  }
-  const history=el("gift-events");
-  history.replaceChildren();
-  const list=document.createElement("ol");list.className="health-event-list";
-  for(const event of state.giftEvents??[]){
-    const line=document.createElement("li");
-    line.textContent=new Date(event.createdAt).toLocaleString("zh-TW")+"｜"+
-      (event.action==="convert"?"轉換禮品":"寄送給 "+(event.recipientName??"收件人"))+
-      "｜"+displayRetailItemName(event.name)+" ×"+(event.quantity||"全部")+
-      (event.fee?"｜手續費 "+money(event.fee):"");
-    list.append(line);
-  }
-  if(list.childElementCount)history.append(list);
-  else{
-    const note=document.createElement("p");note.className="small";
-    note.textContent="尚無禮品轉換與寄送紀錄。";
-    history.append(note);
-  }
-}
+const {renderGiftShop}=createGiftView({getState:()=>state,el,text,money,notify,submitGiftAction});
 
 let pendingMailAction=null;
 async function submitPrivateMail(recipientName,message){
@@ -3829,75 +3329,7 @@ async function submitRecycleAction(action,{sourceLine,listingId,name,price}){
       money(Math.abs(result.amount))+"。");
   }catch(error){notify(error.message,true);}
 }
-function renderRecycle(){
-  if(!state?.character)return;
-  const available=state.recycleAvailable===true;
-  text("recycle-status",available?
-    "目前城鎮設有回收商店｜貨架最多 50 筆、上架 7 天；所有玩家共用。":
-    "目前城鎮沒有回收商店，只能查看本人已持有物品，不可買賣回收品。");
-  const market=el("recycle-market");
-  market.replaceChildren();
-  for(const item of state.recycleListings??[]){
-    const tile=document.createElement("div");tile.className="training-tile";
-    const title=document.createElement("strong");
-    title.textContent=displayRetailItemName(item.name)+"｜"+displayRetailItemCategory(item.category);
-    const note=document.createElement("p");note.className="small";
-    note.textContent="耐久 "+item.quantity+item.unit+"｜二手售價 "+money(item.price);
-    const button=document.createElement("button");button.type="button";
-    button.disabled=state.character.money<item.price;
-    button.textContent=button.disabled?"現金不足":"購買二手品";
-    button.addEventListener("click",()=>submitRecycleAction("buy",{
-      listingId:item.id,name:item.name,price:item.price
-    }));
-    tile.append(title,note,button);
-    market.append(tile);
-  }
-  if(!market.childElementCount){
-    const empty=document.createElement("p");empty.className="small";
-    empty.textContent=available?"目前無人上架未過期的二手物品。":"所在城鎮沒有回收商店。";
-    market.append(empty);
-  }
-  const sellable=el("recycle-sellable");
-  sellable.replaceChildren();
-  for(const item of state.recycleSellable??[]){
-    const tile=document.createElement("div");tile.className="training-tile";
-    const title=document.createElement("strong");
-    title.textContent=displayRetailItemName(item.name)+"｜"+displayRetailItemCategory(item.category);
-    const note=document.createElement("p");note.className="small";
-    note.textContent="剩餘 "+item.quantity+item.unit+"｜預估回收款 "+money(item.payout);
-    const button=document.createElement("button");button.type="button";
-    const wait=Math.max(0,item.readyAt-(state.gameTimeMs??0));
-    button.disabled=!available||!item.canSell;
-    button.textContent=!available?"本城無回收商店":
-      wait>0?"等待 "+Math.ceil(wait/60000)+" 分鐘":"出售整件";
-    button.addEventListener("click",()=>submitRecycleAction("sell",{
-      sourceLine:item.sourceLine,name:item.name,price:item.payout
-    }));
-    tile.append(title,note,button);
-    sellable.append(tile);
-  }
-  if(!sellable.childElementCount){
-    const note=document.createElement("p");note.className="small";
-    note.textContent="目前沒有可安全出售的本人 Web 物品，原版匯入檔保持唯讀。";
-    sellable.append(note);
-  }
-  const history=el("recycle-history");
-  history.replaceChildren();
-  const list=document.createElement("ol");list.className="health-event-list";
-  for(const entry of state.recycleHistory??[]){
-    const line=document.createElement("li");
-    line.textContent=new Date(entry.createdAt).toLocaleString("zh-TW")+"｜"+
-      (entry.action==="sell"?"出售":"購買")+"｜"+displayRetailItemName(entry.name)+"｜"+
-      (entry.amount>=0?"現金收入 ":"現金支出 ")+money(Math.abs(entry.amount));
-    list.append(line);
-  }
-  if(list.childElementCount)history.append(list);
-  else{
-    const note=document.createElement("p");note.className="small";
-    note.textContent="尚無回收交易紀錄。";
-    history.append(note);
-  }
-}
+const {renderRecycle}=createRecycleView({getState:()=>state,el,text,money,submitRecycleAction});
 
 
 let selectedWholesaleHouseId=null;
