@@ -1,3 +1,4 @@
+import {createFishingRoutes} from "../src/routes/fishing.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -261,5 +262,35 @@ test("餌料庫存跨日更新回原版商品份數，原版舊玩家資料根�
     assert.equal(ensureFishingStock(db,source.bait,"2026-11-22"),true);
     assert.equal(fishingOverview(db,1,source,now+86400000,"2026-11-22").baitGoods[0].stock,item.stock);
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});
+
+test("釣魚 HTTP handler 原 SQLite 買餌、重送與兩動作拒絕契約（受控 response）",()=>{
+  const db=setup(),user={id:1},res={};
+  let snapshots=0,clockReads=0;
+  class HttpError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const {handleFishing}=createFishingRoutes({
+    db,fishingCatalog:source,gameNow:()=>{clockReads++;return now;},GAME_TIMEZONE:"UTC",
+    snapshot:u=>{assert.equal(u,user);snapshots++;return {money:balance(db)};},
+    sendJson:(r,status,body)=>{assert.equal(r,res);assert.equal(status,200);return body;},HttpError
+  });
+  try{
+    const item=source.bait.find(x=>x.name==="小エビ");
+    const payload={sku:item.sku,requestId:"fishing_route_buy_0001"};
+    const first=handleFishing("/api/fishing/bait/buy",res,user,payload);
+    assert.equal(first.money,99900);
+    assert.equal(first.fishingResult.price,100);
+    assert.equal(first.fishingResult.replayed,false);
+    const replay=handleFishing("/api/fishing/bait/buy",res,user,payload);
+    assert.equal(replay.money,99900);
+    assert.equal(replay.fishingResult.replayed,true);
+    for(const [path,message] of [["/api/fishing/cast","魚餌行號不正確"],["/api/fishing/sell","漁獲行號不正確"]]){
+      assert.throws(()=>handleFishing(path,res,user,{sourceLine:0,requestId:"fishing_route_invalid"}),e=>e instanceof HttpError&&e.status===400&&e.message===message);
+    }
+    assert.equal(clockReads,4);
+    assert.equal(snapshots,2);
+    assert.equal(held(db).length,1);
+    assert.equal(balance(db),99900);
+    assert.equal(fishingOverview(db,1,source,now,day).baitGoods.find(x=>x.sku===item.sku).stock,item.stock-1);
   }finally{db.close();}
 });
