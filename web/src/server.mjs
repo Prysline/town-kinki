@@ -6,9 +6,10 @@ import { randomBytes, createHash, scryptSync, timingSafeEqual } from "node:crypt
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
-  createCharacterData, recoverEnergy, jobEligibility, selectJob, performWork,
+  createCharacterData, recoverEnergy, jobEligibility,
   maxBodyEnergy, maxBrainEnergy
 } from "./engine.mjs";
+import {createJobsRoutes} from "./routes/jobs.mjs";
 import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability, performTraining } from "./training.mjs";
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
@@ -23,7 +24,8 @@ import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getC
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
 import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview,buyFishingBait,castFishing,sellFishingCatch} from "./fishing.mjs";
 import {parseOriginalCrafting,initCraftingTables,craftingOverview,craftItem} from "./crafting.mjs";
-import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview,playArcadeDice} from "./arcade-dice.mjs";
+import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview} from "./arcade-dice.mjs";
+import {createArcadeDiceRoute} from "./routes/arcade-dice.mjs";
 import {parseOriginalArcadeHighLow,initArcadeHighLowTables,arcadeHighLowOverview,playArcadeHighLow} from "./arcade-highlow.mjs";
 import {parseOriginalArcadeDonuts,initArcadeDonutTables,arcadeDonutsOverview,playArcadeDonut} from "./arcade-donuts.mjs";
 import {parseOriginalInstantLoto,initInstantLotoTables,instantLotoOverview,playInstantLoto} from "./arcade-loto.mjs";
@@ -44,7 +46,8 @@ import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
-import {initPrivateMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
+import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
+import {createMailboxRoutes} from "./routes/mailbox.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
@@ -586,6 +589,10 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
+
+const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
+
 const {handleMealEat}=createDiningRoutes({db,meals,mealsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
 function sendJson(res, status, value) {
@@ -638,6 +645,8 @@ function safeFile(res, dir, requestPath, prefix) {
   });
   res.end(readFileSync(target));
 }
+
+const handleArcadeDice=createArcadeDiceRoute({db,arcadeDiceSource,gameNow,snapshot,sendJson,HttpError});
 
 async function handle(req, res) {
   try {
@@ -794,55 +803,9 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),cockroachResult:result});
     }
 
-    if (path === "/api/job") {
-      const job = jobsByKey.get(data.key);
-      if (!job) throw new HttpError(404, "找不到職業");
-      mutateCharacter(user.id, old => ({ character: selectJob(old, job) }));
-      return sendJson(res, 200, snapshot(user));
-    }
-
-    if (path === "/api/job/payment") {
-      if(!["cash","bank"].includes(data.payment))
-        throw new HttpError(400,"薪資收款方式必須是現金或普通存款");
-      mutateCharacter(user.id,old=>({
-        character:{...old,salaryPayment:data.payment}
-      }));
-      return sendJson(res,200,snapshot(user));
-    }
-
-    if (path === "/api/work") {
-      const now=gameNow();
-      const today=calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try {
-        // 工作入帳前先以原有銀行存款結清本日利息。
-        // 不讓新入帳薪水在同一天第一次查詢時額外生息。
-        settleBankInterest(db,user.id,today,now);
-        result=mutateCharacter(user.id,old=>{
-          const result=performWork(old,jobsByKey.get(old.jobId),now);
-          if(result.payment==="bank"){
-            // 與角色銀行餘額更新在同一個 SQLite 交易中，不會單獨留下帳簿紀錄。
-            // 原版 bonus 先於 salary 記帳：兩筆分開，方便核對。
-            if(result.bonus>0)
-              recordBankEntry(db,user.id,"ordinary","升級獎金",0,
-                result.bonus,old.bank+result.bonus,now);
-            if(result.paid>0)
-              recordBankEntry(db,user.id,"ordinary","工作薪資",0,
-                result.paid,result.character.bank,now);
-          }
-          return result;
-        },undefined,"work");
-      } catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res, 200, { ...snapshot(user), result: {
-        paid: result.paid, pending: result.pending,
-        payEvery:jobsByKey.get(result.character.jobId).payEvery,
-        worksUntilPayday:jobsByKey.get(result.character.jobId).payEvery-result.pending,
-        experienceGain: result.experienceGain, condition:result.condition,
-        jobLevel: result.jobLevel,
-        leveledUp: result.leveledUp, bonus: result.bonus, mastered: result.mastered,
-        payment:result.payment
-      } });
-    }
+    if (path === "/api/job") return handleJob(res,user,data);
+    if (path === "/api/job/payment") return handleJobPayment(res,user,data);
+    if (path === "/api/work") return handleWork(res,user,data);
 
     if (path === "/api/hospital/treat") {
       const now=gameNow();
@@ -939,14 +902,7 @@ async function handle(req, res) {
     }
 
     if(path==="/api/arcade/dice/play"){
-      let arcadeDiceResult;
-      try{
-        arcadeDiceResult=playArcadeDice(db,user.id,arcadeDiceSource,{
-          guess:data.guess,stake:data.stake,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),arcadeDiceResult});
+      return handleArcadeDice(res,user,data);
     }
 
     if(path==="/api/arcade/highlow/play"){
@@ -1104,22 +1060,8 @@ async function handle(req, res) {
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),equipmentResult:result});
     }
-    if(path === "/api/mail/send"){
-      let result;
-      try{
-        result=sendPrivateMail(db,user.id,{
-          recipientName:data.recipientName,message:data.message,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
-    if(path === "/api/mail/delete"){
-      let result;
-      try{result=deletePrivateMailboxEntry(db,user.id,data.mailId);}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
+    if(path === "/api/mail/send")return handleMailSend(res,user,data);
+    if(path === "/api/mail/delete")return handleMailDelete(res,user,data);
     if(path === "/api/gift/convert"||path === "/api/gift/send"){
       const now=gameNow();
       let result;
