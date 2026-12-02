@@ -1834,7 +1834,9 @@ test("Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻",{timeout:
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"!document.querySelector('#create')?.hidden","建角");
+    await chrome.send("Page.navigate",{url:web.url});
+    // Navigation may return before the new document has a create form; !undefined is true.
+    await until(chrome,"Boolean(document.querySelector('#create')&&!document.querySelector('#create').hidden&&document.querySelector('#create-form [name=name]')&&!document.querySelector('#create-form [name=name]').disabled&&document.querySelector('#create-form [name=name]').getBoundingClientRect().width&&document.querySelector('#create-form [name=name]').getBoundingClientRect().height&&document.querySelector('#create-submit'))","食堂測試建角及表單實際可操作");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"食堂模組居民");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
     await click(chrome,"#solo-starter-create");await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
