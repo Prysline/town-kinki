@@ -124,3 +124,7 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 - A13.28 Push 46930311030/job143636785778 原始1065/1065；A13.29 Push 46930472808/job143637411820 原始1064/1065、fail1、cancelled/skipped/todo0，not ok1021 time-theme.test.mjs:53。原 SC02_PHYSICAL_COUPON_SALE_CHROME 五欄為true，仍保留完整紅燈。
 - A13.29 render 在兩項伺服器時鐘賦值與 updateTownTheme 間插入 physicalCouponSaleUI.sync()。該同步會重建 DOM 並呼叫 tick，依 browserGameNow 倒數；正常路徑已有新時鐘，但其例外可能阻斷當次色系更新。恢復原時鐘賦值→色系更新→實體券同步，保留所有原斷言、原版 top.pl 色系、倒數及每秒 tick。新增 VM 執行實際 app 時鐘/渲染及 interval 前段的受控接線測試（隔離其他 UI、出售 adapter spy），驗單機快轉、多人時鐘、跨時段及出售 DOM 故障後色系已更新；不是完整瀏覽器測試。原真 Chrome 出售測試不改。尚待本批實際 CI。
 - 正式基線開工實查 d735158ed7f9a378b8d406c5f084428dbd753323 / fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4，較使用者保存點更新；尚未合成 M 正式模組。僅寫 A 分支，不合併、不 force。
+
+
+### A-13.31：以最新正式基線建立 A+M 整合候選
+正式 d735158ed7f9a378b8d406c5f084428dbd753323 / fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4，#250 V01–V66 歷史驗證證據收錄，Push46950934311/job143711629122 原始1009/1009、fail/cancelled/skipped/todo0。以共同祖先 c18f56e8df68f3c8998c1ba7733500026e34424b 全樹 blob 三方比對，四個不同內容的共同檔案逐區段合成，其他檔案沿原 blob SHA 保留；server 合併 mailbox route adapter 與 A 家庭初始化、實體券匯入；browser 兩窗末尾新增測試全部保留；app/home-ui 非重疊差分合成。原版、公路三修、M 新模組及原測試不得回退。此為 A 分支合成候選，不是正式 PR 合併、不是已驗收；需原始完整 CI 及 V64 重新驗證。A13.30 原始 CI 尚待取得。

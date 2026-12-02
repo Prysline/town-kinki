@@ -1,0 +1,21 @@
+name: V24 residential store differential (validation only)
+on:
+  push:
+    branches: [validation/v24-player-store-diff-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 47399ee6094367ba6805fc612a94dd571e35a42d^{tree})" = "0c95abe8f12cae79f9ed58e30bade665c9eecfc0"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor 47399ee6094367ba6805fc612a94dd571e35a42d HEAD
+          git worktree add --detach "$RUNNER_TEMP/v24-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v24-player-store-diff.mjs "$RUNNER_TEMP/v24-base" "$GITHUB_WORKSPACE"

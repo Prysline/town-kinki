@@ -1,0 +1,24 @@
+name: V66 event coupon acquisition chain (validation only)
+on:
+  push:
+    branches: ['validation/v66-event-coupon-chain-20261203']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v66-a" 1869fc4b99af0290d083c1d79afc43680d5aead6
+          test "$(git -C "$RUNNER_TEMP/v66-a" rev-parse HEAD^{tree})" = "819d1bf9ceea7d4daacaaae6ebdc4a680e246d14"
+          git -C "$RUNNER_TEMP/v66-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v66-event-coupon-chain.mjs "$RUNNER_TEMP/v66-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v66-a/web/scripts/v66-event-coupon-chain.mjs"
