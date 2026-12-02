@@ -13,6 +13,7 @@ const source=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",i
 const rows=source.split(/\r?\n/).filter(line=>
   line.startsWith("美容<>")||line.startsWith("電化製品<>")).map(line=>line.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("原版 13 件美容用品與 14 件電化製品均有繁體中文顯示名稱",()=>{
@@ -82,9 +83,9 @@ test("Web 以繁體中文顯示與搜尋，但請求保留原始 SKU、名稱及
   assert.match(app,/name\.textContent=displayRetailItemName\(item\.name\)/);
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
   assert.match(app,/document\.createTextNode\(displayProductName\(item\.name\)\)/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
-  assert.match(app,/displayRetailItemName\(purchase\.name\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
+  assert.match(retailView,/displayRetailItemName\(purchase\.name\)/);
   assert.match(app,/displayRetailItemName\(entry\.name\)/);
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);

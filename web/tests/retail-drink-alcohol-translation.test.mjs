@@ -13,6 +13,7 @@ const raw=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",impo
 const lines=raw.split(/\r?\n/).map(line=>line.split("<>"));
 const rows=lines.filter(x=>["ドリンク","アルコール"].includes(x[0]));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
 
 test("原版百貨飲料 15 種、酒類 13 種完全對照，沒有多餘的翻譯鍵",()=>{
@@ -89,8 +90,8 @@ test("商店／背包／搜尋／交易紀錄顯示繁體中文，不把譯名�
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
   assert.match(app,/name\.textContent=displayRetailItemName\(item\.name\)/);
   assert.match(app,/document\.createTextNode\(displayProductName\(item\.name\)\)/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemName\(purchase\.name\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemName\(purchase\.name\)/);
   assert.match(app,/displayRetailItemName\(entry\.name\)/);
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
