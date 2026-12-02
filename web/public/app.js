@@ -3,6 +3,7 @@ import { createEnterpriseUI } from "./modules/enterprise.js";
 import { createFamilyUI } from "./modules/family.js";
 import { createTownNewsUI } from "./modules/town-news.js";
 import { createCouponMailUI } from "./modules/coupon-mail.js";
+import { createPhysicalCouponSaleUI } from "./modules/physical-coupon-sale.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
 import { displayJobName,displayGameError,displayBankLedgerAction } from "./game-display-translations.js";
 import { displayRetailItemName,displayRetailItemCategory } from "./retail-item-translations.js";
@@ -166,6 +167,7 @@ try { soloAtHome=sessionStorage.getItem("town-solo-at-home")==="1"; } catch {}
 let syncedGameMs=Date.now();
 let syncedAtRealMs=Date.now();
 const browserGameNow=()=>syncedGameMs+Math.max(0,Date.now()-syncedAtRealMs);
+const physicalCouponSaleUI=createPhysicalCouponSaleUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,gameNow:browserGameNow});
 // 使用伺服器的遊戲時間／時區，不使用瀏覽器所在地時區；單機快轉即時生效。
 function updateTownTheme() {
   if (!state) return;
@@ -4678,6 +4680,7 @@ function render() {
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();
+  physicalCouponSaleUI.sync();
   updateTownTheme();
   text("mode", solo ? "單機模式" : "多人模式");
   const lobby=solo && Boolean(state.character) && soloAtHome;
@@ -4853,7 +4856,7 @@ async function action(path, data, message) {
         "\n目前現金："+money(result.money)+"\n普通銀行存款："+money(result.bank)+"。",
         false,{title:result.action==="deposit"?"存款完成":"提款完成"});
     } else if (message) notify(message,false,{inline:path==="job/payment"});
-    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();couponMailUI.resume();}
+    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();}
     render();
   } catch (error) { notify(error.message, true); }
 }
@@ -5024,17 +5027,17 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
-  familyUI.suspend();townNewsUI.suspend();couponMailUI.suspend();
+  familyUI.suspend();townNewsUI.suspend();couponMailUI.suspend();physicalCouponSaleUI.suspend();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
-    familyUI.resume();townNewsUI.resume();couponMailUI.resume();render();
+    familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();render();
     notify("已登出多人模式帳號");
   }catch(error){
     // Only resume after the actual account is known; never apply a stale family response.
-    try{state=await api("state");familyUI.resume();townNewsUI.resume();couponMailUI.resume();render();}catch{}
+    try{state=await api("state");familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();render();}catch{}
     notify(error.message,true);
   }
 });
@@ -5099,6 +5102,7 @@ el("solo-time-panel").addEventListener("click",async event=>{
 setInterval(()=>{
   updateTownTheme(); // 跨越原版時段分界時，即使沒操作也會更新背景。
   if(state?.onsen?.active){if(!soloAtHome)updateOnsenCountdown();return;}
+  physicalCouponSaleUI.tick();
   updateInventoryCooldowns(); // 使用伺服器遊戲時間倒數，不依賴瀏覽器本地時鐘。
   if(state?.mode==="solo"&&state?.character&&!soloAtHome)
     renderSoloTime(); // 同步顯示遊戲時鐘，限時事件結束後也恢復快轉按鈕

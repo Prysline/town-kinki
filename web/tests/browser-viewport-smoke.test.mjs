@@ -1536,5 +1536,29 @@ test("SC-02 Chrome 一般寄券指定份數、零餘額仍可重送與跨帳號�
   assert.equal(received.mailbox.filter(x=>x.giftName==="クーポン")[0].quantity,3);
   assert.equal(await evaluate(chrome,"document.querySelector('#gift-coupon-send').hidden"),true);
   console.log("SC02_GENERAL_COUPON_CHROME "+JSON.stringify({quantity:3,replayed:true,physical:true,accountIsolation:true,widths:[1440,375,768]}));
+  // Same real received coupon, controlled aging; use the actual inventory sale button.
+  await click(chrome,"#profile-tab-inventory");
+  await until(chrome,"document.querySelector('#physical-coupon-sale')?.hidden===false","背包實體券出售入口");
+  assert.equal(await evaluate(chrome,"document.querySelector('#physical-coupon-sale-list button[data-item-id]').disabled"),true);
+  const quote=received.physicalCouponSaleOptions[0],ageDb=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
+  try{
+   const raw=JSON.parse(ageDb.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE id=?").get(quote.itemId).raw_fields_json);
+   const age=Math.floor(Date.now()/1000)-61;raw[30]=String(age);
+   ageDb.prepare("UPDATE legacy_inventory_items SET purchased_at=?,raw_fields_json=? WHERE id=?").run(age,JSON.stringify(raw),quote.itemId);
+  }finally{ageDb.close();}
+  await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false","重讀收件人背包");
+  await click(chrome,"#profile-tab-inventory");
+  await until(chrome,"document.querySelector('#physical-coupon-sale-list button[data-item-id]')?.disabled===false","已達原版出售時間");
+  await evaluate(chrome,"window.confirm=()=>true");await loseBattleResponse(chrome,"inventory/coupon/sell");
+  await click(chrome,"#physical-coupon-sale-list button[data-item-id]");
+  await until(chrome,"window.hRetry?.lost===true&&document.querySelector('#physical-coupon-sale-retry')?.disabled===false","出售成功但回應遺失");
+  assert.equal((await readState()).physicalCouponSaleOptions.length,0);
+  await click(chrome,"#physical-coupon-sale-retry");
+  await until(chrome,"document.querySelector('#physical-coupon-sale')?.hidden===true&&document.querySelector('#result-dialog-message')?.textContent.includes('未重複')","出售回執重送");
+  await verifyBattleRetry(chrome);
+  const afterSale=await readState();assert.equal(afterSale.couponBalance,0);assert.equal(afterSale.character.money,received.character.money);
+  assert.equal(afterSale.inventoryCapacity.receivedGift.used,0);
+  assert.equal(afterSale.mailbox.filter(x=>x.giftName==="クーポン").length,1);
+  console.log("SC02_PHYSICAL_COUPON_SALE_CHROME "+JSON.stringify({ordinaryInventory:true,controlledAge:true,zeroPrice:true,replyRetry:true,physicalRemoved:true}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
