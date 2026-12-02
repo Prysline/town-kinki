@@ -22,7 +22,8 @@ import { initDiningStockTables, ensureDiningRotation, listedDiningMeals } from "
 import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote, treatAtHospital } from "./health.mjs";
 import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getCouponBalance } from "./events.mjs";
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
-import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview,buyFishingBait,castFishing,sellFishingCatch} from "./fishing.mjs";
+import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview} from "./fishing.mjs";
+import {createFishingRoutes} from "./routes/fishing.mjs";
 import {parseOriginalCrafting,initCraftingTables,craftingOverview,craftItem} from "./crafting.mjs";
 import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview} from "./arcade-dice.mjs";
 import {createArcadeDiceRoute} from "./routes/arcade-dice.mjs";
@@ -598,6 +599,8 @@ const {handleMealEat}=createDiningRoutes({db,meals,mealsByKey,gameNow,GAME_TIMEZ
 
 const {handleCouponRedeem}=createCouponRoutes({db,couponCatalog,gameNow,snapshot,sendJson,HttpError});
 
+const {handleFishing}=createFishingRoutes({db,fishingCatalog,gameNow,GAME_TIMEZONE,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -839,25 +842,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),insuranceResult:result});
     }
 
-    if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell"){
-      let fishingResult;
-      const now=gameNow();
-      try{
-        if(path==="/api/fishing/bait/buy")
-          fishingResult=buyFishingBait(db,user.id,fishingCatalog,{
-            sku:data.sku,requestId:data.requestId,
-            now,day:calendarDay(now,GAME_TIMEZONE)
-          });
-        else if(path==="/api/fishing/cast")
-          fishingResult=castFishing(db,user.id,fishingCatalog,{
-            sourceLine:data.sourceLine,requestId:data.requestId,now
-          });
-        else fishingResult=sellFishingCatch(db,user.id,{
-          sourceLine:data.sourceLine,requestId:data.requestId,now
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),fishingResult});
-    }
+    if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell") return handleFishing(path,res,user,data);
 
     if(path==="/api/crafting/make"){
       let craftingResult;
