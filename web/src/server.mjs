@@ -24,7 +24,8 @@ import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getC
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
 import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview} from "./fishing.mjs";
 import {createFishingRoutes} from "./routes/fishing.mjs";
-import {parseOriginalCrafting,initCraftingTables,craftingOverview,craftItem} from "./crafting.mjs";
+import {parseOriginalCrafting,initCraftingTables,craftingOverview} from "./crafting.mjs";
+import {createCraftingRoutes} from "./routes/crafting.mjs";
 import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview} from "./arcade-dice.mjs";
 import {createArcadeDiceRoute} from "./routes/arcade-dice.mjs";
 import {parseOriginalArcadeHighLow,initArcadeHighLowTables,arcadeHighLowOverview,playArcadeHighLow} from "./arcade-highlow.mjs";
@@ -601,6 +602,8 @@ const {handleCouponRedeem}=createCouponRoutes({db,couponCatalog,gameNow,snapshot
 
 const {handleFishing}=createFishingRoutes({db,fishingCatalog,gameNow,GAME_TIMEZONE,snapshot,sendJson,HttpError});
 
+const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -844,16 +847,7 @@ async function handle(req, res) {
 
     if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell") return handleFishing(path,res,user,data);
 
-    if(path==="/api/crafting/make"){
-      let craftingResult;
-      try{
-        craftingResult=craftItem(db,user.id,craftingCatalog,{
-          recipeKey:data.recipeKey,quantity:data.quantity,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),craftingResult});
-    }
+    if(path==="/api/crafting/make") return handleCraftingMake(res,user,data);
 
     if(path==="/api/osaka/play"){
       if(!data||typeof data!=="object"||Array.isArray(data)||Object.keys(data).some(k=>!["mode","requestId"].includes(k)))
