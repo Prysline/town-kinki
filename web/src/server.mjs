@@ -35,7 +35,8 @@ import {parseOriginalTreasure,initTreasureTables,treasureOverview,openTreasure} 
 import {parseOriginalRoadTransport,initRoadTravelTables,roadOverview,beginRoadTrip,arriveRoadTrip} from "./road-travel.mjs";
 import {parseOriginalOnsenConfig} from "./onsen-source.mjs";
 import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} from "./onsen.mjs";
-import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,redeemEventCoupon,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
+import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
+import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases, buyHealthInsurance } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
@@ -595,6 +596,8 @@ const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot
 
 const {handleMealEat}=createDiningRoutes({db,meals,mealsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
+const {handleCouponRedeem}=createCouponRoutes({db,couponCatalog,gameNow,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -996,16 +999,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),roadArrivalResult});
     }
 
-    if (path === "/api/coupon/redeem") {
-      let result;
-      try{
-        result=redeemEventCoupon(db,user.id,couponCatalog,{
-          sourceIndex:data.sourceIndex,originalName:data.originalName,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),couponResult:result});
-    }
+    if (path === "/api/coupon/redeem") return handleCouponRedeem(res,user,data);
 
     if (path === "/api/retail/buy") {
       const now=gameNow();
