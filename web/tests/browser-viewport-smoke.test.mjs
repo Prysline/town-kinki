@@ -1664,7 +1664,7 @@ test("Chrome M1：裝備屋原價購入、鍛造、出售與換裝真實 UI",{
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","裝備屋測試建角");
+    await until(chrome,"Boolean(document.querySelector('#create')&&!document.querySelector('#create').hidden&&document.querySelector('#create-form [name=name]')&&!document.querySelector('#create-form [name=name]').disabled&&document.querySelector('#create-form [name=name]').getBoundingClientRect().width&&document.querySelector('#create-form [name=name]').getBoundingClientRect().height&&document.querySelector('#create-submit'))","裝備屋測試建角及表單實際可操作");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"裝備模組驗收");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
