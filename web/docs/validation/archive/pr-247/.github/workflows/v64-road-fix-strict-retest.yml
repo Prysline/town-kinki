@@ -1,0 +1,44 @@
+name: V64 strict road fix independent retest (validation only)
+on:
+  push:
+    branches: ['validation/v64-road-fix-strict-retest-20261203']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v64-a" c7a70f87de1ce9f3e187bbfefc4aca825e369ffc
+          test "$(git -C "$RUNNER_TEMP/v64-a" rev-parse HEAD^{tree})" = "b1309285445cce3dd388f820ef703978ad1e3759"
+          git -C "$RUNNER_TEMP/v64-a" rev-parse HEAD HEAD^{tree}
+          test "$(git hash-object web/scripts/v51-road-original-branches.mjs)" = "ea264d8a3d4f8d31e72993e173293ea5d761a861"
+          cp web/scripts/v51-road-original-branches.mjs "$RUNNER_TEMP/v64-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v64-a/web/scripts/v51-road-original-branches.mjs"
+  chrome-road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v64-a" c7a70f87de1ce9f3e187bbfefc4aca825e369ffc
+          test "$(git -C "$RUNNER_TEMP/v64-a" rev-parse HEAD^{tree})" = "b1309285445cce3dd388f820ef703978ad1e3759"
+          git -C "$RUNNER_TEMP/v64-a" rev-parse HEAD HEAD^{tree}
+          test "$(git hash-object web/scripts/v47-v49-m-scenario.mjs)" = "791dc658687af422c54172ec4ac64a0257121786"
+          cp web/scripts/v47-v49-m-scenario.mjs "$RUNNER_TEMP/v64-a/web/scripts/"
+          V_KIND=road TZ=UTC node --test "$RUNNER_TEMP/v64-a/web/scripts/v47-v49-m-scenario.mjs" > "$RUNNER_TEMP/v64-chrome.log" 2>&1 || { grep -v 'V_DIFF ' "$RUNNER_TEMP/v64-chrome.log"; exit 1; }
+          grep -v 'V_DIFF ' "$RUNNER_TEMP/v64-chrome.log"
+          test "$(grep -c '# V_DIFF ' "$RUNNER_TEMP/v64-chrome.log")" = 6
