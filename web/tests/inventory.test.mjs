@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createHealthcareRoutes} from "../src/routes/healthcare.mjs";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
@@ -222,5 +223,56 @@ test("同名偽造或內容不一致的百貨保險不能取得醫院折扣",()=
       "VALUES(1,'depart1','legacy-356','健康保険',30000,1000001,?,?)"
     ].join(" ")).run("retail_insurance_seed",NOW);
     assert.equal(hasActiveHealthInsurance(db,1,insurance,NOW),false);
+  }finally{db.close();}
+});
+
+test("醫療 HTTP adapter 依本人保險權威與共用角色交易，保留原扣款及回應順序",()=>{
+  const db=setup();try{
+    db.exec("ALTER TABLE characters ADD COLUMN health_index INTEGER NOT NULL DEFAULT -71");
+    const calls=[];let clock=NOW;
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const response={};
+    const read=id=>db.prepare("SELECT money,health_index AS healthIndex FROM characters WHERE user_id=?").get(id);
+    const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({
+      db,insuranceItem:insurance,
+      gameNow:()=>{calls.push("clock");return clock;},
+      // Controlled adapter fixture: real SQLite, original treatment and insurance
+      // cores; production mutateCharacter remains exercised by server.test.mjs.
+      mutateCharacter:(id,operation)=>{
+        calls.push("mutate:"+id);db.exec("BEGIN IMMEDIATE");
+        try{
+          const result=operation(read(id));
+          db.prepare("UPDATE characters SET money=?,health_index=? WHERE user_id=?").run(result.character.money,result.character.healthIndex,id);
+          db.exec("COMMIT");calls.push("commit");return result;
+        }catch(error){db.exec("ROLLBACK");calls.push("rollback");throw error;}
+      },
+      snapshot:user=>{assert.equal(db.isTransaction,false);calls.push("snapshot:"+user.id);return read(user.id);},
+      sendJson:(res,status,value)=>{assert.equal(res,response);assert.equal(status,200);calls.push("response");return value;},HttpError
+    });
+    const purchase={quantity:1,requestId:"adapter_health_insurance",userId:2};
+    const bought=handleInsuranceBuy(response,{id:1},purchase);
+    assert.equal(bought.money,90000);assert.equal(bought.insuranceResult.paid,10000);
+    assert.equal(hasActiveHealthInsurance(db,1,insurance,NOW),true);
+    assert.equal(hasActiveHealthInsurance(db,2,insurance,NOW),false);
+    assert.deepEqual(calls.splice(0),["clock","snapshot:1","response"]);
+    assert.equal(handleInsuranceBuy(response,{id:1},purchase).insuranceResult.replayed,true);
+    assert.deepEqual(calls.splice(0),["clock","snapshot:1","response"]);
+    assert.equal(listInsurancePurchases(db,1).length,1);
+    const treated=handleHospitalTreat(response,{id:1});
+    assert.deepEqual(treated.hospitalResult,{paid:Math.floor(64000/3),previousDisease:"腦瘤"});
+    assert.equal(treated.money,90000-Math.floor(64000/3));assert.equal(treated.healthIndex,50);
+    assert.deepEqual(calls.splice(0),["clock","mutate:1","commit","snapshot:1","response"]);
+    assert.throws(()=>handleHospitalTreat(response,{id:2}),e=>e instanceof HttpError&&e.status===400&&/現金不足/.test(e.message));
+    assert.deepEqual(calls.splice(0),["clock","mutate:2","rollback"]);
+    assert.equal(read(2).money,50000);assert.equal(read(2).healthIndex,-71);
+    db.prepare("UPDATE characters SET money=100000,health_index=-71 WHERE user_id=1").run();
+    clock=NOW+30*DAY_MS;
+    const expired=handleHospitalTreat(response,{id:1});
+    assert.deepEqual(expired.hospitalResult,{paid:64000,previousDisease:"腦瘤"});
+    assert.equal(expired.money,36000);assert.equal(expired.healthIndex,50);
+    assert.deepEqual(calls.splice(0),["clock","mutate:1","commit","snapshot:1","response"]);
+    assert.throws(()=>handleInsuranceBuy(response,{id:2},{...purchase,quantity:0}),e=>e instanceof HttpError&&e.status===400&&/購買數量/.test(e.message));
+    assert.deepEqual(calls.splice(0),["clock"]);
+    assert.equal(listInsurancePurchases(db,2).length,0);
   }finally{db.close();}
 });

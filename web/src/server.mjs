@@ -27,7 +27,8 @@ import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, delet
 import { parseLegacyMeals, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
 import {createDiningRoutes} from "./routes/dining.mjs";
 import { initDiningStockTables, ensureDiningRotation, listedDiningMeals } from "./dining-stock.mjs";
-import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote, treatAtHospital } from "./health.mjs";
+import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote } from "./health.mjs";
+import {createHealthcareRoutes} from "./routes/healthcare.mjs";
 import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getCouponBalance } from "./events.mjs";
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
 import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview} from "./fishing.mjs";
@@ -48,7 +49,7 @@ import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} fr
 import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
 import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
-import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases, buyHealthInsurance } from "./inventory.mjs";
+import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
 import { inventorySlotUsage,clearExhaustedCouponOnInventoryOpen } from "./inventory-life.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
@@ -56,7 +57,8 @@ import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVe
 import {createRetailRoutes} from "./routes/retail.mjs";
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
-import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {createEquipmentRoutes} from "./routes/equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate,listPhysicalCouponSaleOptions,sellReceivedCoupon} from "./gift-shop.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox} from "./private-mail.mjs";
 import {createMailboxRoutes} from "./routes/mailbox.mjs";
@@ -869,17 +871,7 @@ async function handle(req, res) {
     if (path === "/api/job/payment") return handleJobPayment(res,user,data);
     if (path === "/api/work") return handleWork(res,user,data);
 
-    if (path === "/api/hospital/treat") {
-      const now=gameNow();
-      const result=mutateCharacter(user.id,old=>{
-        try {return treatAtHospital(old,now,
-          hasActiveHealthInsurance(db,user.id,insuranceItem,now));}
-        catch(error){throw new HttpError(400,error.message);}
-      });
-      return sendJson(res,200,{...snapshot(user),hospitalResult:{
-        paid:result.paid,previousDisease:result.previousDisease
-      }});
-    }
+    if (path === "/api/hospital/treat") return handleHospitalTreat(res,user);
 
     if (path === "/api/inventory/open") {
       if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
@@ -901,14 +893,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),physicalCouponSaleResult:result});
     }
 
-    if (path === "/api/inventory/insurance/buy") {
-      let result;
-      try {
-        result=buyHealthInsurance(db,user.id,insuranceItem,
-          data.quantity,data.requestId,gameNow());
-      } catch(error) {throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),insuranceResult:result});
-    }
+    if (path === "/api/inventory/insurance/buy") return handleInsuranceBuy(res,user,data);
 
     if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell") return handleFishing(path,res,user,data);
 
@@ -1062,26 +1047,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),bLeagueResult:result});
     }
     if (path === "/api/equipment/buy"||path === "/api/equipment/equip"||
-        path === "/api/equipment/sell"||path === "/api/equipment/forge") {
-      const now=gameNow();
-      const guards={now,requestId:data.requestId,hasBuilding:(symbol,townId)=>{
-        const map=publicTownMap(db,townId,false);
-        return map.configured&&map.cells.some(cell=>cell.key===symbol);
-      }};
-      let result;
-      try{
-        if(path === "/api/equipment/buy")
-          result=buyEquipment(db,user.id,equipmentCatalog,{...guards,sku:data.sku});
-        else if(path === "/api/equipment/equip")
-          result=equipEquipment(db,user.id,{...guards,itemId:data.itemId});
-        else if(path === "/api/equipment/sell")
-          result=sellEquipment(db,user.id,equipmentCatalog,{...guards,itemId:data.itemId});
-        else result=forgeEquipment(db,user.id,{
-          ...guards,itemId:data.itemId,powerUp:data.powerUp,usesUp:data.usesUp
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),equipmentResult:result});
-    }
+        path === "/api/equipment/sell"||path === "/api/equipment/forge") return handleEquipment(res,user,data,path);
     if(path === "/api/mail/send")return handleMailSend(res,user,data);
     if(path === "/api/mail/delete")return handleMailDelete(res,user,data);
     if(path === "/api/gift/convert"||path === "/api/gift/send"){
@@ -1316,6 +1282,8 @@ async function handle(req, res) {
 }
 
 const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME_TIMEZONE,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
