@@ -1,0 +1,36 @@
+name: V10 stock corrected candidate recheck (validation only)
+on:
+  push:
+    branches: [validation/v10-stock-regression-recheck-20261129]
+jobs:
+  independent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          for script in v07-stock-tax-http v08-stock-player v09-stock-return-browser; do
+            node --check "web/scripts/$script.mjs"
+            node "web/scripts/$script.mjs" "$GITHUB_WORKSPACE"
+          done
+  repeated-browser-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          cd web
+          for trial in 1 2 3; do
+            echo "V10_TAP122_TRIAL $trial"
+            node --test --test-name-pattern='^Chrome：桌面→768px平板→375px手機，操作真實建角／工作／銀行／百貨／背包$' tests/browser-viewport-smoke.test.mjs
+          done
