@@ -1,0 +1,167 @@
+name: V95 cumulative stock and horse exact candidate (validation only)
+on:
+  push:
+    branches: [validation/v95-g-stock-horse-cumulative-20261204]
+permissions:
+  contents: read
+jobs:
+  stock:
+    name: ${{ matrix.target.label }} ${{ matrix.scenario.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: stock-158
+            sha: b7ed13026df56567e54551857b2235fe1d7300fd
+            tree: d31a6d1cb1888d6e550131c7425d6b893b624f73
+          - label: horse-153
+            sha: 41f9dab719d1ac2b32aa80b9ac71eeccaa852012
+            tree: 047102ea642573e42fb6ada6a24ea622e6684ef4
+          - label: G-cumulative
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+          - label: M21-isolated
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+        scenario:
+          - label: V07
+            script: v07-stock-tax-http
+            blob: f3650f4f171d915d04dd1c03712bba2cbb41d761
+          - label: V08
+            script: v08-stock-player
+            blob: 285ea44f0e18da9ac2a9c11da5eb3a404428c394
+          - label: V09
+            script: v09-stock-return-browser
+            blob: 20a617c57b44c77d58008924296aa0116ad76d0e
+          - label: V10
+            script: smoke
+            blob: not-applicable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        env:
+          TARGET: ${{ matrix.target.sha }}
+          TREE: ${{ matrix.target.tree }}
+          SCENARIO: ${{ matrix.scenario.label }}
+          SCRIPT: ${{ matrix.scenario.script }}
+          BLOB: ${{ matrix.scenario.blob }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$TARGET"
+          test "$(git rev-parse "$TARGET^{tree}")" = "$TREE"
+          original=f74e077780ed96f9b271f66e5afe63037c7c7403
+          test "$(git rev-parse "$original^{tree}")" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in kabu.cgi event.pl town_lib.pl basic.cgi town_ini.cgi; do
+            test "$(git rev-parse "$TARGET:$p")" = "$(git rev-parse "$original:$p")"
+            echo "V95_SOURCE $p $(git rev-parse "$TARGET:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v95" "$TARGET"
+          git -C "$RUNNER_TEMP/v95" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$RUNNER_TEMP/v95" rev-parse HEAD)" = "$TARGET"
+          test -z "$(git -C "$RUNNER_TEMP/v95" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          if test "$SCENARIO" = V10; then
+            cd "$RUNNER_TEMP/v95/web"
+            for trial in 1 2 3; do
+              echo "V10_TAP122_TRIAL $trial"
+              node --test --test-name-pattern='^Chrome：桌面→768px平板→375px手機，操作真實建角／工作／銀行／百貨／背包$' tests/browser-viewport-smoke.test.mjs | tee "$RUNNER_TEMP/v95-trial-$trial.log"
+              grep -Fx '# tests 1' "$RUNNER_TEMP/v95-trial-$trial.log"
+              grep -Fx '# pass 1' "$RUNNER_TEMP/v95-trial-$trial.log"
+              grep -Fx '# fail 0' "$RUNNER_TEMP/v95-trial-$trial.log"
+              grep -Fx '# skipped 0' "$RUNNER_TEMP/v95-trial-$trial.log"
+            done
+          else
+            archive=f4b800561f3e853f538859e70f4889210b37aa22
+            path="web/docs/validation/archive/pr-170/web/scripts/$SCRIPT.mjs"
+            git show "$archive:$path" > "$RUNNER_TEMP/v95-original.mjs"
+            test "$(git hash-object "$RUNNER_TEMP/v95-original.mjs")" = "$BLOB"
+            node --input-type=module - "$RUNNER_TEMP/v95-original.mjs" "$RUNNER_TEMP/v95-adapted.mjs" "$TARGET" "$TREE" <<'NODE'
+            import assert from "node:assert/strict";
+            import {readFileSync,writeFileSync} from "node:fs";
+            const [input,output,target,tree]=process.argv.slice(2);
+            const original=readFileSync(input,"utf8");
+            const oldHead="d3d68089aa6f594df6d1cdb21a83bfff645d6ccb",oldTree="0be07cfb616870375f0caeb98725a539195de8c0";
+            const oldGuard='assert.deepEqual(git("diff","--name-only",candidate,"HEAD").split("\\n").filter(Boolean).sort(),[".github/workflows/v10-stock-regression-recheck.yml","web/docs/validation/V10-STOCK-REGRESSION.md","web/scripts/v07-stock-tax-http.mjs","web/scripts/v08-stock-player.mjs","web/scripts/v09-stock-return-browser.mjs"]);';
+            const newGuard='assert.equal(git("rev-parse","HEAD"),candidate); assert.equal(git("diff","--name-only","HEAD"),"");';
+            assert.equal(original.split(oldGuard).length,2);
+            assert.equal(original.split(oldHead).length,2);
+            assert.equal(original.split(oldTree).length,2);
+            const adapted=original.replace(oldGuard,newGuard).replaceAll(oldHead,target).replaceAll(oldTree,tree);
+            assert.equal(adapted.replaceAll(target,oldHead).replaceAll(tree,oldTree).replace(newGuard,oldGuard),original);
+            writeFileSync(output,adapted);
+            console.log("V95_PIN_ONLY_ADAPTATION "+JSON.stringify({target,tree,reverseByteEqual:true,gameplayAssertionsChanged:false}));
+            NODE
+            node --check "$RUNNER_TEMP/v95-adapted.mjs"
+            node "$RUNNER_TEMP/v95-adapted.mjs" "$RUNNER_TEMP/v95"
+          fi
+          git -C "$RUNNER_TEMP/v95" diff --exit-code HEAD
+  horse:
+    name: ${{ matrix.target.label }} GM-02 ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: horse-153
+            sha: 41f9dab719d1ac2b32aa80b9ac71eeccaa852012
+            tree: 047102ea642573e42fb6ada6a24ea622e6684ef4
+          - label: G-cumulative
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+          - label: M21-isolated
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+        scenario: [source-http-ui, chrome]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        env:
+          TARGET: ${{ matrix.target.sha }}
+          TREE: ${{ matrix.target.tree }}
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$TARGET"
+          test "$(git rev-parse "$TARGET^{tree}")" = "$TREE"
+          original=f74e077780ed96f9b271f66e5afe63037c7c7403
+          test "$(git rev-parse "$original^{tree}")" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in basic.cgi town_ini.cgi town_maker.cgi town_lib.pl; do
+            test "$(git rev-parse "$TARGET:$p")" = "$(git rev-parse "$original:$p")"
+            echo "V95_HORSE_SOURCE $p $(git rev-parse "$TARGET:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v95-horse" "$TARGET"
+          git -C "$RUNNER_TEMP/v95-horse" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$RUNNER_TEMP/v95-horse" rev-parse HEAD)" = "$TARGET"
+          test -z "$(git -C "$RUNNER_TEMP/v95-horse" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v95-horse/web"
+          for p in horse-race-source.test.mjs horse-race.test.mjs horse-race-http.test.mjs horse-race-ui.test.mjs browser-viewport-smoke.test.mjs; do
+            echo "V95_HORSE_TEST $p $(git hash-object "tests/$p")"
+          done
+          if test "$SCENARIO" = chrome; then
+            node --test --test-name-pattern='^GM-02 Chrome actual map entry, wager, original timed rounds, mobile result and rankings$' tests/browser-viewport-smoke.test.mjs | tee "$RUNNER_TEMP/v95-horse-chrome.log"
+            grep -Fx '# tests 1' "$RUNNER_TEMP/v95-horse-chrome.log"
+            grep -Fx '# pass 1' "$RUNNER_TEMP/v95-horse-chrome.log"
+            grep -Fx '# fail 0' "$RUNNER_TEMP/v95-horse-chrome.log"
+            grep -Fx '# skipped 0' "$RUNNER_TEMP/v95-horse-chrome.log"
+          else
+            node --test tests/horse-race-source.test.mjs tests/horse-race.test.mjs tests/horse-race-http.test.mjs tests/horse-race-ui.test.mjs
+          fi
+          git diff --exit-code HEAD
