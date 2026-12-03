@@ -1,0 +1,20 @@
+// Frozen basic.cgi L5/7, item_do L2586–2608; town_lib.pl::syouhin_sprit f31.
+// Pure projection of the direct-sale branch, not recycle or player-shop resale.
+// UI reachability, row selection, ownership, cleanup, cash and receipts belong
+// to the transaction adapter. In particular a forged expired-day POST is not
+// a positive-durability inventory option.
+export const DIRECT_SALE_WAIT_SECONDS=60;
+export const DIRECT_SALE_MAX=100000000;
+const valid=n=>Number.isSafeInteger(n)&&n>=0;
+export function projectDirectSale({now,purchasedAt,lastUsedAt,intervalMinutes,durability,unit,unitPrice}){
+  if(![now,purchasedAt,lastUsedAt,intervalMinutes,durability,unitPrice].every(valid)||
+     !["回","日"].includes(unit))throw Error("無效原版出售欄位");
+  const age=BigInt(now)-BigInt(purchasedAt);
+  const remaining=unit==="日"?durability-Math.trunc((now-purchasedAt)/86400):durability;
+  if(age<BigInt(DIRECT_SALE_WAIT_SECONDS))return {status:"purchase-wait",remaining,price:null};
+  if(BigInt(lastUsedAt)+BigInt(intervalMinutes)*60n>BigInt(now))return {status:"item-cooldown",remaining,price:null};
+  const gross=BigInt(unitPrice)*BigInt(remaining);
+  const price= gross>BigInt(DIRECT_SALE_MAX)?DIRECT_SALE_MAX:Number(gross);
+  if(!Number.isSafeInteger(price))throw Error("原版出售結果超出安全整數範圍");
+  return {status:"sold",remaining,price};
+}
