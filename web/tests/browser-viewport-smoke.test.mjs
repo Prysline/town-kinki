@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CREATE_FORM_READY_EXPRESSION } from "./helpers/browser-readiness.mjs";
 
 const WEB_ROOT=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
@@ -253,7 +254,7 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     await viewport(chrome,1440,900);
     const navigation=await chrome.send("Page.navigate",{url:web.url});
     assert.ok(!navigation.errorText,"實際 Chrome 無法開啟 Web 頁面："+navigation.errorText);
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","顯示建角表單");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","顯示建角表單");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome測試居民");
     await click(chrome,"#create-submit");
@@ -441,7 +442,7 @@ test("M1/M2 Chrome 骰子：真實地圖、取消／下注、遺失回應重試�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","骰子建角入口");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"骰子建角入口");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"骰子模組驗證");
     await click(chrome,"#create-submit");
@@ -542,7 +543,7 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","新角色建立畫面");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","新角色建立畫面");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome券獎交通居民");
     await click(chrome,"#create-submit");
@@ -656,7 +657,7 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","開始單機建角");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","開始單機建角");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome禮品載具居民");
     await click(chrome,"#create-submit");
@@ -743,7 +744,7 @@ test("Chrome：健身房減重→真實百貨寵物／信用卡→背包使用�
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","顯示新角色建立頁");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","顯示新角色建立頁");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome近期驗收");
     await click(chrome,"#create-submit");
@@ -924,7 +925,7 @@ test("M1 Chrome 職業介紹所：150職業、搜尋篩選、條件展開保留�
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","職業建角");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"職業建角");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"職業模組驗證");
     await click(chrome,"#create-submit");
@@ -1077,7 +1078,7 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"聯賽測試居民");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await click(chrome,"#home-c-league");
@@ -1140,7 +1141,7 @@ test("Chrome 戰鬥事件 #38：真實事件結算後的彈窗與375px背包",{t
   try{
     const dataDir=join(workspace,"sqlite");web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"戰鬥事件居民");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     const state=await evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
@@ -1201,7 +1202,7 @@ test("階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome聯合戰鬥");
     await click(chrome,"#create-submit");
@@ -1367,7 +1368,7 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
     web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角入口");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"街區動線驗收");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-battle').hidden"),true);
@@ -1439,7 +1440,7 @@ test("Chrome：三棟訓練共用付款列、各自保存選擇、信用扣款�
   try{
     web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"訓練付款驗收");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     const state=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
@@ -1516,7 +1517,7 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"溫泉畫面驗收");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await click(chrome,"#solo-starter-create");
@@ -1561,7 +1562,7 @@ test("Chrome M1：自販機真實地圖入口、原價結帳、獨立收據及�
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","自販機測試建角");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"自販機測試建角");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"自販模組驗收");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
@@ -1621,7 +1622,7 @@ test("Chrome M1：回收商店合法購入後冷卻、真出售買回、本人�
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","回收測試建角");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"回收測試建角");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"回收模組驗收");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
@@ -1690,7 +1691,7 @@ test("Chrome M1：裝備屋原價購入、鍛造、出售與換裝真實 UI",{
     chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"Boolean(document.querySelector('#create')&&!document.querySelector('#create').hidden&&document.querySelector('#create-form [name=name]')&&!document.querySelector('#create-form [name=name]').disabled&&document.querySelector('#create-form [name=name]').getBoundingClientRect().width&&document.querySelector('#create-form [name=name]').getBoundingClientRect().height&&document.querySelector('#create-submit'))","裝備屋測試建角及表單實際可操作");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"裝備屋測試建角及表單實際可操作");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"裝備模組驗收");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#character-name')?.textContent)","建角完成");
@@ -1830,7 +1831,7 @@ test("Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻",{timeout:
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"!document.querySelector('#create')?.hidden","建角");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION,"建角");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"食堂模組居民");await click(chrome,"#create-submit");
     await until(chrome,"!document.querySelector('#game')?.hidden","主畫面");
     await click(chrome,"#solo-starter-create");await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
@@ -1879,7 +1880,7 @@ test("Chrome：釣場模組真購餌、釣魚扣耐久、冷卻及重新載入",
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#create')?.hidden","新角色建立畫面");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"新角色建立畫面");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome釣場居民");
     await click(chrome,"#create-submit");
@@ -1937,7 +1938,7 @@ test("HS-03 Chrome enterprise: real additional remodel, committed response lost,
  try{
   web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
   await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-  await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角");
+  await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&("+"document.querySelector('#create')?.hidden===false&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0"+")","建角");
   await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"企業回執驗收");await click(chrome,"#create-submit");
   await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
   // Controlled preconditions only: fund character and supply original buildable map.
@@ -2181,4 +2182,48 @@ test("SC-02 Chrome 一般寄券指定份數、零餘額仍可重送與跨帳號�
   assert.equal(afterSale.mailbox.filter(x=>x.giftName==="クーポン").length,1);
   console.log("SC02_PHYSICAL_COUPON_SALE_CHROME "+JSON.stringify({ordinaryInventory:true,controlledAge:true,zeroPrice:true,replyRetry:true,physicalRemoved:true}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("Chrome M1：多人信箱寄收、純文字安全、各自刪除及重載",{timeout:90000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-mailbox-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"),"multi");chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"Boolean(document.querySelector('#auth'))","多人登入");
+    const post=(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+    const password="m1-mail-test-password";
+    for(const [username,name] of [["m1mailrecipient","模組收信居民"],["m1mailsender","模組寄信居民"]]){
+      assert.equal((await post("register",{username,password})).status,200);
+      assert.equal((await post("character",{name,gender:"other",stats})).status,200);
+    }
+    const openMailbox=async()=>{
+      await chrome.send("Page.reload");await until(chrome,"Boolean(document.querySelector('#game')&&!document.querySelector('#game').hidden)","實際登入畫面");
+      await click(chrome,"#facility-tab-mail");await until(chrome,"!document.querySelector('#facility-pane-mail').hidden","郵件分頁");
+    };
+    await openMailbox();assert.match(await evaluate(chrome,"document.querySelector('#mail-messages').textContent"),/沒有收件或寄件/);
+    await fill(chrome,"#mail-recipient","模組收信居民");
+    const message='<img src=x onerror="window.mailInjected=true">繁體中文站內信';
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#mail-message');e.value="+JSON.stringify(message)+";e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await click(chrome,"#mail-compose button[type=submit]");
+    await until(chrome,"document.querySelector('#mail-messages li strong')?.textContent.includes('寄給 模組收信居民')","寄件副本");
+    const sent=await get();assert.equal(sent.mailbox.length,1);assert.equal(sent.mailbox[0].message,message);assert.equal(sent.mailbox[0].type,"plain");assert.equal(sent.mailbox[0].direction,"sent");
+    const verifyText=async()=>{
+      assert.equal(await evaluate(chrome,"document.querySelector('#mail-messages li p').textContent"),message);
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#mail-messages img').length"),0);
+      assert.equal(await evaluate(chrome,"Boolean(window.mailInjected)"),false);
+      assert.match(await evaluate(chrome,"document.querySelector('#mail-status').textContent"),/1／50/);
+    };
+    await verifyText();for(const width of [768,375]){await viewport(chrome,width,width===375?812:1024);await verifyText();}
+    await openMailbox();await verifyText();
+    assert.equal((await post("login",{username:"m1mailrecipient",password})).status,200);await openMailbox();await verifyText();
+    const received=await get();assert.equal(received.mailbox.length,1);assert.equal(received.mailbox[0].direction,"inbox");assert.equal(received.mailbox[0].otherName,"模組寄信居民");assert.notEqual(received.mailbox[0].id,sent.mailbox[0].id);
+    await evaluate(chrome,"window.confirm=()=>true");await click(chrome,"#mail-messages li button");
+    await until(chrome,"document.querySelector('#mail-messages').textContent.includes('沒有收件或寄件')","收件人刪除自己的副本");
+    assert.equal((await get()).mailbox.length,0);await openMailbox();assert.equal((await get()).mailbox.length,0);
+    assert.equal((await post("login",{username:"m1mailsender",password})).status,200);await openMailbox();await verifyText();assert.equal((await get()).mailbox[0].id,sent.mailbox[0].id);
+    console.log("UI_MAILBOX "+JSON.stringify({widths:[1440,768,375],plainText:true,ownership:true,reload:true,human:false}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
