@@ -1,5 +1,10 @@
 name: V89 A13.39 road RNG and retained historical scenarios (validation only)
 on:
+  push:
+    branches: [validation/v89-a139-road-rng-20261203]
+permissions:
+  contents: read
+jobs:
   road-chrome:
     runs-on: ubuntu-latest
     timeout-minutes: 15
