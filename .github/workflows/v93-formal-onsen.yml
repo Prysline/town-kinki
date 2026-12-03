@@ -1,0 +1,62 @@
+name: V93 formal onsen independent replay (validation only)
+on:
+  push:
+    branches: [validation/v93-formal-onsen-20261204]
+permissions:
+  contents: read
+jobs:
+  formal-onsen:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: V02
+            archive_path: web/docs/validation/archive/pr-154/web/tests/v02-overnight-schema.test.mjs
+            test_path: web/tests/v02-overnight-schema.test.mjs
+            blob: bfeed5279902616a70509683326f81ea37a72cd3
+          - name: V03
+            archive_path: web/docs/validation/archive/pr-157/web/tests/v03-monday-control.test.mjs
+            test_path: web/tests/v03-monday-control.test.mjs
+            blob: fc27eac27300667a40a71508096da45606738711
+          - name: V12
+            archive_path: web/docs/validation/archive/pr-173/web/tests/v12-onsen-multi-tax.test.mjs
+            test_path: web/tests/v12-onsen-multi-tax.test.mjs
+            blob: 19e080e795ffc08a7eb58c8612e1bbea5a9f95c8
+    name: formal-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin exact formal runtime and original validation blob
+        env:
+          ARCHIVE_PATH: ${{ matrix.archive_path }}
+          TEST_PATH: ${{ matrix.test_path }}
+          TEST_BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          formal=a9ef23a64401e0a38ea4c216641f673e9371e39d
+          tree=f21f57cdfc1e6953c3e41092dcee5d1bb3db7c48
+          archive=f4b800561f3e853f538859e70f4889210b37aa22
+          original=f74e077780ed96f9b271f66e5afe63037c7c7403
+          test "$(git rev-parse "$formal^{tree}")" = "$tree"
+          test "$(git rev-parse "$original^{tree}")" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          test "$(git rev-parse "$archive:$ARCHIVE_PATH")" = "$TEST_BLOB"
+          git worktree add --detach "$RUNNER_TEMP/v93" "$formal"
+          test "$(git -C "$RUNNER_TEMP/v93" rev-parse HEAD)" = "$formal"
+          test "$(git -C "$RUNNER_TEMP/v93" rev-parse HEAD^{tree})" = "$tree"
+          git -C "$RUNNER_TEMP/v93" rev-parse HEAD HEAD^{tree}
+          test ! -e "$RUNNER_TEMP/v93/$TEST_PATH"
+          git show "$archive:$ARCHIVE_PATH" > "$RUNNER_TEMP/v93/$TEST_PATH"
+          test "$(git hash-object "$RUNNER_TEMP/v93/$TEST_PATH")" = "$TEST_BLOB"
+          echo "V93_ORIGINAL_TEST $TEST_PATH $TEST_BLOB"
+          cd "$RUNNER_TEMP/v93"
+          git diff --exit-code HEAD
+          node -v
+          perl -v
+          node --test "$TEST_PATH"
+          git diff --exit-code HEAD
