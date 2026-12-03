@@ -1,0 +1,43 @@
+name: V100 independent time oracle (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v100-independent-time-oracle-20261204]
+permissions:
+  contents: read
+jobs:
+  time:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal-239
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+          - subject: U1b.1
+            sha: 981d816c9b6a7856c69cf8ffb579dc68afc2699a
+            tree: c5840d6eebccac4f0731a9cb5c4a3da60aaeffe9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v100-time" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v100-time" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v100-time" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$RUNNER_TEMP/v100-time" hash-object top.pl)" = 2a58e42082cd47fa7df44a58bea2a9b13f0b7606
+          cp web/scripts/v100-time-oracle.mjs "$RUNNER_TEMP/v100-time/web/tests/v100-time-oracle.mjs"
+          cd "$RUNNER_TEMP/v100-time/web"
+          node --test tests/v100-time-oracle.mjs
