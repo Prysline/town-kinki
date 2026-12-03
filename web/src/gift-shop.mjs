@@ -1,3 +1,4 @@
+import {carryInventorySourcePrice} from "./inventory-price-source.mjs";
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
 import { heldInventoryRows,inventoryLife,activeCouponGiftSlots,clearExhaustedCouponRows } from "./inventory-life.mjs";
 import {getCouponBalance} from "./events.mjs";
@@ -321,7 +322,7 @@ export function convertToGift(db,userId,{
       const gifted=[...original];
       gifted[0]="ギフト";gifted[9]=cleanEffect;gifted[21]=String(moved);
       if(row.durability_unit==="日")gifted[30]=String(nowSeconds);
-      addItem(db,userId,giftSourceLine,"__web_gift__",gifted,now,row.resale_source_price??null);
+      addItem(db,userId,giftSourceLine,"__web_gift__",gifted,now,carryInventorySourcePrice(row,original));
     }
     if(db.prepare("UPDATE characters SET money=money-? WHERE user_id=? AND money>=?")
       .run(GIFT_CONVERSION_FEE,userId,GIFT_CONVERSION_FEE).changes!==1)
@@ -380,7 +381,7 @@ function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
       if(row.durability_unit==="日")retained[30]=String(nowSeconds);
       updateItem(db,row,retained,row.durability_unit==="日"?nowSeconds:row.purchased_at);
     }
-    addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now,row.resale_source_price??null);
+    addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now,carryInventorySourcePrice(row,original));
     return {giftSourceLine,name:row.original_name,fee:0,recipientName:recipient.name};
 
 }

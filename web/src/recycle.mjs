@@ -1,3 +1,4 @@
+import {carryInventorySourcePrice} from "./inventory-price-source.mjs";
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
 // recycle.cgi：全玩家共用二手貨架與真實資產交易，僅修改 Web 來源的 33 欄。
 export const RECYCLE_SYMBOL="リサイ";
@@ -146,7 +147,7 @@ export function sellToRecycle(db,userId,{sourceLine,requestId,now,hasBuilding}={
     if(db.prepare("UPDATE characters SET money=money+? WHERE user_id=? AND money<=?")
       .run(payout,userId,Number.MAX_SAFE_INTEGER-payout).changes!==1)
       throw new Error("出售收入會讓現金超出安全範圍");
-    const sourcePrice=row.resale_source_price??null;
+    const sourcePrice=carryInventorySourcePrice(row,f);
     if(sourcePrice!==null&&(!Number.isSafeInteger(sourcePrice)||sourcePrice<0))
       throw Error("回收物品原始價格來源不正確");
     const l=db.prepare([
