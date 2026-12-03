@@ -238,7 +238,7 @@ async function state(cdp){
   return evaluate(cdp,"(async()=>{const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();return {mode:s.mode,ms:s.gameTimeMs,zone:s.gameTimeZone,name:s.character?.name??null}})()");
 }
 async function assertTheme(cdp,phase,mapSelector){
-  await until(cdp,"document.documentElement.dataset.townTime==="+JSON.stringify(phase),"theme "+phase);
+  await until(cdp,"document.documentElement?.dataset.townTime==="+JSON.stringify(phase),"theme "+phase);
   const actual=await evaluate(cdp,`(()=>{const css=s=>getComputedStyle(document.querySelector(s)).backgroundColor;
     const map=document.querySelector(${JSON.stringify(mapSelector)});
     const button=document.querySelector('#facility-tabs button[aria-selected=true]');
@@ -303,13 +303,13 @@ async function createResident(cdp,name){
   await until(cdp,CREATE_FORM_READY_EXPRESSION,"create form");
   await type(cdp,'#create-form [name="name"]',name);
   await click(cdp,"#create-submit");
-  await until(cdp,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","actual resident/map");
+  await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","actual resident/map");
   await closeResult(cdp);
   assert.equal((await state(cdp)).name,name);
 }
 async function bankTab(cdp){
   await click(cdp,"#facility-tab-bank");
-  await until(cdp,"!document.querySelector('#facility-pane-bank').hidden","bank pane reachable");
+  await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","bank pane reachable");
 }
 async function assertMultiClock(cdp){
   const s=await state(cdp);
@@ -336,7 +336,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await chrome.send("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
     await viewport(chrome,1440,900);await navigate(chrome,web.url);
-    await until(chrome,"!document.querySelector('#landing').hidden&&document.querySelectorAll('#preview-map .preview-cell').length===192","solo public preview");
+    await until(chrome,"document.querySelector('#landing')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","solo public preview");
     assert.equal((await state(chrome)).zone,"Asia/Taipei");
     await views(chrome,"solo","landing","night","#preview-map",manifest);
     await createResident(chrome,"U視覺居民");
@@ -346,7 +346,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     const before=await state(chrome);
     assert.equal(expectedPhase(before.ms),"night");
     await click(chrome,'#solo-time-panel button[data-advance="5m"]');
-    await until(chrome,"document.documentElement.dataset.townTime==='morning'","real 5-minute fast-forward crosses 07:00");
+    await until(chrome,"document.documentElement?.dataset.townTime==='morning'","real 5-minute fast-forward crosses 07:00");
     const after=await state(chrome);
     assert.ok(after.ms-before.ms>=300000&&after.ms-before.ms<330000,"server advanced 5 minutes");
     await closeResult(chrome);
@@ -357,7 +357,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
       seedClock(dir,at(h,m));
       await navigate(chrome,web.url);
-      await until(chrome,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","solo reload "+phase);
+      await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","solo reload "+phase);
       await assertTheme(chrome,phase,"#town-map");
       assert.equal((await state(chrome)).name,"U視覺居民");
       await capture(chrome,"solo-game-"+phase+"-1440",manifest);
@@ -369,7 +369,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");
     await chrome.send("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
     await viewport(chrome,1440,900);await navigate(chrome,web.url);
-    await until(chrome,"!document.querySelector('#auth').hidden&&document.querySelectorAll('#preview-map .preview-cell').length===192","multi public preview");
+    await until(chrome,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","multi public preview");
     await views(chrome,"multi","landing",await assertMultiClock(chrome),"#preview-map",manifest);
     // Use actual keyboard Tab from username to password and verify focus.
     await click(chrome,'#register-form [name="username"]');
@@ -387,12 +387,12 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
     await top(chrome);await click(chrome,"#logout");
-    await until(chrome,"!document.querySelector('#auth').hidden","multi logout");
+    await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
     await type(chrome,'#login-form [name="username"]',"u1visual");
     await type(chrome,'#login-form [name="password"]',"u1-test-password");
     await click(chrome,'#login-form button[type="submit"]');
-    await until(chrome,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","multi login restored");
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","multi login restored");
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
