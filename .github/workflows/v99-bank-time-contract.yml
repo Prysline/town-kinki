@@ -1,0 +1,102 @@
+name: V99 exact bank and time contract (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v99-bank-time-contract-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: bank-before
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: bank
+          - subject: bank-after
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: bank
+          - subject: training-after
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: v03
+          - subject: onsen-after
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: v12
+          - subject: time-formal
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: time
+          - subject: time-U
+            sha: 981d816c9b6a7856c69cf8ffb579dc68afc2699a
+            tree: c5840d6eebccac4f0731a9cb5c4a3da60aaeffe9
+            kind: time
+          - subject: U-authored-Chrome
+            sha: 981d816c9b6a7856c69cf8ffb579dc68afc2699a
+            tree: c5840d6eebccac4f0731a9cb5c4a3da60aaeffe9
+            kind: u-chrome
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v99-target" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v99-target" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v99-target" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v99-target" rev-parse HEAD HEAD^{tree}
+          echo "V99_EXACT kind=$KIND target=$TARGET tree=$TREE"
+          case "$KIND" in
+            bank)
+              cd "$RUNNER_TEMP/v99-target/web"
+              test "$(git hash-object tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+              git hash-object tests/banking.test.mjs
+              node --test tests/server.test.mjs tests/banking.test.mjs
+              ;;
+            v03|v12)
+              if [ "$KIND" = v03 ]; then
+                SOURCE=web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs
+                BLOB=e2b88b808db23362a654a9867037e73f26bbb6c7
+              else
+                SOURCE=web/docs/validation/archive/pr-173/web/tests/v12-onsen-multi-tax.test.mjs
+                BLOB=19e080e795ffc08a7eb58c8612e1bbea5a9f95c8
+              fi
+              DEST="$RUNNER_TEMP/v99-target/web/tests/v99-$KIND-original.test.mjs"
+              test "$(git hash-object "$SOURCE")" = "$BLOB"
+              test ! -e "$DEST"
+              cp "$SOURCE" "$DEST"
+              test "$(git hash-object "$DEST")" = "$BLOB"
+              echo "V99_ORIGINAL kind=$KIND blob=$BLOB"
+              node --test "$DEST"
+              ;;
+            time)
+              cd "$RUNNER_TEMP/v99-target/web"
+              test "$(git hash-object tests/time-theme.test.mjs)" = 34d3160e4892047dd549c8682f386e7306f715b6
+              test "$(git hash-object public/time-theme.js)" = 102044e78cdf16ef635ab8417db66de5c9409a25
+              node --test tests/time-theme.test.mjs
+              ;;
+            u-chrome)
+              cd "$RUNNER_TEMP/v99-target/web"
+              test "$(git hash-object tests/u1-time-theme-browser.test.mjs)" = 023d221b2ff3ab4e8f1b6d60bb15771947ce3769
+              echo "V99_U_AUTHORED independent execution only; not a V-authored oracle or human acceptance"
+              node --test tests/u1-time-theme-browser.test.mjs
+              ;;
+            *) exit 1 ;;
+          esac
