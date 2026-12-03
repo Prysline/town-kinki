@@ -1,5 +1,18 @@
 # TOWN Web｜現行功能狀態與下一步計畫
 
+## 2026-12-03｜G 第一輪跨窗整合收束（進行中）
+
+本節是 2026-12-03 的整合保存點；下方 11-27 A～J 清冊與歷史原文保留，不再以其舊 Draft／未實作狀態覆蓋後續事實。本輪以成熟功能正式合併、必要缺陷修復、模組化與驗證證據收錄為主，不擴張遊戲設計，不以真人全流程、自然低機率或長期經營作無關功能的合併前置。未整合不等於未移植；受控證據不等於真人驗收。
+
+- 正式 branch `feature/web-dual-mode-phase1`：本輪開工 e3a79a71f1c82fedda92d810df666143ef09a352 / tree 9ad5d1fc9b070fcb70a873f0168cf8bdca9435b6，原始雙 CI 1014/1014。#156 溫泉星期一稅務修正已合併：正式 a9ef23a64401e0a38ea4c216641f673e9371e39d / tree f21f57cdfc1e6953c3e41092dcee5d1bb3db7c48；合併前 [Push](https://github.com/Prysline/town-kinki/actions/runs/47133721232) / [PR](https://github.com/Prysline/town-kinki/actions/runs/47133721708) 雙 1016/1016，舊 1014 項順序保留；受控稅 30000、bank 975000。合併後 [Push](https://github.com/Prysline/town-kinki/actions/runs/47134993734) / [#1](https://github.com/Prysline/town-kinki/actions/runs/47135010405) 本保存點待原始核證。master f74e077780ed96f9b271f66e5afe63037c7c7403 永久唯讀、#1 永久 Draft。
+- 已正式合併且不重做的 M：#152/#155 架構規劃、#159、#161/#162、#172/#185、#187/#189、#190、#197/#200、#199、#205、#206/#209、#213/#215、#228、#227、#234、#236、#261。
+- 下一順位股票 #158：候選 b7ed13026df56567e54551857b2235fe1d7300fd / tree d31a6d1cb1888d6e550131c7425d6b893b624f73，雙 1032/1032（Push 47134057301、PR 47134074359），未正式合併。競馬 #153：候選 41f9dab719d1ac2b32aa80b9ac71eeccaa852012 / tree 047102ea642573e42fb6ada6a24ea622e6684ef4，Push 47134839053 原始 1049/1049，PR 47134852963 待核，未正式合併。
+- A #165 A13.42a＋A13.43 原始 157fbeb7e20563c0129abec8b0c19766e39de82e / tree 4c9e7f2335b2cee408f662196dee1b403657cef0，雙 1108/1108；G 累積候選 integration/g-first-convergence-a1343-157fbeb7-20261203，10c7c0e6a8d29de47515e2035eb2b11c321401af / tree 3a2e023d06d15b42dbc029e3492c6bc481b8f845，Push 47135817697 待核。A 原分支未寫入。正式星期一現金訓練漏稅仍開放，待 A 修正正式合併與 V 原封重驗；不得以 #156 溫泉修復或 A/M 隔離綠燈代替。
+- M 剩九候選：#195 → #239/#231 → #208 → #180 → #216 → #218 → #222 → #221，依最新正式基準逐項重建，保留 A/M/V 的必要契約及全量測試；不直接合併 M 的永久 DO NOT MERGE 隔離分支。#146 居民能量條仍獨立待評估。
+- V #250 已正式收錄 V01～V66 共63張歷史證據 PR；本文件候選同時收錄 [V67～V92](validation/CONSOLIDATION-V67-V92.md) 共25張歷史證據，歷史 workflow/test 僅封存、原 runtime 與預設測試不改；不直接合併88張V分支。保留歷史紅燈、自然/真人待證及 V 正式重驗責任。
+- 下一步：核 #156 正式雙原始 CI；依序 #158、#153、#165 及九 M / #146。每次以最新正式 HEAD/tree、候選雙原始 CI、差分及 expected HEAD 逐項合併，再核合併後正式 Push/#1。新發現缺陷按實際範圍阻擋受影響功能，非全面停工。清冊文件本身尚未正式合併。
+
+
 > **現行狀態唯一入口**：本文件統一維護 Web 長期分支的功能完成度、證據界線、驗收與下一步優先序。歷史校正基準（現行 A～J 清冊見下節）：2026-11-22、重新查得 `feature/web-dual-mode-phase1` 的 `78cb041da5865e856c81bb2a2951165f2f28a203`（PR #96 合併後、本次文件修正前）；[Web push CI](https://github.com/Prysline/town-kinki/actions/runs/45024849335) 與 [長期 PR #1 回歸 CI](https://github.com/Prysline/town-kinki/actions/runs/45024853651) 均 success（715/715）。**下一次使用時必須先確認最新 HEAD；本文 SHA 是稽核時間點，不是永久最新版。**
 >
 > 產品範圍與禁止事項以 [已確認的專案政策](project-scope-no-legacy-player-import.md) 為準；本文件只統一**現行狀態與排序**，不可推翻使用者確認的範圍。原始 CGI 決定可核對的原版行為；實際 Web 程式及測試決定已實作與自動驗證的事實；[技術差異矩陣](migration-audit.md) 保留原始功能 ID／CGI 來源；各 `phaseXX-*.md` 是當時技術證據與決策，**不是目前待辦**。文件與程式矛盾時，必須回到實際程式、測試、PR、CI 與必要的 CGI 查證，不得只挑較新的文字。
