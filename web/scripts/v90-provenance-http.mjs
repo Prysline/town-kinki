@@ -110,6 +110,15 @@ test("V90 true HTTP repriced original food provenance through split gift, mail, 
    const initial=row(1,receipt.source_line);assert.equal(initial.resale_source_price,null);assert.equal(initial.durability,3);assert.equal(initial.category,"食料品");assert.equal(fields(initial)[17],"300");
    const listArgs={action:"list",itemId:initial.id,price:1234,requestId:"v90_first_list"};
    const denied=await call(b,"enterprise/resale",{houseId,...listArgs});assert.equal(denied.status,400);
+   const basic=decodeLegacyText(readFileSync(resolve(root,"../basic.cgi")));
+   const wait=Number(basic.match(/\$uritobasi_kisei\s*=\s*(\d+)\s*;/)?.[1]);
+   assert.equal(wait,60);
+   const firstEligible=initial.purchased_at*1000+wait*1000;
+   writeFileSync(join(dir,"v66-clock"),String(firstEligible-1000));
+   await ok(a,"state");const beforeInterval=snap();
+   const early=await call(a,"enterprise/resale",{houseId,...listArgs});
+   assert.equal(early.status,400);assert.match(early.result.error,/購入後未達販賣間隔/);assert.deepEqual(snap(),beforeInterval);
+   writeFileSync(join(dir,"v66-clock"),String(firstEligible));
    const listed=(await resale(a,listArgs)).enterpriseResult;
    const shelf=sql(d=>d.prepare("SELECT * FROM enterprise_resale_items WHERE id=?").get(listed.listingId));assert.equal(shelf.source_price,300);assert.equal(fields(shelf)[17],"1234");assert.equal(row(1,initial.source_line),undefined);
    const retrieve={action:"buy",listingId:listed.listingId,requestId:"v90_owner_retrieve"};
@@ -142,7 +151,7 @@ test("V90 true HTTP repriced original food provenance through split gift, mail, 
    const recovered=row(1,bought.sourceLine);prove(recovered,1234,"__web_recycle__","食料品",1);
    saved=snap();assert.equal((await ok(a,"recycle/buy",buy)).recycleResult.replayed,true);assert.deepEqual(snap(),saved);
    assert.equal((await call(c,"recycle/buy",{...buy,requestId:"v90_already_sold"})).status,400);assert.deepEqual(snap(),saved);
-   writeFileSync(join(dir,"v66-clock"),String(ready+60000));
+   writeFileSync(join(dir,"v66-clock"),String(Math.max(ready+60000,recovered.purchased_at*1000+wait*1000)));
    const relist={action:"list",itemId:recovered.id,price:2345,requestId:"v90_second_list"};
    const relisted=(await resale(a,relist)).enterpriseResult;
    const second=sql(d=>d.prepare("SELECT * FROM enterprise_resale_items WHERE id=?").get(relisted.listingId));assert.equal(second.source_price,300);assert.equal(fields(second)[17],"2345");
