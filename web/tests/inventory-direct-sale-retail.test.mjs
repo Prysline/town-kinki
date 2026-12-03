@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {decodeLegacyText} from "../src/engine.mjs";
+import {STAT_KEYS,decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables} from "../src/banking.mjs";
-import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {initLegacyItemUseTables,useLegacyItem} from "../src/legacy-item-use.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 import {listRetailDirectSaleProjections,projectRetailDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 
@@ -12,7 +12,8 @@ const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("..
 const now=1760000000000,day="2026-10-09";
 function setup(){
   const db=new DatabaseSync(":memory:");
-  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id),money INTEGER NOT NULL,bank INTEGER NOT NULL,town_id INTEGER NOT NULL); INSERT INTO users VALUES(1),(2); INSERT INTO characters VALUES(1,9999999,9999999,0),(2,9999999,9999999,0);");
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id),money INTEGER NOT NULL,bank INTEGER NOT NULL,town_id INTEGER NOT NULL,stats_json TEXT,body_energy INTEGER,brain_energy INTEGER,recovered_at INTEGER,health_index INTEGER,weight REAL,height INTEGER,bmi REAL,last_meal_at INTEGER); INSERT INTO users VALUES(1),(2); INSERT INTO characters(user_id,money,bank,town_id) VALUES(1,9999999,9999999,0),(2,9999999,9999999,0);");
+  db.prepare("UPDATE characters SET stats_json=?,body_energy=25,brain_energy=35,recovered_at=?,health_index=50,weight=60,height=165,bmi=22,last_meal_at=0").run(JSON.stringify(Object.fromEntries(STAT_KEYS.map(k=>[k,20]))),now);
   initBankTables(db);initLegacyItemUseTables(db);initRetailTables(db);
   return db;
 }
@@ -60,5 +61,37 @@ test("direct sale retail projection preserves day floor and excludes expired, fr
       assert.equal(projectRetailDirectSale({...row,...change},now+60000),null);
     }
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items").get().n,1);
+  }finally{db.close();}
+});
+
+
+test("direct sale real retail purchase, real item use, weighted replenishment and cooldown retain same item ID",()=>{
+  const db=setup();
+  try{
+    const item=catalog.find(x=>x.name==="油取り紙");
+    const first=buy(db,item,1,"sale_real_buy_01");
+    const before=listRetailDirectSaleProjections(db,1,now+60000)[0];
+    const usedAt=now+60001;
+    const used=useLegacyItem(db,1,first.sourceLine,"sale_real_use_01",usedAt);
+    assert.equal(used.replayed,false);
+    assert.equal(used.changes.stats.looks,2);
+    const afterUse=listRetailDirectSaleProjections(db,1,usedAt)[0];
+    assert.equal(afterUse.remaining,before.remaining-1);
+    assert.equal(afterUse.status,"item-cooldown");
+    const next=buyRetailItem(db,1,[item],{shop:"depart1",sku:item.sku,requestId:"sale_real_buy_02",now:usedAt+1,day,hasBuilding:()=>true});
+    assert.equal(next.merged,true);
+    assert.equal(next.sourceLine,first.sourceLine);
+    const cooldown=listRetailDirectSaleProjections(db,1,usedAt+1)[0];
+    assert.equal(cooldown.itemId,before.itemId);
+    assert.equal(cooldown.status,"item-cooldown");
+    assert.equal(cooldown.remaining,afterUse.remaining+item.durability);
+    const expected=Math.floor((before.unitPrice*afterUse.remaining+next.paid)/cooldown.remaining);
+    assert.equal(cooldown.unitPrice,expected);
+    const end=usedAt+Number(item.rawFields[23])*60000;
+    const quote=listRetailDirectSaleProjections(db,1,end)[0];
+    assert.equal(quote.price,expected*cooldown.remaining);
+    assert.equal(quote.itemId,before.itemId);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history WHERE user_id=1").get().n,1);
   }finally{db.close();}
 });
