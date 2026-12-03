@@ -43,7 +43,8 @@ import {parseOriginalInstantLoto,initInstantLotoTables,instantLotoOverview,playI
 import {parseOriginalLoto6,initLoto6Tables,loto6Overview,buyLoto6Ticket,settleLoto6Draw} from "./arcade-loto6.mjs";
 import {parseOriginalMultiCard,initMultiCardTables,multiCardOverview,playMultiCard} from "./arcade-cardw.mjs";
 import {parseOriginalTreasure,initTreasureTables,treasureOverview,openTreasure} from "./arcade-treasure.mjs";
-import {parseOriginalRoadTransport,initRoadTravelTables,roadOverview,beginRoadTrip,arriveRoadTrip} from "./road-travel.mjs";
+import {parseOriginalRoadTransport,initRoadTravelTables,roadOverview} from "./road-travel.mjs";
+import {createRoadRoutes} from "./routes/road-travel.mjs";
 import {parseOriginalOnsenConfig} from "./onsen-source.mjs";
 import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} from "./onsen.mjs";
 import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
@@ -621,6 +622,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const {handleRoadStart,handleRoadArrive}=createRoadRoutes({db,roadSource,gameNow,snapshot,sendJson,HttpError});
+
 const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
 const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
@@ -1010,22 +1013,8 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),treasureResult});
     }
 
-    if(path==="/api/road/start"){
-      let roadStartResult;
-      try{
-        roadStartResult=beginRoadTrip(db,user.id,roadSource,{
-          toTownId:data.toTownId,vehicleSourceLine:data.vehicleSourceLine??null,
-          byBus:data.byBus??false,requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),roadStartResult});
-    }
-    if(path==="/api/road/arrive"){
-      let roadArrivalResult;
-      try{roadArrivalResult=arriveRoadTrip(db,user.id,{tripId:data.tripId,now:gameNow()});}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),roadArrivalResult});
-    }
+    if(path==="/api/road/start") return handleRoadStart(res,user,data);
+    if(path==="/api/road/arrive") return handleRoadArrive(res,user,data);
 
     if (path === "/api/coupon/redeem") return handleCouponRedeem(res,user,data);
 
