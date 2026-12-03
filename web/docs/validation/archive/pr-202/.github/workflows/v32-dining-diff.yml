@@ -1,0 +1,23 @@
+name: V32 dining independent differential (validation only)
+on:
+  push:
+    branches: [validation/v32-dining-three-way-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 90bf53dc84d07ea46470b115cfa768684600d74b^{tree})" = "fd9abf4d51c51fc8f5ce9bda926c4cae379330da"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor 90bf53dc84d07ea46470b115cfa768684600d74b HEAD
+          git worktree add --detach "$RUNNER_TEMP/v32-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git rev-parse a5eb073e21c58ed90e37449af6d527a44d8f0440^{tree})" = "99a2e048375329dca2afff70d9fdaad98aba7402"
+          git worktree add --detach "$RUNNER_TEMP/v32-route" a5eb073e21c58ed90e37449af6d527a44d8f0440
+          node web/scripts/v32-dining-diff.mjs "$RUNNER_TEMP/v32-base" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v32-route"

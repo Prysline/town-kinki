@@ -1,3 +1,4 @@
+import {createCouponRoutes} from "../src/routes/coupon.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -220,5 +221,33 @@ test("多筆兌換先後扣點不會超額，對方的 Web 事件券與獎品獨
     assert.equal(listCouponRedemptions(db,1).length,0);
     assert.equal(listCouponRedemptions(db,2).length,0);
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});
+
+test("優惠券 HTTP handler 沿用 SQLite 交易、重送及錯誤邊界（受控 response）",()=>{
+  const db=fixture();
+  const user={id:1},res={};
+  let snapshots=0,clockReads=0;
+  class HttpError extends Error {constructor(status,message){super(message);this.status=status;}}
+  const {handleCouponRedeem}=createCouponRoutes({
+    db,couponCatalog:catalog,gameNow:()=>{clockReads++;return now;},
+    snapshot:u=>{assert.equal(u,user);snapshots++;return {balance:getCouponBalance(db,u.id)};},
+    sendJson:(r,status,body)=>{assert.equal(r,res);assert.equal(status,200);return body;},HttpError
+  });
+  try{
+    const payload={sourceIndex:0,originalName:"福引券",requestId:"coupon_route_0001"};
+    const first=handleCouponRedeem(res,user,payload);
+    assert.equal(first.balance,3);
+    assert.equal(first.couponResult.replayed,false);
+    const replay=handleCouponRedeem(res,user,payload);
+    assert.equal(replay.balance,3);
+    assert.equal(replay.couponResult.replayed,true);
+    assert.equal(replay.couponResult.sourceLine,first.couponResult.sourceLine);
+    assert.throws(()=>handleCouponRedeem(res,user,{...payload,sourceIndex:-1}),e=>e instanceof HttpError&&e.status===400);
+    assert.equal(clockReads,3);
+    assert.equal(snapshots,2);
+    assert.equal(stored(db).length,1);
+    assert.equal(listCouponRedemptions(db,1).length,1);
+    assert.equal(getCouponBalance(db,1),3);
   }finally{db.close();}
 });
