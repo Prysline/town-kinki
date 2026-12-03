@@ -1,0 +1,2 @@
+# V10｜#158 同步修正 exact 候選複驗
+固定 A d3d68089aa6f594df6d1cdb21a83bfff645d6ccb / 0be07cfb616870375f0caeb98725a539195de8c0。舊 V07/V08/V09 scripts 原行為斷言不變，只更新 candidate/tree 與新增檔案 allowlist。舊紅燈不刪。A 實際差分僅 browser-viewport-smoke.test.mjs 等待存款完成對話框、dismiss 並確認關閉、fixture busy_timeout 5000；原資產/稅務斷言保留。獨立重新執行受控星期一稅務、真時鐘/RNG HTTP 與受控網路遺失 Chrome；另將原 TAP122 測試單獨連續執行三次，每次必須成功、不以重試覆蓋失敗。一般 CI 另列。自然事件命中不強制，不宣稱真人。尚待 CI。禁止合併。
