@@ -1,0 +1,55 @@
+name: U UI visual evidence
+on:
+  pull_request:
+    paths:
+      - 'web/public/**'
+      - 'web/tests/u1-time-theme-browser.test.mjs'
+      - '.github/workflows/u-ui-visual-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  u-visual-evidence:
+    if: startsWith(github.head_ref, 'work/u') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact before and candidate checkout
+        run: |
+          for root in baseline candidate; do
+            git -C "$root" rev-parse HEAD HEAD^{tree}
+          done
+          test "$(git -C baseline rev-parse HEAD)" = "$BASE_SHA"
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Before, real baseline runtime
+        run: node --test candidate/web/tests/u1-time-theme-browser.test.mjs
+        env:
+          U_VISUAL_ROOT: ${{ github.workspace }}/baseline/web
+          U_VISUAL_VARIANT: before
+          U_VISUAL_CAPTURE_DIR: ${{ github.workspace }}/u-visual/before
+      - name: After, real candidate merge runtime
+        if: always()
+        run: node --test candidate/web/tests/u1-time-theme-browser.test.mjs
+        env:
+          U_VISUAL_ROOT: ${{ github.workspace }}/candidate/web
+          U_VISUAL_VARIANT: after
+          U_VISUAL_CAPTURE_DIR: ${{ github.workspace }}/u-visual/after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: u-ui-visual-${{ github.run_id }}-${{ github.run_attempt }}
+          path: u-visual/
+          if-no-files-found: error
+          retention-days: 30

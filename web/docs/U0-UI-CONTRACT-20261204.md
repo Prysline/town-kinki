@@ -30,3 +30,8 @@
 
 ## 證據限制與交付門檻
 本機有 Chromium/Node 22，但 git ls-remote DNS 無法解析 github.com，未能取得完整 runtime checkout、未跑正式 Chrome 或完整 npm test；未取得改前/改後實際 1440/768/375 截圖，不用原稿冒充。靜態測試候選與 CI 狀態須依後續實際原始日誌判讀。U1a 暫留 Draft，待真正 Chrome 單機/多人、原始雙 CI、exact base/head/synthetic tree、完整測試、前後實際截圖核證後才可合併；如有本地/在途未推送檔案不可見，另行記錄。V 獨立驗證及真人驗收另計。下一批優先完成 U0/U1a 截圖證據與跨尺寸實測，再推 U2/其他 U1 切片。無需使用者重大決策。
+
+## U1b：時間變色追加硬契約與 Chrome 證據工具
+使用者追加確認（#280 7390991389）：U0–U7 全階段保留既有遊戲時間變色；07–10 morning、10–16 day、16–18 sunset、18–22 evening、22–07 night；保留時間權威、原版五個地圖色碼、頁面/標頭/固定摘要/按鈕的主題變化，原稿綠色不能固定覆蓋。單機快轉、多人伺服器時間與三視埠納入受影響切片驗收。現行原版 time-theme.test.mjs 不變。
+本批新增獨立 web/tests/u1-time-theme-browser.test.mjs（亦由現行 npm test glob 執行）及 U 專用 PR workflow，對真正 baseline 與 synthetic candidate 各跑同一 Chrome 工具、固定 checkout SHA/tree、保存 PNG/manifest artifact 30日。使用隔離 SQLite clock offset 選擇單機時段，一次真實 5m 按鈕跨 07:00，其他時段為受控 fixture+真 server/Chrome reload；多人實際 register/create/logout/login，使用不同 browser timezone 檢查 server time；三視埠、鍵盤焦點、地圖192格及原圖、computed theme colors、bank tab；不使用強制點擊、不改原測試或既有 workflow。這不是自然長程或真人驗收；未涵蓋跨午夜實際快轉及每一時段的三視埠全排列，另待後續證據。獨立工具短期沿用既有 CDP startup/hit-test helper 的局部複本，避免改動 A/M 在途共同測試；將來成熟後與 M 協調共用，不建立產品第二套介面。
+本次本機 GitHub DNS 仍失敗，無完整 checkout，新增工具尚未實際跑通。前一候選雙 CI 仍 queued，新增提交後以新 exact CI 為準。PNG 需從 Actions artifact 下載實讀；connector 不支援二進位下載時須明記，不將 artifact 存在冒稱目視驗收。無 runtime 變更。
