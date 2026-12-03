@@ -9,15 +9,20 @@ import { displayLoto6DrawReason,formatLoto6DrawNotice } from "../public/loto6-di
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const script=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const diceScript=readFileSync(new URL("../public/modules/arcade-dice.js",import.meta.url),"utf8");
 const shopEffects=readFileSync(new URL("../public/shop-effects.js",import.meta.url),"utf8");
+const jobScript=readFileSync(new URL("../public/modules/jobs.js",import.meta.url),"utf8");
 
 test("原版兩間食堂每日菜單與共用庫存呈現完整且售完時不可下單",()=>{
   assert.match(html,/id="meal-menu-day"/);
   assert.match(html,/兩間食堂各每日抽選最多 30 道/);
-  assert.match(script,/state\.mealMenuDay/);
-  assert.match(script,/meal\.stock/);
-  assert.match(script,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
-  assert.match(script,/button\.disabled=Boolean\(meal\.reason\)/);
+  const diningView=readFileSync(new URL("../public/modules/dining-view.js",import.meta.url),"utf8");
+  assert.match(script,/createDiningView\(\{getState:\(\)=>state,el,text,money,labels,action\}\)/);
+  assert.match(script,/renderDiningMenu\(\);/);
+  assert.match(diningView,/state\.mealMenuDay/);
+  assert.match(diningView,/meal\.stock/);
+  assert.match(diningView,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
+  assert.match(diningView,/button\.disabled=Boolean\(meal\.reason\)/);
 });
 test("三棟訓練建築各一份付款選單：本人卡片、餘額及來源行號",()=>{
   assert.match(html,/原版信用卡/);
@@ -56,25 +61,32 @@ test("原版薪資收款方式可從工作面板儲存，銀行與現金有實�
   assert.match(html,/<option value="bank">轉入普通銀行存款<\/option>/);
   assert.match(script,/salary-payment"\)\.addEventListener\("change"/);
   assert.match(script,/action\("job\/payment",\{payment\}/);
-  assert.match(script,/state\.character\.salaryPayment/);
+  assert.match(jobScript,/state\.character\.salaryPayment/);
 });
 
 test("職業條件只列真正大於零的需求，保留非零體格條件與後端資格限制",()=>{
   assert.match(html,/id="job-filter"><option value="all">全部職業/);
-  assert.match(script,/JOB_REQUIREMENT_KEYS/);
-  assert.match(script,/function jobRequirementsPanel\(job\)/);
-  assert.match(script,/JOB_REQUIREMENT_KEYS\.filter\(key=>Number\(job\.requirements\?\.\[key\]\?\?0\)>0\)/);
-  assert.match(script,/for\(const key of demanded\)/);
-  assert.match(script,/row\.textContent=labels\[key\]\+"｜目前 "\+current\+" ／ 要求 "\+required/);
-  assert.match(script,/required-current/);
-  assert.match(script,/job-condition-met/);
-  assert.match(script,/能力已達 /);
+  assert.match(script,/import \{ createJobsUI \} from "\.\/modules\/jobs\.js"/);
+  assert.ok(script.includes("const {renderJobs}=createJobsUI({getState:()=>state,el,text,money,labels,action});"));
+  assert.ok(script.includes('el("job-search").addEventListener("input", renderJobs)'));
+  assert.ok(script.includes('el("job-filter").addEventListener("change", renderJobs)'));
+  assert.ok(script.includes("renderJobs();"));
+  assert.ok(jobScript.includes("return {renderJobs};"));
+  assert.ok(jobScript.includes('button.addEventListener("click", () => action("job", { key:job.key }, "已選擇職業：" + job.name))'));
+  assert.match(jobScript,/JOB_REQUIREMENT_KEYS/);
+  assert.match(jobScript,/function jobRequirementsPanel\(job\)/);
+  assert.match(jobScript,/JOB_REQUIREMENT_KEYS\.filter\(key=>Number\(job\.requirements\?\.\[key\]\?\?0\)>0\)/);
+  assert.match(jobScript,/for\(const key of demanded\)/);
+  assert.match(jobScript,/row\.textContent=labels\[key\]\+"｜目前 "\+current\+" ／ 要求 "\+required/);
+  assert.match(jobScript,/required-current/);
+  assert.match(jobScript,/job-condition-met/);
+  assert.match(jobScript,/能力已達 /);
   assert.match(css,/\.job-condition-met/);
-  assert.match(script,/if\(job\.bmiMin\|\|job\.bmiMax\)/);
-  assert.match(script,/if\(job\.minHeight>0\)/);
-  assert.match(script,/if\(job\.previousJob\)/);
-  assert.match(script,/details\.append\(finance\)/);
-  assert.match(script,/button\.disabled = Boolean\(job\.reason\)/);
+  assert.match(jobScript,/if\(job\.bmiMin\|\|job\.bmiMax\)/);
+  assert.match(jobScript,/if\(job\.minHeight>0\)/);
+  assert.match(jobScript,/if\(job\.previousJob\)/);
+  assert.match(jobScript,/details\.append\(finance\)/);
+  assert.match(jobScript,/button\.disabled = Boolean\(job\.reason\)/);
 });
 test("職業名稱緊貼原版等級，只有本級 100 XP 進度與 15 級精通文字，不再重複 1500 XP 長條",()=>{
   assert.match(html,/<dt>目前職業<\/dt><dd id="current-job"><\/dd>/);
@@ -100,13 +112,13 @@ test("職業名稱緊貼原版等級，只有本級 100 XP 進度與 15 級精�
 test("職業介紹所還原原版階級星號與就職資格，不混用個人等級",()=>{
   assert.match(html,/id="jobs-panel"/);
   assert.match(html,/職業名稱後的 \* 代表原版職業階級/);
-  assert.match(script,/const rankStars=job\.rank>1\?"\*"\.repeat\(job\.rank-1\):""/);
-  assert.match(script,/title\.textContent = job\.name \+ rankStars/);
-  assert.match(script,/job\.reason\?\(job\.previousJob/);
-  assert.match(script,/尚未解鎖：/);
-  assert.match(script,/目前未達就職條件：/);
-  assert.match(script,/meta\.append\(title,eligibility,desc,requirements\)/);
-  assert.match(script,/button\.disabled = Boolean\(job\.reason\)/);
+  assert.match(jobScript,/const rankStars=job\.rank>1\?"\*"\.repeat\(job\.rank-1\):""/);
+  assert.match(jobScript,/title\.textContent = job\.name \+ rankStars/);
+  assert.match(jobScript,/job\.reason\?\(job\.previousJob/);
+  assert.match(jobScript,/尚未解鎖：/);
+  assert.match(jobScript,/目前未達就職條件：/);
+  assert.match(jobScript,/meta\.append\(title,eligibility,desc,requirements\)/);
+  assert.match(jobScript,/button\.disabled = Boolean\(job\.reason\)/);
   assert.match(css,/\.job \.job-eligibility\.locked/);
 });
 test("工作能量需求與發薪週期保留在操作區，和職業經驗進度分離",()=>{
@@ -172,7 +184,13 @@ test("百貨店實體地圖入口、商品與現金操作需連上真正交易�
     assert.deepEqual(townCellAction(describeTile(key)),{kind:"facility",panelId:"retail-panel"});
   for(const id of ["retail-panel","retail-shop-select","retail-search","retail-items","retail-purchases"])
     assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(script,/function renderRetail\(\)/);
+  const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
+  assert.match(retailView,/function renderRetail\(\)/);
+  assert.match(script,/import \{ createRetailView \} from "\.\/modules\/retail-view\.js"/);
+  assert.match(script,/createRetailView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitRetailPurchase\}\)/);
+  assert.match(retailView,/onPurchase:submitRetailPurchase/);
+  assert.match(script,/el\("retail-shop-select"\)\.addEventListener\("change",renderRetail\)/);
+  assert.match(script,/el\("retail-search"\)\.addEventListener\("input",renderRetail\)/);
   assert.match(script,/api\("retail\/buy",pendingRetailPurchase\)/);
   assert.match(script,/item\.stock<=0/);
   assert.match(script,/renderRetail\(\)/);
@@ -219,11 +237,14 @@ test("自動販賣機真實地圖入口、獨立飲料原價、庫存及結帳�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/jihanki\.cgi/);
   assert.match(html,/不乘百貨三倍/);
-  assert.match(script,/function renderVending\(\)/);
+  const vendingView=readFileSync(new URL("../public/modules/vending-view.js",import.meta.url),"utf8");
+  assert.match(vendingView,/function renderVending\(\)/);
+  assert.match(script,/createVendingView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitVendingPurchase\}\)/);
+  assert.match(vendingView,/onPurchase:submitVendingPurchase/);
   assert.match(script,/api\("retail\/buy",pendingVendingPurchase\)/);
-  assert.match(script,/state\.vendingGoods/);
+  assert.match(vendingView,/state\.vendingGoods/);
   assert.match(script,/item\.price\*quantity/);
-  assert.match(script,/renderShopTable\(el\("vending-items"\),goods/);
+  assert.match(vendingView,/renderShopTable\(el\("vending-items"\),goods/);
   assert.match(script,/if\(cell\.key==="自販機"\)renderVending\(\)/);
 });
 
@@ -236,12 +257,14 @@ test("裝備屋真實地圖、獨立 6 欄商品、購入與換裝倉庫操作�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/soubi\.cgi/);
   assert.match(html,/原價現金單件購買/);
-  assert.match(script,/function renderEquipment\(\)/);
-  assert.match(script,/state\.equipmentGoods/);
-  assert.match(script,/state\.equipmentItems/);
+  const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
+  assert.match(equipmentView,/function renderEquipment\(\)/);
+  assert.match(script,/createEquipmentView\(\{getState:\(\)=>state,el,text,money,submitEquipmentAction\}\)/);
+  assert.match(equipmentView,/getState\(\)\.equipmentGoods/);
+  assert.match(equipmentView,/getState\(\)\.equipmentItems/);
   assert.match(script,/api\("equipment\/"\+action,payload\)/);
-  assert.match(script,/const choices=\[0,1,3,5,10,15,25,50\]/);
-  assert.match(script,/submitEquipmentAction\("forge"/);
+  assert.match(equipmentView,/const choices=\[0,1,3,5,10,15,25,50\]/);
+  assert.match(equipmentView,/submitEquipmentAction\("forge"/);
   assert.match(script,/if\(cell\.key==="装備屋"\)renderEquipment\(\)/);
 });
 
@@ -252,9 +275,13 @@ test("原版禮品店地圖入口、五萬元轉換、指定收件人與跨玩�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 gifutoya\.cgi/);
   assert.match(html,/50,000 元/);
-  assert.match(script,/function renderGiftShop\(\)/);
-  assert.match(script,/state\.giftSources/);
-  assert.match(script,/state\.giftEvents/);
+  const giftView=readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8");
+  assert.match(giftView,/function renderGiftShop\(\)/);
+  assert.match(script,/createGiftView\(\{getState:\(\)=>state,el,text,money,notify,submitGiftAction\}\)/);
+  assert.match(giftView,/submitGiftAction\("convert",\{/);
+  assert.match(giftView,/submitGiftAction\("send",\{/);
+  assert.match(giftView,/state\.giftSources/);
+  assert.match(giftView,/state\.giftEvents/);
   assert.match(script,/api\("gift\/"\+action,payload\)/);
   assert.match(script,/if\(cell\.key==="ギフト屋"\)renderGiftShop\(\)/);
 });
@@ -265,9 +292,14 @@ test("原版「リサイ」回收商店真實地圖入口、二手貨架與本�
       "recycle-sellable","recycle-history"])
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 recycle\.cgi/);
-  assert.match(script,/function renderRecycle\(\)/);
-  assert.match(script,/state\.recycleListings/);
-  assert.match(script,/state\.recycleSellable/);
+  const recycleView=readFileSync(new URL("../public/modules/recycle-view.js",import.meta.url),"utf8");
+  assert.match(recycleView,/function renderRecycle\(\)/);
+  assert.match(script,/createRecycleView\(\{getState:\(\)=>state,el,text,money,submitRecycleAction\}\)/);
+  assert.match(recycleView,/submitRecycleAction\("buy",\{/);
+  assert.match(recycleView,/submitRecycleAction\("sell",\{/);
+  assert.match(recycleView,/state\.recycleHistory/);
+  assert.match(recycleView,/state\.recycleListings/);
+  assert.match(recycleView,/state\.recycleSellable/);
   assert.match(script,/api\("recycle\/"\+action,body\)/);
   assert.match(script,/if\(cell\.key==="リサイ"\)renderRecycle\(\)/);
 });
@@ -672,7 +704,7 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(script,/await api\("mail\/delete",\{mailId\}\)/);
   assert.match(script,/pendingMailAction\.message!==message/);
   assert.match(script,/payload\.message=message/);
-  assert.match(script,/message\.maxLength=1000/);
+  assert.match(readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8"),/message\.maxLength=1000/);
   assert.doesNotMatch(script,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(mailboxView,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
@@ -789,6 +821,8 @@ test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事�
 
 
 test("第54階段：原版合成屋只有真正材料才能製作，表單及資料皆用安全 DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/crafting-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes("renderCraftingView({state,el,text,displayRetailItemName,displayRetailItemCategory,submitCrafting})"));
   assert.deepEqual(townCellAction(describeTile("合成")),{
     kind:"facility",panelId:"crafting-panel"
   });
@@ -800,8 +834,9 @@ test("第54階段：原版合成屋只有真正材料才能製作，表單及資
   assert.ok(script.includes("renderCrafting();"));
   assert.ok(script.includes('await api("crafting/make"'));
   assert.ok(script.includes("pendingCraftingAction"));
-  assert.ok(script.includes("materials"));
+  assert.ok(view.includes("materials"));
   assert.ok(!script.includes("innerHTML=recipe.name"));
+  assert.ok(!view.includes("innerHTML=recipe.name"));
 });
 
 test("第55階段：原版遊樂中心地圖入口與安全下注面板已接真實後端",()=>{
@@ -812,13 +847,18 @@ test("第55階段：原版遊樂中心地圖入口與安全下注面板已接真
     "arcade-dice-quote","arcade-dice-submit","arcade-dice-result","arcade-dice-history"])
     assert.ok(html.includes('id="'+id+'"'));
   assert.ok(html.includes("gamerand.cgi／saikoro.cgi"));
-  assert.ok(script.includes("function renderArcadeDice(){"));
+  assert.ok(diceScript.includes("function renderArcadeDice(){"));
   assert.ok(script.includes("renderArcadeDice();"));
-  assert.ok(script.includes('await api("arcade/dice/play"'));
-  assert.ok(script.includes("pendingArcadeDice"));
-  assert.ok(script.includes("arcadeDiceSubmitting"));
-  assert.ok(script.includes("document.createElement"));
+  assert.ok(script.includes('import { createArcadeDiceUI } from "./modules/arcade-dice.js";'));
+  assert.ok(script.includes("const {renderArcadeDice}=createArcadeDiceUI({"));
+  assert.ok(script.includes("getState:()=>state,replaceState:next=>{state=next;}"));
+  assert.ok(diceScript.includes("return {renderArcadeDice};"));
+  assert.ok(diceScript.includes('await api("arcade/dice/play"'));
+  assert.ok(diceScript.includes("pendingArcadeDice"));
+  assert.ok(diceScript.includes("arcadeDiceSubmitting"));
+  assert.ok(diceScript.includes("document.createElement"));
   assert.ok(!script.includes("innerHTML=round.guess"));
+  assert.ok(!diceScript.includes("innerHTML=round.guess"));
 });
 
 test("第56階段：遊樂中心新增HighLow真實下注、牌桌與本人紀錄，安全DOM呈現",()=>{
@@ -1001,6 +1041,8 @@ test("第65階段：真實百貨車輛顯示來源與耐久，仍使用原安全
 });
 
 test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒絕虛構漁獲",()=>{
+  const view=readFileSync(new URL("../public/modules/fishing-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes('renderFishingView({state,el,text,money,displayRetailItemName,submitFishingAction})'));
   for(const key of ["釣り","販売1"])
     assert.deepEqual(townCellAction(describeTile(key)),{
       kind:"facility",panelId:"fishing-panel"
@@ -1014,15 +1056,15 @@ test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒�
   assert.match(html,/int\(rand\(3\)\)/);
   assert.match(script,/function renderFishing\(\)/);
   assert.match(script,/renderFishing\(\);/);
-  assert.match(script,/state\.fishing\?\?/);
-  assert.match(script,/submitFishingAction\("bait\/buy"/);
-  assert.match(script,/submitFishingAction\("cast"/);
-  assert.match(script,/submitFishingAction\("sell"/);
+  assert.match(view,/state\.fishing\?\?/);
+  assert.match(view,/submitFishingAction\("bait\/buy"/);
+  assert.match(view,/submitFishingAction\("cast"/);
+  assert.match(view,/submitFishingAction\("sell"/);
   assert.match(script,/await api\("fishing\/"\+actionName,data\)/);
   assert.match(script,/crypto\.randomUUID\(\)/);
-  assert.match(script,/button\.disabled|buy\.disabled=!canBuy/);
+  assert.match(view,/button\.disabled|buy\.disabled=!canBuy/);
   assert.match(script,/item\.origin==="fishing"/);
-  assert.doesNotMatch(script,/innerHTML\s*=\s*item\.name/);
+  assert.doesNotMatch(view,/innerHTML\s*=\s*item\.name/);
 });
 
 test("IT-02 本人優惠券與一般類別合法載具在背包可進入公路，其他物品不冒充載具",()=>{

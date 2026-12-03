@@ -1,0 +1,51 @@
+name: V39 V40 independent three-way differential (validation only)
+on:
+  push:
+    branches: [validation/v39-v40-coupon-fishing-three-way-20261201]
+jobs:
+  coupon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/coupon-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          git -C "$RUNNER_TEMP/coupon-0" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse c1cc9afaccc2ce281e33b81b427c6e363f67ddb6^{tree})" = "ebab2e1477480de4d78b700bf5309dc3fdbb2877"
+          git worktree add --detach "$RUNNER_TEMP/coupon-1" c1cc9afaccc2ce281e33b81b427c6e363f67ddb6
+          git -C "$RUNNER_TEMP/coupon-1" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 3ad2506b17f048e362c5327de57b921c3c895ae7^{tree})" = "83afda1968a14b56aee155383fa118deb02d4cad"
+          git worktree add --detach "$RUNNER_TEMP/coupon-2" 3ad2506b17f048e362c5327de57b921c3c895ae7
+          git -C "$RUNNER_TEMP/coupon-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v39-v40-three-way-diff.mjs coupon "$RUNNER_TEMP/coupon-0" "$RUNNER_TEMP/coupon-1" "$RUNNER_TEMP/coupon-2"
+  fishing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/fishing-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          git -C "$RUNNER_TEMP/fishing-0" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 929034b2ae0ef446d292da54761bc514e3672cf6^{tree})" = "def3be39785ebaee603a20b49a2d42d79b1583ce"
+          git worktree add --detach "$RUNNER_TEMP/fishing-1" 929034b2ae0ef446d292da54761bc514e3672cf6
+          git -C "$RUNNER_TEMP/fishing-1" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse d4e879d6a4e5ad81f5c7dfb1a17cfce6476dccc2^{tree})" = "259e744697d2e6ee79c04445fea4ca87f529227d"
+          git worktree add --detach "$RUNNER_TEMP/fishing-2" d4e879d6a4e5ad81f5c7dfb1a17cfce6476dccc2
+          git -C "$RUNNER_TEMP/fishing-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v39-v40-three-way-diff.mjs fishing "$RUNNER_TEMP/fishing-0" "$RUNNER_TEMP/fishing-1" "$RUNNER_TEMP/fishing-2"
