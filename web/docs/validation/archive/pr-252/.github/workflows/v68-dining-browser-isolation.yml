@@ -1,0 +1,53 @@
+name: V68 dining browser historical isolation (validation only)
+on:
+  push:
+    branches: ['validation/v68-dining-browser-isolation-20261203']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sha: d735158ed7f9a378b8d406c5f084428dbd753323
+            tree: fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4
+            label: formal
+          - sha: 700d935ddfccfc301fc8f59d15ee604d273f4626
+            tree: bc39a4599d4b6d52cacf0a3801f0646b2a023827
+            label: m221
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v68-original" ${{ matrix.sha }}
+          test "$(git -C "$RUNNER_TEMP/v68-original" rev-parse HEAD^{tree})" = "${{ matrix.tree }}"
+          git -C "$RUNNER_TEMP/v68-original" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cd "$RUNNER_TEMP/v68-original/web"
+          node --test --test-name-pattern='^Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻$' tests/browser-viewport-smoke.test.mjs
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v68-diagnostic" 700d935ddfccfc301fc8f59d15ee604d273f4626
+          test "$(git -C "$RUNNER_TEMP/v68-diagnostic" rev-parse HEAD^{tree})" = "bc39a4599d4b6d52cacf0a3801f0646b2a023827"
+          git -C "$RUNNER_TEMP/v68-diagnostic" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          node web/scripts/v68-dining-form-diagnostic.mjs "$RUNNER_TEMP/v68-diagnostic/web/tests/browser-viewport-smoke.test.mjs"
+          git -C "$RUNNER_TEMP/v68-diagnostic" diff -- web/tests/browser-viewport-smoke.test.mjs
+          cd "$RUNNER_TEMP/v68-diagnostic/web"
+          node --test --test-name-pattern='^Chrome M1：食堂雙菜單、實際用餐扣款庫存及冷卻$' tests/browser-viewport-smoke.test.mjs
