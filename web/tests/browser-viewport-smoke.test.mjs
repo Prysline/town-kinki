@@ -2364,3 +2364,48 @@ test("SC-02 Chrome 私人信箱同封普通禮品／優惠券與 K 點，耗盡�
   console.log("SC02_COMPOSITE_MAIL_CHROME "+JSON.stringify({ordinaryGift:true,coupon:true,kpoints:8,replayed:true,accountIsolation:true,widths:[1440,375,768]}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+
+test("Chrome M1：多人信箱寄收、純文字安全、各自刪除及重載",{timeout:90000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-mailbox-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"),"multi");chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"Boolean(document.querySelector('#auth'))","多人登入");
+    const post=(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+    const password="m1-mail-test-password";
+    for(const [username,name] of [["m1mailrecipient","模組收信居民"],["m1mailsender","模組寄信居民"]]){
+      assert.equal((await post("register",{username,password})).status,200);
+      assert.equal((await post("character",{name,gender:"other",stats})).status,200);
+    }
+    const openMailbox=async()=>{
+      await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden","實際登入畫面");
+      await click(chrome,"#facility-tab-mail");await until(chrome,"!document.querySelector('#facility-pane-mail').hidden","郵件分頁");
+    };
+    await openMailbox();assert.match(await evaluate(chrome,"document.querySelector('#mail-messages').textContent"),/沒有收件或寄件/);
+    await fill(chrome,"#mail-recipient","模組收信居民");
+    const message='<img src=x onerror="window.mailInjected=true">繁體中文站內信';
+    await evaluate(chrome,"(()=>{const e=document.querySelector('#mail-message');e.value="+JSON.stringify(message)+";e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await click(chrome,"#mail-compose button[type=submit]");
+    await until(chrome,"document.querySelector('#mail-messages li strong')?.textContent.includes('寄給 模組收信居民')","寄件副本");
+    const sent=await get();assert.equal(sent.mailbox.length,1);assert.equal(sent.mailbox[0].message,message);assert.equal(sent.mailbox[0].type,"plain");assert.equal(sent.mailbox[0].direction,"sent");
+    const verifyText=async()=>{
+      assert.equal(await evaluate(chrome,"document.querySelector('#mail-messages li p').textContent"),message);
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#mail-messages img').length"),0);
+      assert.equal(await evaluate(chrome,"Boolean(window.mailInjected)"),false);
+      assert.match(await evaluate(chrome,"document.querySelector('#mail-status').textContent"),/1／50/);
+    };
+    await verifyText();for(const width of [768,375]){await viewport(chrome,width,width===375?812:1024);await verifyText();}
+    await openMailbox();await verifyText();
+    assert.equal((await post("login",{username:"m1mailrecipient",password})).status,200);await openMailbox();await verifyText();
+    const received=await get();assert.equal(received.mailbox.length,1);assert.equal(received.mailbox[0].direction,"inbox");assert.equal(received.mailbox[0].otherName,"模組寄信居民");assert.notEqual(received.mailbox[0].id,sent.mailbox[0].id);
+    await evaluate(chrome,"window.confirm=()=>true");await click(chrome,"#mail-messages li button");
+    await until(chrome,"document.querySelector('#mail-messages').textContent.includes('沒有收件或寄件')","收件人刪除自己的副本");
+    assert.equal((await get()).mailbox.length,0);await openMailbox();assert.equal((await get()).mailbox.length,0);
+    assert.equal((await post("login",{username:"m1mailsender",password})).status,200);await openMailbox();await verifyText();assert.equal((await get()).mailbox[0].id,sent.mailbox[0].id);
+    console.log("UI_MAILBOX "+JSON.stringify({widths:[1440,768,375],plainText:true,ownership:true,reload:true,human:false}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});

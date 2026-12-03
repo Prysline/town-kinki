@@ -7,7 +7,8 @@ const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 test("A13.34 真前端郵件提交函式：跨帳號延遲回應、未確認附件及重送",async()=>{
   assert.match(html,/id="mail-kpoint"[^>]*name="kpointAmount"/);
-  assert.match(app,/points\.textContent="K 點附件："/);
+  const mailboxView=readFileSync(new URL("../public/modules/mailbox-view.js",import.meta.url),"utf8");
+  assert.match(mailboxView,/points\.textContent="K 點附件："/);
   assert.match(app,/physicalCouponSaleUI\.suspend\(\);suspendPrivateMail\(\)/);
   assert.match(app,/physicalCouponSaleUI\.resume\(\);resumePrivateMail\(\)/);
   const fields=Object.fromEntries(["mail-recipient","mail-message","mail-kpoint","mail-submit"].map(id=>[id,{value:"",disabled:false}]));
@@ -19,7 +20,7 @@ test("A13.34 真前端郵件提交函式：跨帳號延遲回應、未確認附�
     sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     crypto:{randomUUID:()=>("mail_request_"+(++id))},render(){},notify:(...v)=>notices.push(v),
     api:(path,body)=>new Promise((resolve,reject)=>calls.push({path,body,resolve,reject}))});
-  const start=app.indexOf("let pendingMailAction=null;"),end=app.indexOf("function renderMailbox(){",start);
+  const start=app.indexOf("let pendingMailAction=null;"),end=app.indexOf("const {renderMailbox}=createMailboxView(",start);
   assert.ok(start>=0&&end>start);
   vm.runInContext(app.slice(start,end),ctx);
   const run=source=>vm.runInContext(source,ctx);
@@ -64,7 +65,7 @@ test("A13.36 複合郵件使用同一 scope／請求；普通禮品與券、遺�
     sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     crypto:{randomUUID:()=>("composite_request_"+(++id))},render(){},notify:(...v)=>notices.push(v),
     api:(path,body)=>new Promise((resolve,reject)=>calls.push({path,body,resolve,reject}))});
-  const start=app.indexOf("let pendingMailAction=null;"),end=app.indexOf("function renderMailbox(){",start);
+  const start=app.indexOf("let pendingMailAction=null;"),end=app.indexOf("const {renderMailbox}=createMailboxView(",start);
   assert.ok(start>=0&&end>start);vm.runInContext(app.slice(start,end),ctx);
   const run=source=>vm.runInContext(source,ctx);
   run("syncPrivateMailScope()");
