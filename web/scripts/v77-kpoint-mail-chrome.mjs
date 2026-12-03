@@ -279,7 +279,7 @@ test("V77 actual Chrome ordinary K point mail: cancellation, rollback, lost resp
    assert.equal(await evaluate(chrome,"(()=>{const e=document.querySelector('#mail-message');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,"+JSON.stringify(message)+");e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return e.value;})()"),message);
  };
  const pending='document.querySelector("#mail-submit")?.textContent==="重送未確認郵件"&&document.querySelector("#mail-submit")?.disabled===false';
- const expectedBalances=(v)=>assert.deepEqual(snapshot().balances,accounts.map((x,i)=>({name:x[1],kpoint:v[i]})));
+ const expectedBalances=(v)=>assert.deepEqual(snapshot().balances.map(row=>({...row})),accounts.map((x,i)=>({name:x[1],kpoint:v[i]})));
  try{
    web=await startWeb(dir,"multi");chrome=await openChrome(join(ws,"chrome"));
    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
