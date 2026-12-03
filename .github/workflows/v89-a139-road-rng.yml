@@ -1,0 +1,157 @@
+name: V89 A13.39 road RNG and retained historical scenarios (validation only)
+on:
+  road-chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68^{tree})" = 4bcdd3482ee04ab8f8ddc304389155f3e208703c
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_lib.pl town_maker.cgi command.pl dat_dir/syouhin.cgi town_ini.cgi; do
+            test "$(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V89_SOURCE $p $(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v89" 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68
+          git -C "$RUNNER_TEMP/v89" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v89" status --porcelain)"
+          git show 26478d3f9bf5a71cccfc50ca54579e752910a860:web/scripts/v47-v49-m-scenario.mjs > "$RUNNER_TEMP/v89-script"
+          test "$(git hash-object "$RUNNER_TEMP/v89-script")" = 791dc658687af422c54172ec4ac64a0257121786
+          cp "$RUNNER_TEMP/v89-script" "$RUNNER_TEMP/v89/web/scripts/v47-v49-m-scenario.mjs"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v89"
+          V_KIND=road TZ=UTC node --test web/scripts/v47-v49-m-scenario.mjs > "$RUNNER_TEMP/v89-road.log" 2>&1 || { grep -v 'V_DIFF ' "$RUNNER_TEMP/v89-road.log"; exit 1; }
+          grep -v 'V_DIFF ' "$RUNNER_TEMP/v89-road.log"
+          test "$(grep -c '# V_DIFF ' "$RUNNER_TEMP/v89-road.log")" = 6
+  road-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68^{tree})" = 4bcdd3482ee04ab8f8ddc304389155f3e208703c
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_lib.pl town_maker.cgi command.pl dat_dir/syouhin.cgi town_ini.cgi; do
+            test "$(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V89_SOURCE $p $(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v89" 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68
+          git -C "$RUNNER_TEMP/v89" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v89" status --porcelain)"
+          git show 26478d3f9bf5a71cccfc50ca54579e752910a860:web/scripts/v51-road-original-branches.mjs > "$RUNNER_TEMP/v89-script"
+          test "$(git hash-object "$RUNNER_TEMP/v89-script")" = ea264d8a3d4f8d31e72993e173293ea5d761a861
+          cp "$RUNNER_TEMP/v89-script" "$RUNNER_TEMP/v89/web/scripts/v51-road-original-branches.mjs"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v89"
+          node --test web/scripts/v51-road-original-branches.mjs
+  monday-training-tax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68^{tree})" = 4bcdd3482ee04ab8f8ddc304389155f3e208703c
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_lib.pl town_maker.cgi command.pl dat_dir/syouhin.cgi town_ini.cgi; do
+            test "$(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V89_SOURCE $p $(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v89" 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68
+          git -C "$RUNNER_TEMP/v89" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v89" status --porcelain)"
+          git show 3f8db52c0b29c44573337e684c21ab05a788e1e0:web/tests/v03-monday-training-tax.test.mjs > "$RUNNER_TEMP/v89-script"
+          test "$(git hash-object "$RUNNER_TEMP/v89-script")" = e2b88b808db23362a654a9867037e73f26bbb6c7
+          cp "$RUNNER_TEMP/v89-script" "$RUNNER_TEMP/v89/web/tests/v03-monday-training-tax.test.mjs"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v89"
+          node --test web/tests/v03-monday-training-tax.test.mjs
+  road-source-rng:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68^{tree})" = 4bcdd3482ee04ab8f8ddc304389155f3e208703c
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_lib.pl town_maker.cgi command.pl dat_dir/syouhin.cgi town_ini.cgi; do
+            test "$(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V89_SOURCE $p $(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v89" 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68
+          git -C "$RUNNER_TEMP/v89" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v89" status --porcelain)"
+          git show 26478d3f9bf5a71cccfc50ca54579e752910a860:web/scripts/v51-road-original-branches.mjs > "$RUNNER_TEMP/v89-script"
+          test "$(git hash-object "$RUNNER_TEMP/v89-script")" = ea264d8a3d4f8d31e72993e173293ea5d761a861
+          cp "$RUNNER_TEMP/v89-script" "$RUNNER_TEMP/v89/web/scripts/v51-road-original-branches.mjs"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v89"
+          node "$GITHUB_WORKSPACE/web/scripts/v89-adapt-v51.mjs" web/scripts/v51-road-original-branches.mjs
+          node --test web/scripts/v51-road-original-branches.mjs
+  road-a-source-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68^{tree})" = 4bcdd3482ee04ab8f8ddc304389155f3e208703c
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_lib.pl town_maker.cgi command.pl dat_dir/syouhin.cgi town_ini.cgi; do
+            test "$(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V89_SOURCE $p $(git rev-parse "5efcaa8b0dce42b335d1ea935233d1d0e22bbb68:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v89" 5efcaa8b0dce42b335d1ea935233d1d0e22bbb68
+          git -C "$RUNNER_TEMP/v89" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v89" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v89"
+          node --test web/tests/road-travel.test.mjs
