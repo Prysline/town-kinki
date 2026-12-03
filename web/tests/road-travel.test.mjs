@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText,STAT_KEYS} from "../src/engine.mjs";
 import {parseOriginalTreasure,initTreasureTables,TREASURE_ORIGIN} from "../src/arcade-treasure.mjs";
@@ -493,13 +494,14 @@ test("第64階段巴士：持有輪滑車也不迷路／事故／鍛鍊，出發
   const db=setup();
   try{
     const roller=giveVehicle(db,"ローラースルーゴーゴー");
-    const before=scores(db);
+    const before=scores(db),draws=[];
     const started=beginRoadTrip(db,1,rules,{
       toTownId:2,byBus:true,requestId:"phase64_bus_with_roller",now:NOW,
-      randomIndex:()=>{throw new Error("巴士不應抽事故或鍛鍊");},
-      lostRandomIndex:()=>{throw new Error("巴士應取消迷路");},
+      randomIndex:n=>{draws.push(n);assert.equal(n,10);return 0;},
+      lostRandomIndex:()=>{throw new Error("持有輪滑車不抽迷路");},
       rerouteRandomIndex:()=>{throw new Error("巴士不應重抽目的地");}
     });
+    assert.deepEqual(draws,[10],"原版巴士仍抽事故一次，之後覆蓋旗標；沒有鍛鍊");
     assert.equal(started.vehicleName,"バス");
     assert.equal(started.byBus,true);
     assert.equal(started.farePaid,500);
@@ -1015,4 +1017,68 @@ test("A13.37 同名ポルシェ：真百貨禮品與真券獎車的明確選列�
     assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining-1);
     assert.equal(trips(db),2);
   }finally{db.close();}
+});
+
+test("A13.39 原版 Perl 公路 RNG 可達控制流程：徒步、巴士、車輛及迷路訊息直接 exit",()=>{
+  const segment=(s,first,last,start=0)=>{
+    const a=s.indexOf(first,start),b=s.indexOf(last,a+first.length);
+    assert.ok(a>=start&&b>a,first);return s.slice(a,b);
+  };
+  const lost=segment(lib,"if ($in{'maemati'} != 3){","while(($syudan_name,$sokudo) = each %idou_syudan)");
+  const travel=segment(lib,"#+++++++++バスで移動++++++++++","$idou_time = time + $matiidou_time2;");
+  const message=segment(lib,"sub message {","sub message_only {");
+  assert.match(message,/\bexit\s*;/);
+  const gate=segment(maker,"if ($in{'ziko_flag'} eq \"on\" && $in{'ziko_idousyudan'} ne \"徒歩\"){","\n");
+  const tail=segment(maker,"if ($in{'maigo'} eq 'yes'){","&event_happen;",maker.indexOf(gate));
+  // Execute frozen Perl RNG branches and actual message() exit. Only substitute
+  // the selected vehicle (existing Web adaptation), inventory/file and header I/O.
+  const perl=[
+    'BEGIN { *CORE::GLOBAL::rand=sub { my ($n)=@_; push @bounds,0+$n; my $r=shift @rolls; die "bad roll $n" unless defined($r)&&$r>=0&&$r<$n; return $r; }; }',
+    'my ($origin,$roller,$vehicle,$bus,$target)=splice @ARGV,0,5; @rolls=@ARGV;',
+    '$in{"maemati"}=$origin; $in{"command"}=$bus?"mati_idou2":"mati_idou"; $in{"town_no"}=$target; $ziko_idousyudan=$vehicle; $ziko_kakuritu=10;',
+    'sub motimono_kensa_ev { $kensa_flag=$roller; } sub temp_routin {} sub log_kousin {} sub unlock {} sub header {} sub error { die $_[0]; }',
+    'END { print "\nROAD_ORACLE:",join(",",@bounds),"|",($in{"maigo"} eq "yes"?1:0),"|",($in{"ziko_flag"} eq "on" && $in{"ziko_idousyudan"} ne "徒歩"?1:0),"|",$in{"town_no"},"|",scalar(@rolls),"\n"; }',
+    message,lost,travel,
+    '$in{"maigo"}=$maigo; $in{"ziko_flag"}=$ziko_flag; $in{"ziko_idousyudan"}=$ziko_idousyudan;',
+    gate,tail
+  ].join("\n");
+  const cases=[
+    {name:"徒步迷路、事故旗標忽略",origin:0,rolls:[0,14,14,14,14,14,0,3],bounds:[5,15,15,15,15,15,10,4],lost:true,accident:false,town:1},
+    {name:"徒步無迷路",origin:0,rolls:[4,14,14,14,14,14,0],bounds:[5,15,15,15,15,15,10],lost:false,accident:false,town:1},
+    {name:"巴士迷路／事故均覆蓋",origin:0,bus:true,rolls:[0,0],bounds:[5,10],lost:false,accident:false,town:1},
+    {name:"巴士持有輪滑車",origin:0,bus:true,roller:true,rolls:[0],bounds:[10],lost:false,accident:false,town:1},
+    {name:"巴士四號城",origin:3,bus:true,rolls:[0],bounds:[10],lost:false,accident:false,town:1},
+    {name:"汽車單純迷路",origin:0,vehicle:"フェラーリ",rolls:[0,9,3],bounds:[5,10,4],lost:true,accident:false,town:1},
+    {name:"汽車事故兼迷路、訊息 exit",origin:0,vehicle:"フェラーリ",rolls:[0,0,2],bounds:[5,10,4],lost:true,accident:true,town:2},
+    {name:"汽車單純事故",origin:0,vehicle:"フェラーリ",rolls:[4,0],bounds:[5,10],lost:false,accident:true,town:1},
+    {name:"自行車五項鍛鍊",origin:0,vehicle:"自転車",rolls:[4,2,3,4,3,4,0],bounds:[5,15,15,15,15,15,10],lost:false,accident:true,town:1}
+  ];
+  for(const [i,c] of cases.entries()){
+    const output=execFileSync("perl",["-e",perl,String(c.origin),c.roller?"1":"0",c.vehicle??"徒歩",c.bus?"1":"0","1",...c.rolls.map(String)],{encoding:"utf8"});
+    const match=output.match(/ROAD_ORACLE:([0-9,]+)\|([01])\|([01])\|(\d+)\|(\d+)/);
+    assert.ok(match,c.name);
+    assert.deepEqual(match[1].split(",").map(Number),c.bounds,c.name);
+    assert.deepEqual(match.slice(2).map(Number),[Number(c.lost),Number(c.accident),c.town,0],c.name);
+    const db=setup();
+    try{
+      db.prepare("UPDATE characters SET town_id=? WHERE user_id=1").run(c.origin);
+      if(c.roller)giveVehicle(db,"ローラースルーゴーゴー",{sourceLine:3000002});
+      const line=c.vehicle?giveVehicle(db,c.vehicle):null;
+      const queue=[...c.rolls],draws=[];
+      const roll=n=>{draws.push(n);assert.ok(queue.length,c.name+" unexpected RNG");return queue.shift();};
+      const args={toTownId:1,byBus:Boolean(c.bus),vehicleSourceLine:line,requestId:"a1339_rng_case_"+i,now:NOW,
+        randomIndex:roll,lostRandomIndex:roll,rerouteRandomIndex:roll};
+      const trip=beginRoadTrip(db,1,rules,args);
+      assert.deepEqual(draws,c.bounds,c.name);assert.deepEqual(queue,[]);
+      assert.equal(trip.accident,undefined);assert.equal(trip.lost,undefined);
+      assert.equal(beginRoadTrip(db,1,rules,args).replayed,true);
+      const done=arrive(db,{tripId:trip.id,now:trip.arrivalAt});
+      assert.equal(done.accident,c.accident);assert.equal(done.lost,c.lost);
+      assert.equal(done.rerouted,c.accident&&c.lost);assert.equal(done.toTownId,c.town);
+      assert.equal(arrive(db,{tripId:trip.id,now:trip.arrivalAt}).replayed,true);
+      assert.deepEqual(draws,c.bounds,"原請求與抵達重送不重抽");
+      if(c.bus){assert.deepEqual(done.exercise,{});assert.equal(done.farePaid,500);}
+      if(!c.vehicle)assert.equal(done.durabilityAfter,null);
+    }finally{db.close();}
+  }
 });
