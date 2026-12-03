@@ -9,10 +9,10 @@ import {initBankTables,setBankActorDailyHook,settleBankInterest,settleBankIntere
 import {parseEnterpriseRules} from "../src/enterprise-source.mjs";
 import {parseResaleRules} from "../src/enterprise-resale-source.mjs";
 import {initLegacyInventoryTables,listLegacyInventoryItems} from "../src/legacy-inventory.mjs";
-import {initGiftTables,listGiftSources,convertToGift} from "../src/gift-shop.mjs";
-import {initRecycleTables,listRecycleSellable} from "../src/recycle.mjs";
-import {initLegacyItemUseTables,supportsLegacyItemUse} from "../src/legacy-item-use.mjs";
-import {retailItemDetails} from "../src/retail.mjs";
+import {initGiftTables,listGiftSources,convertToGift,sendGift} from "../src/gift-shop.mjs";
+import {initRecycleTables,listRecycleSellable,sellToRecycle,buyFromRecycle} from "../src/recycle.mjs";
+import {initLegacyItemUseTables,supportsLegacyItemUse,useLegacyItem} from "../src/legacy-item-use.mjs";
+import {retailItemDetails,parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 import {initWholesaleTables} from "../src/wholesale.mjs";
 import {initEnterpriseTables,buildExtraEnterprise,remodelExtraEnterprise,enterpriseOverview,mutateEnterprise,settleEnterpriseIncomeInTransaction,settleEnterpriseAccessInTransaction,resaleOverview,mutateResale,manufacturingOverview,previewManufacturing,produceManufacturing} from "../src/enterprise-store.mjs";
 const src=n=>decodeLegacyText(readFileSync(new URL("../../"+n,import.meta.url)));
@@ -372,5 +372,91 @@ test("HS-03 resale price change preserves exact original item effect price prove
   assert.equal(next.resale_source_price,2000000);
   assert.equal(JSON.parse(next.raw_fields_json)[17],"54321");
   assert.equal(listLegacyInventoryItems(db,2,50,retailItemDetails,now+60000).find(x=>x.sourceLine===buyAgain.sourceLine).details.randomizedEffects,true);
+ }finally{db.close();}
+});
+
+test("A13.40 原版改價食品：真購入、闇市、拆禮、寄送、回收、再上架及實際使用保持原始價格證據",()=>{
+ const db=setup();try{
+  initLegacyItemUseTables(db);initGiftTables(db);initRecycleTables(db);initRetailTables(db);
+  db.exec("ALTER TABLE characters ADD COLUMN body_energy INTEGER NOT NULL DEFAULT 1000; ALTER TABLE characters ADD COLUMN brain_energy INTEGER NOT NULL DEFAULT 1000; ALTER TABLE characters ADD COLUMN recovered_at INTEGER NOT NULL DEFAULT 0; ALTER TABLE characters ADD COLUMN health_index INTEGER NOT NULL DEFAULT 50; ALTER TABLE characters ADD COLUMN weight REAL NOT NULL DEFAULT 65; ALTER TABLE characters ADD COLUMN height INTEGER NOT NULL DEFAULT 170; ALTER TABLE characters ADD COLUMN bmi REAL NOT NULL DEFAULT 22.5; ALTER TABLE characters ADD COLUMN last_meal_at INTEGER NOT NULL DEFAULT 0;");
+  db.prepare("UPDATE characters SET recovered_at=?").run(now);
+  const h=build(db,"resale",1,"a1340_build_resale");
+  const rr=parseResaleRules(src("basic.cgi"),src("mothimonohanbai.cgi"),src("town_ini.cgi"));
+  const goods=parseLegacyRetailCatalog(src("dat_dir/syouhin.cgi")).filter(x=>x.name==="笹かまぼこ");
+  assert.equal(goods.length,1);assert.equal(goods[0].rawFields[17],"300");
+  ensureRetailDay(db,goods,today,()=>0);
+  const retail=buyRetailItem(db,1,goods,{shop:"depart1",sku:goods[0].sku,quantity:3,
+   requestId:"a1340_paid_retail",now:now-60000,day:today,hasBuilding:()=>true});
+  const row=(uid,line)=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(uid,line);
+  const fields=x=>JSON.parse(x.raw_fields_json);
+  const run=(uid,args,time=now)=>mutateResale(db,rr,uid,{houseId:h.houseId,now:time,today,...args});
+  const orig=row(1,retail.sourceLine);
+  assert.equal(orig.category,"食料品");assert.equal(orig.durability,3);assert.equal(orig.resale_source_price,null);
+  const listed=run(1,{action:"list",itemId:orig.id,price:1234,requestId:"a1340_reprice"});
+  const retrieved=run(1,{action:"buy",listingId:listed.listingId,requestId:"a1340_retrieve"});
+  assert.equal(row(1,retrieved.sourceLine).resale_source_price,300);
+  const splitArgs={sourceLine:retrieved.sourceLine,quantity:2,requestId:"a1340_split",now,hasBuilding:()=>true};
+  const gift=convertToGift(db,1,splitArgs);
+  assert.notEqual(gift.giftSourceLine,retrieved.sourceLine);
+  assert.equal(row(1,retrieved.sourceLine).durability,1);
+  assert.equal(row(1,retrieved.sourceLine).resale_source_price,300);
+  assert.equal(row(1,gift.giftSourceLine).resale_source_price,300);
+  assert.equal(row(1,gift.giftSourceLine).durability,2);
+  assert.equal(convertToGift(db,1,splitArgs).replayed,true);
+  const sendArgs={sourceLine:gift.giftSourceLine,quantity:1,recipientName:"居民2",requestId:"a1340_send",now:now+1000};
+  const sent=sendGift(db,1,sendArgs);
+  assert.equal(sendGift(db,1,sendArgs).replayed,true);
+  assert.equal(row(1,gift.giftSourceLine).durability,1);
+  const received=row(2,sent.giftSourceLine);
+  assert.equal(received.category,"ギフト商品");assert.equal(received.resale_source_price,300);
+  assert.equal(fields(received)[17],"1234");assert.equal(fields(received)[31],"0");
+  const later=now+1000+30*60000;
+  const sellArgs={sourceLine:sent.giftSourceLine,requestId:"a1340_recycle_sell",now:later,hasBuilding:()=>true};
+  db.exec("CREATE TRIGGER a1340_fail_shelf BEFORE INSERT ON recycle_listings BEGIN SELECT RAISE(ABORT,'provenance shelf fault'); END;");
+  assert.throws(()=>sellToRecycle(db,2,sellArgs),/provenance shelf fault/);
+  assert.deepEqual(row(2,sent.giftSourceLine),received);
+  db.exec("DROP TRIGGER a1340_fail_shelf");
+  const sold=sellToRecycle(db,2,sellArgs);
+  assert.equal(sold.amount,0);assert.equal(row(2,sent.giftSourceLine),undefined);
+  const shelf=db.prepare("SELECT * FROM recycle_listings WHERE id=?").get(sold.newListingId);
+  assert.equal(shelf.category,"食料品");assert.equal(shelf.resale_source_price,300);assert.equal(fields(shelf)[17],"1234");
+  const buyArgs={listingId:shelf.id,requestId:"a1340_recycle_buy",now:later,hasBuilding:()=>true};
+  const bought=buyFromRecycle(db,1,buyArgs);
+  assert.equal(buyFromRecycle(db,1,buyArgs).replayed,true);
+  assert.throws(()=>buyFromRecycle(db,3,{...buyArgs,requestId:"a1340_third_buy"}),/已售出/);
+  const item=row(1,bought.sourceLine);
+  assert.equal(item.original_id,"__web_recycle__");assert.equal(item.resale_source_price,300);
+  assert.equal(item.category,"食料品");assert.equal(fields(item)[17],"1234");
+  assert.equal(supportsLegacyItemUse(fields(item)),false);
+  assert.equal(supportsLegacyItemUse(fields(item),{originalId:item.original_id,resaleSourcePrice:300}),true);
+  assert.equal(supportsLegacyItemUse(fields(item),{originalId:"old_import",resaleSourcePrice:300}),false);
+  assert.equal(listLegacyInventoryItems(db,1,50,retailItemDetails,later).find(x=>x.sourceLine===bought.sourceLine).details.usage,"supported");
+  const relisted=run(1,{action:"list",itemId:item.id,price:2345,requestId:"a1340_relist"},later+60000);
+  const final=run(3,{action:"buy",listingId:relisted.listingId,requestId:"a1340_final_buy"},later+60000);
+  const finalItem=row(3,final.sourceLine);
+  assert.equal(finalItem.resale_source_price,300);assert.equal(fields(finalItem)[17],"2345");
+  const forged=fields(finalItem);forged[11]="999";
+  assert.equal(supportsLegacyItemUse(forged,{originalId:finalItem.original_id,resaleSourcePrice:300}),false);
+  const before=JSON.parse(db.prepare("SELECT stats_json FROM characters WHERE user_id=3").get().stats_json);
+  const applied=useLegacyItem(db,3,final.sourceLine,"a1340_eat",later+60000);
+  assert.equal(applied.replayed,false);
+  const after=JSON.parse(db.prepare("SELECT stats_json FROM characters WHERE user_id=3").get().stats_json);
+  for(const k of STAT_KEYS)assert.equal(after[k],before[k]+(k==="tairyoku"?2:k==="kenkou"?5:0));
+  assert.equal(db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=3 AND source_line=?").get(final.sourceLine).remaining,0);
+  assert.equal(useLegacyItem(db,3,final.sourceLine,"a1340_eat",later+60000).replayed,true);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history WHERE user_id=3").get().n,1);
+ }finally{db.close();}
+});
+
+test("A13.40 回收歷史貨架加法升級：原始價格缺證保留 NULL，不以貨架改價推測",()=>{
+ const db=setup();try{
+  initLegacyItemUseTables(db);initRecycleTables(db);
+  db.exec("ALTER TABLE recycle_listings DROP COLUMN resale_source_price");
+  db.prepare("INSERT INTO recycle_listings(seller_user_id,source_line,category,name,quantity,unit,unit_price,sale_price,raw_fields_json,created_at,status) VALUES(1,42,'食料品','歷史物品',1,'回',1,1,'[]',?,'active')").run(now);
+  const old=db.prepare("SELECT * FROM recycle_listings").get();
+  initRecycleTables(db);initRecycleTables(db);
+  assert.deepEqual({...db.prepare("SELECT * FROM recycle_listings").get()},{...old,resale_source_price:null});
+  const col=db.prepare("PRAGMA table_info(recycle_listings)").all().find(x=>x.name==="resale_source_price");
+  assert.equal(col.type,"INTEGER");assert.equal(col.notnull,0);assert.equal(col.dflt_value,null);
  }finally{db.close();}
 });

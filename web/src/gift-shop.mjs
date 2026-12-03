@@ -141,13 +141,15 @@ function countCategory(db,userId,category,now){
     row.category===category&&inventoryLife(row,now).remaining>0).length;
 }
 
-function addItem(db,userId,line,origin,fields,now){
+function addItem(db,userId,line,origin,fields,now,resaleSourcePrice=null){
+  if(resaleSourcePrice!==null&&(!Number.isSafeInteger(resaleSourcePrice)||resaleSourcePrice<0))
+    throw Error("禮品原始價格來源不正確");
   db.prepare([
     "INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,",
-    "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
-    "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json,resale_source_price)",
+    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
   ].join(" ")).run(userId,origin,line,fields[0],fields[1],fields[9],
-    Number(fields[21]),fields[22],Number(fields[30]),0,JSON.stringify(fields));
+    Number(fields[21]),fields[22],Number(fields[30]),0,JSON.stringify(fields),resaleSourcePrice);
 }
 function updateItem(db,row,fields,purchasedAt=row.purchased_at){
   db.prepare([
@@ -319,7 +321,7 @@ export function convertToGift(db,userId,{
       const gifted=[...original];
       gifted[0]="ギフト";gifted[9]=cleanEffect;gifted[21]=String(moved);
       if(row.durability_unit==="日")gifted[30]=String(nowSeconds);
-      addItem(db,userId,giftSourceLine,"__web_gift__",gifted,now);
+      addItem(db,userId,giftSourceLine,"__web_gift__",gifted,now,row.resale_source_price??null);
     }
     if(db.prepare("UPDATE characters SET money=money-? WHERE user_id=? AND money>=?")
       .run(GIFT_CONVERSION_FEE,userId,GIFT_CONVERSION_FEE).changes!==1)
@@ -378,7 +380,7 @@ function transferGiftInTransaction(db,userId,recipient,sourceLine,quantity,now){
       if(row.durability_unit==="日")retained[30]=String(nowSeconds);
       updateItem(db,row,retained,row.durability_unit==="日"?nowSeconds:row.purchased_at);
     }
-    addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now);
+    addItem(db,recipient.user_id,giftSourceLine,"__web_gift__",received,now,row.resale_source_price??null);
     return {giftSourceLine,name:row.original_name,fee:0,recipientName:recipient.name};
 
 }

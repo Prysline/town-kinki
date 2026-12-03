@@ -93,7 +93,7 @@ const VERIFIED_RECLASSIFIED_FOODS=new Map([
 // source price in a separate server-written column; do not weaken the checks
 // for arbitrary imported, fabricated or other ordinary item rows.
 function sourcePriceMatches(row,raw,price){
- return raw[17]===price||(row.original_id==="__web_resale__"&&
+ return raw[17]===price||(["__web_resale__","__web_gift__","__web_recycle__"].includes(row.original_id)&&
   Number.isSafeInteger(row.resale_source_price)&&row.resale_source_price===Number(price)&&
   /^\d+$/.test(raw[17])&&Number.isSafeInteger(Number(raw[17])));
 }
