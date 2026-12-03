@@ -345,7 +345,7 @@ test("V83 actual composite mail UI: acquired gift and event coupons, cancel, fau
      assert.equal(await readField("#mail-recipient"),"");assert.equal(await readField("#mail-gift"),"");assert.equal(await readField("#mail-kpoint"),"0");
      assert.equal(await evaluate(chrome,"document.querySelector('#character-name').textContent"),names[i]);
    };
-   const setGate=async mode=>evaluate(chrome,"(()=>{const real=window.v83RealFetch;const g=window.v83Gate={mode:"+JSON.stringify(mode)+",requests:[],held:false,jsonRead:false,lost:false};window.fetch=async(input,init)=>{const match=String(input)==='/api/gift/send';if(match)g.requests.push(JSON.parse(init.body));const response=await real(input,init);if(match&&response.ok&&g.requests.length===1){if(g.mode==='hold'){g.held=true;await new Promise(resolve=>g.release=resolve);const json=response.json.bind(response);response.json=async()=>{const data=await json();g.jsonRead=true;return data;};}else if(g.mode==='lose'){g.lost=true;throw Error('V83 deliberate response loss after commit');}}return response;};return true;})()");
+   const setGate=async mode=>evaluate(chrome,"(()=>{const real=window.v83RealFetch;const g=window.v83Gate={mode:"+JSON.stringify(mode)+",requests:[],responses:[],held:false,jsonRead:false,lost:false};window.fetch=async(input,init)=>{const match=String(input)==='/api/gift/send';if(match)g.requests.push(JSON.parse(init.body));const response=await real(input,init);if(match&&!response.ok){const data=await response.clone().json();g.responses.push({status:response.status,error:data.error});}if(match&&response.ok&&g.requests.length===1){if(g.mode==='hold'){g.held=true;await new Promise(resolve=>g.release=resolve);const json=response.json.bind(response);response.json=async()=>{const data=await json();g.jsonRead=true;return data;};}else if(g.mode==='lose'){g.lost=true;throw Error('V83 deliberate response loss after commit');}}return response;};return true;})()");
    const checkCopies=(req,baseline)=>{
      assert.ok(req.requestId);assert.equal(req.recipientName,baseline.to);assert.equal(req.message,baseline.message);assert.equal(req.quantity,baseline.qty);assert.equal(req.kpointAmount,baseline.points);
      if(baseline.key==="coupon"){assert.equal(req.giftCoupon,true);assert.equal(req.sourceLine,undefined);}else{assert.equal(req.sourceLine,Number(baseline.key));}
@@ -359,7 +359,8 @@ test("V83 actual composite mail UI: acquired gift and event coupons, cancel, fau
      const before=snap();await setGate("none");await input(x);await confirm(true);
      sql(d=>d.exec("CREATE TRIGGER v83_copy_fault BEFORE UPDATE OF kpoint_amount ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'v83 copy fault'); END"),true);
      await click(chrome,"#mail-submit");
-     await until(chrome,normal+'&&document.querySelector("#result-dialog-message")?.textContent.includes("v83 copy fault")',"真 UI 錯誤與清除待送");
+     await until(chrome,normal+'&&(()=>{const e=document.querySelector("#mail-compose + .operation-feedback.error[role=alert]");return e?.textContent.includes("v83 copy fault")&&e.getBoundingClientRect().height>0;})()',"真 UI 表單旁錯誤與清除待送");
+     assert.deepEqual(await evaluate(chrome,"window.v83Gate.responses"),[{status:400,error:"v83 copy fault"}]);
      assert.equal((await record()).length,1);assert.deepEqual(snap(),before);
      sql(d=>d.exec("DROP TRIGGER v83_copy_fault"),true);
    };
