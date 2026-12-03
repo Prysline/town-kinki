@@ -49,3 +49,51 @@ test("A13.34 真前端郵件提交函式：跨帳號延遲回應、未確認附�
   calls[3].resolve({...account("beta",18),mailResult:{recipientName:"甲",kpointAmount:2,replayed:true}});
   await retry;assert.equal(storage.size,0);
 });
+
+test("A13.36 複合郵件使用同一 scope／請求；普通禮品與券、遺失回應及耗盡後重送",async()=>{
+  assert.match(html,/id="mail-gift"[^>]*name="giftAttachment"/);
+  assert.match(html,/id="mail-gift-quantity"[^>]*name="giftQuantity"/);
+  const fields=Object.fromEntries(["mail-recipient","mail-message","mail-kpoint","mail-submit","mail-gift","mail-gift-quantity"].map(id=>[id,{value:"",disabled:false}]));
+  fields["mail-gift"].replaceChildren=function(...options){this.options=options;this.value="";};
+  fields["mail-compose"]={reset(){for(const id of ["mail-recipient","mail-message","mail-gift"])fields[id].value="";fields["mail-kpoint"].value="0";fields["mail-gift-quantity"].value="1";}};
+  const storage=new Map(),calls=[],notices=[];
+  const account=(scope,points,gifts=[],coupons=0)=>({mode:"multi",enterpriseReceiptScope:scope,character:{kpoint:points},giftSources:gifts,couponBalance:coupons});
+  const item={sourceLine:42,name:"普通禮品",canSend:true,quantity:2};
+  let id=0;
+  const ctx=vm.createContext({state:account("alpha",10,[item]),el:id=>fields[id],text(){},window:{confirm:()=>true},document:{createElement:()=>({})},displayRetailItemName:x=>x,
+    sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+    crypto:{randomUUID:()=>("composite_request_"+(++id))},render(){},notify:(...v)=>notices.push(v),
+    api:(path,body)=>new Promise((resolve,reject)=>calls.push({path,body,resolve,reject}))});
+  const start=app.indexOf("let pendingMailAction=null;"),end=app.indexOf("function renderMailbox(){",start);
+  assert.ok(start>=0&&end>start);vm.runInContext(app.slice(start,end),ctx);
+  const run=source=>vm.runInContext(source,ctx);
+  run("syncPrivateMailScope()");
+  assert.deepEqual(fields["mail-gift"].options.map(o=>o.value),["","42"]);
+  const first=run('submitPrivateMail("乙","普通禮品",5,{sourceLine:42,quantity:2})');
+  assert.equal(calls[0].path,"gift/send");assert.equal(calls[0].body.sourceLine,42);assert.equal(calls[0].body.quantity,2);assert.equal(calls[0].body.kpointAmount,5);
+  await run('submitPrivateMail("乙","普通禮品",5,{sourceLine:42,quantity:1})');assert.equal(calls.length,1);
+  run("suspendPrivateMail()");ctx.state=account("beta",8,[],3);run("resumePrivateMail()");
+  assert.deepEqual(fields["mail-gift"].options.map(o=>o.value),["","coupon"]);
+  const second=run('submitPrivateMail("甲","優惠券",3,{giftCoupon:true,quantity:3})');
+  assert.equal(calls[1].path,"gift/send");assert.equal(calls[1].body.giftCoupon,true);assert.equal(calls[1].body.sourceLine,undefined);
+  const receipt=(s,line,quantity,kpointAmount,replayed,name)=>({...s,giftResult:{action:"send",sourceLine:line,quantity,kpointAmount,replayed,name,recipientUserId:2}});
+  calls[0].resolve(receipt(account("alpha",5),42,2,5,false,"普通禮品"));await first;
+  assert.equal(ctx.state.enterpriseReceiptScope,"beta");assert.equal(notices.length,0);
+  calls[1].reject(Error("network lost"));await second;
+  run("suspendPrivateMail()");ctx.state=account("alpha",5);run("resumePrivateMail()");
+  assert.equal(fields["mail-gift"].value,"42");assert.equal(fields["mail-gift-quantity"].value,"2");assert.equal(fields["mail-gift"].disabled,true);
+  const again=run('submitPrivateMail("乙","普通禮品",5,{sourceLine:42,quantity:2})');
+  assert.equal(calls[2].body.requestId,calls[0].body.requestId);
+  calls[2].resolve(receipt(account("alpha",5),42,2,5,true,"普通禮品"));await again;
+  assert.equal(storage.has("town-private-mail-pending:alpha"),false);
+  run("suspendPrivateMail()");ctx.state=account("beta",5);run("resumePrivateMail()");
+  assert.equal(fields["mail-gift"].value,"coupon");assert.equal(fields["mail-gift-quantity"].value,"3");
+  const retry=run('submitPrivateMail("甲","優惠券",3,{giftCoupon:true,quantity:3})');
+  assert.equal(calls[3].body.requestId,calls[1].body.requestId);
+  calls[3].resolve(receipt(account("beta",5),0,3,4,true,"クーポン"));await retry;
+  assert.equal(storage.has("town-private-mail-pending:beta"),true,"不符 K 點回執不得清除待確認請求");
+  const final=run('submitPrivateMail("甲","優惠券",3,{giftCoupon:true,quantity:3})');
+  assert.equal(calls[4].body.requestId,calls[1].body.requestId);
+  calls[4].resolve(receipt(account("beta",5),0,3,3,true,"クーポン"));await final;
+  assert.equal(storage.size,0);assert.equal(ctx.state.character.kpoint,5);
+});
