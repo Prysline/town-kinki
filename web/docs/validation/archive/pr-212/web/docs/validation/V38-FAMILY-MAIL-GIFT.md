@@ -1,0 +1,2 @@
+# V38 家族附禮共用信箱接線驗證
+固定A 265d77364a35e211d294369029fc55cfdd02e7bb / afc3c07b9968d01902fc99722fcb6ddacf514bae；原版 kekkon.cgi L1062–1298 及 L2386起。真多人 HTTP 註冊/合法購入原商品/50,000元轉換；家庭 invite/accept 仍透過隔離 store API（未對外提供 HTTP），測試開真伺服器並以第二連線呼叫其 store。確認正式 HTTP state/mail/delete 投影，全部禮品移轉、兩份信、不多寄、越權拒絕、家庭 mail link 寫入故障回滾、重啟及重送、刪除本人通知後不得接受。LOVE與地圖受控，非真人。不修改 runtime、禁止合併。

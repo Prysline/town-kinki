@@ -6,24 +6,30 @@ import { randomBytes, createHash, scryptSync, timingSafeEqual } from "node:crypt
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
-  createCharacterData, recoverEnergy, jobEligibility, selectJob, performWork,
+  createCharacterData, recoverEnergy, jobEligibility,
   maxBodyEnergy, maxBrainEnergy
 } from "./engine.mjs";
-import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability, performTraining } from "./training.mjs";
+import {createJobsRoutes} from "./routes/jobs.mjs";
+import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability } from "./training.mjs";
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import { trainDestinations } from "./transport.mjs";
 import {createStationRoutes} from "./routes/station.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
-import { parseLegacyMeals, eatMeal, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
-import { initDiningStockTables, ensureDiningRotation, listedDiningMeals, takeDiningStock } from "./dining-stock.mjs";
-import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote, treatAtHospital } from "./health.mjs";
+import { parseLegacyMeals, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
+import {createDiningRoutes} from "./routes/dining.mjs";
+import { initDiningStockTables, ensureDiningRotation, listedDiningMeals } from "./dining-stock.mjs";
+import { healthStatus, settleDailyHealth, conditionWithIllness, getTreatmentQuote } from "./health.mjs";
+import {createHealthcareRoutes} from "./routes/healthcare.mjs";
 import { initCharacterEvents, settleDailyIllnessEvent, listCharacterEvents, getCouponBalance } from "./events.mjs";
 import {parseLegacyCouponCatalog} from "./coupon-catalog.mjs";
-import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview,buyFishingBait,castFishing,sellFishingCatch} from "./fishing.mjs";
-import {parseOriginalCrafting,initCraftingTables,craftingOverview,craftItem} from "./crafting.mjs";
-import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview,playArcadeDice} from "./arcade-dice.mjs";
+import {parseOriginalFishing,initFishingTables,ensureFishingStock,fishingOverview} from "./fishing.mjs";
+import {createFishingRoutes} from "./routes/fishing.mjs";
+import {parseOriginalCrafting,initCraftingTables,craftingOverview} from "./crafting.mjs";
+import {createCraftingRoutes} from "./routes/crafting.mjs";
+import {parseOriginalArcadeDice,initArcadeDiceTables,arcadeDiceOverview} from "./arcade-dice.mjs";
+import {createArcadeDiceRoute} from "./routes/arcade-dice.mjs";
 import {parseOriginalArcadeHighLow,initArcadeHighLowTables,arcadeHighLowOverview,playArcadeHighLow} from "./arcade-highlow.mjs";
 import {parseOriginalArcadeDonuts,initArcadeDonutTables,arcadeDonutsOverview,playArcadeDonut} from "./arcade-donuts.mjs";
 import {parseOriginalInstantLoto,initInstantLotoTables,instantLotoOverview,playInstantLoto} from "./arcade-loto.mjs";
@@ -33,18 +39,22 @@ import {parseOriginalTreasure,initTreasureTables,treasureOverview,openTreasure} 
 import {parseOriginalRoadTransport,initRoadTravelTables,roadOverview,beginRoadTrip,arriveRoadTrip} from "./road-travel.mjs";
 import {parseOriginalOnsenConfig} from "./onsen-source.mjs";
 import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} from "./onsen.mjs";
-import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,redeemEventCoupon,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
+import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
+import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
-import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases, buyHealthInsurance } from "./inventory.mjs";
+import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
 import { inventorySlotUsage } from "./inventory-life.mjs";
-import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,buyRetailItem,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
-import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL,VENDING_SHOP} from "./vending.mjs";
+import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
+import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL} from "./vending.mjs";
+import {createRetailRoutes} from "./routes/retail.mjs";
 import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
-import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,EQUIPMENT_SYMBOL} from "./equipment.mjs";
+import {createEquipmentRoutes} from "./routes/equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
-import {initPrivateMailTables,sendPrivateMail,listMailbox,deletePrivateMailboxEntry} from "./private-mail.mjs";
+import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
+import {createMailboxRoutes} from "./routes/mailbox.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
@@ -52,7 +62,8 @@ import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesa
   from "./wholesale.mjs";
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,
   buyPlayerStore,listPlayerShopSales} from "./player-store.mjs";
-import { listValidClassroomCreditCards, requireClassroomCreditCard } from "./legacy-credit.mjs";
+import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
+import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import { initBankTables, settleBankInterest, bankOperation, bankOverview, bankLedger, recordBankEntry, transferToPlayer, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, borrowBankLoan, payoffBankLoan, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
@@ -586,6 +597,18 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
+
+const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
+
+const {handleMealEat}=createDiningRoutes({db,meals,mealsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
+
+const {handleCouponRedeem}=createCouponRoutes({db,couponCatalog,gameNow,snapshot,sendJson,HttpError});
+
+const {handleFishing}=createFishingRoutes({db,fishingCatalog,gameNow,GAME_TIMEZONE,snapshot,sendJson,HttpError});
+
+const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snapshot,sendJson,HttpError});
+
 function sendJson(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -636,6 +659,10 @@ function safeFile(res, dir, requestPath, prefix) {
   });
   res.end(readFileSync(target));
 }
+
+const handleArcadeDice=createArcadeDiceRoute({db,arcadeDiceSource,gameNow,snapshot,sendJson,HttpError});
+
+const trainingRoutes=createTrainingRoutes({db,trainingByKey,GAME_TIMEZONE,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 
 async function handle(req, res) {
   try {
@@ -792,67 +819,11 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),cockroachResult:result});
     }
 
-    if (path === "/api/job") {
-      const job = jobsByKey.get(data.key);
-      if (!job) throw new HttpError(404, "找不到職業");
-      mutateCharacter(user.id, old => ({ character: selectJob(old, job) }));
-      return sendJson(res, 200, snapshot(user));
-    }
+    if (path === "/api/job") return handleJob(res,user,data);
+    if (path === "/api/job/payment") return handleJobPayment(res,user,data);
+    if (path === "/api/work") return handleWork(res,user,data);
 
-    if (path === "/api/job/payment") {
-      if(!["cash","bank"].includes(data.payment))
-        throw new HttpError(400,"薪資收款方式必須是現金或普通存款");
-      mutateCharacter(user.id,old=>({
-        character:{...old,salaryPayment:data.payment}
-      }));
-      return sendJson(res,200,snapshot(user));
-    }
-
-    if (path === "/api/work") {
-      const now=gameNow();
-      const today=calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try {
-        // 工作入帳前先以原有銀行存款結清本日利息。
-        // 不讓新入帳薪水在同一天第一次查詢時額外生息。
-        settleBankInterest(db,user.id,today,now);
-        result=mutateCharacter(user.id,old=>{
-          const result=performWork(old,jobsByKey.get(old.jobId),now);
-          if(result.payment==="bank"){
-            // 與角色銀行餘額更新在同一個 SQLite 交易中，不會單獨留下帳簿紀錄。
-            // 原版 bonus 先於 salary 記帳：兩筆分開，方便核對。
-            if(result.bonus>0)
-              recordBankEntry(db,user.id,"ordinary","升級獎金",0,
-                result.bonus,old.bank+result.bonus,now);
-            if(result.paid>0)
-              recordBankEntry(db,user.id,"ordinary","工作薪資",0,
-                result.paid,result.character.bank,now);
-          }
-          return result;
-        },undefined,"work");
-      } catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res, 200, { ...snapshot(user), result: {
-        paid: result.paid, pending: result.pending,
-        payEvery:jobsByKey.get(result.character.jobId).payEvery,
-        worksUntilPayday:jobsByKey.get(result.character.jobId).payEvery-result.pending,
-        experienceGain: result.experienceGain, condition:result.condition,
-        jobLevel: result.jobLevel,
-        leveledUp: result.leveledUp, bonus: result.bonus, mastered: result.mastered,
-        payment:result.payment
-      } });
-    }
-
-    if (path === "/api/hospital/treat") {
-      const now=gameNow();
-      const result=mutateCharacter(user.id,old=>{
-        try {return treatAtHospital(old,now,
-          hasActiveHealthInsurance(db,user.id,insuranceItem,now));}
-        catch(error){throw new HttpError(400,error.message);}
-      });
-      return sendJson(res,200,{...snapshot(user),hospitalResult:{
-        paid:result.paid,previousDisease:result.previousDisease
-      }});
-    }
+    if (path === "/api/hospital/treat") return handleHospitalTreat(res,user);
 
     if (path === "/api/inventory/legacy/use") {
       let result;
@@ -862,45 +833,11 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),itemUseResult:result});
     }
 
-    if (path === "/api/inventory/insurance/buy") {
-      let result;
-      try {
-        result=buyHealthInsurance(db,user.id,insuranceItem,
-          data.quantity,data.requestId,gameNow());
-      } catch(error) {throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),insuranceResult:result});
-    }
+    if (path === "/api/inventory/insurance/buy") return handleInsuranceBuy(res,user,data);
 
-    if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell"){
-      let fishingResult;
-      const now=gameNow();
-      try{
-        if(path==="/api/fishing/bait/buy")
-          fishingResult=buyFishingBait(db,user.id,fishingCatalog,{
-            sku:data.sku,requestId:data.requestId,
-            now,day:calendarDay(now,GAME_TIMEZONE)
-          });
-        else if(path==="/api/fishing/cast")
-          fishingResult=castFishing(db,user.id,fishingCatalog,{
-            sourceLine:data.sourceLine,requestId:data.requestId,now
-          });
-        else fishingResult=sellFishingCatch(db,user.id,{
-          sourceLine:data.sourceLine,requestId:data.requestId,now
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),fishingResult});
-    }
+    if(path==="/api/fishing/bait/buy"||path==="/api/fishing/cast"||path==="/api/fishing/sell") return handleFishing(path,res,user,data);
 
-    if(path==="/api/crafting/make"){
-      let craftingResult;
-      try{
-        craftingResult=craftItem(db,user.id,craftingCatalog,{
-          recipeKey:data.recipeKey,quantity:data.quantity,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),craftingResult});
-    }
+    if(path==="/api/crafting/make") return handleCraftingMake(res,user,data);
 
     if(path==="/api/osaka/play"){
       if(!data||typeof data!=="object"||Array.isArray(data)||Object.keys(data).some(k=>!["mode","requestId"].includes(k)))
@@ -937,14 +874,7 @@ async function handle(req, res) {
     }
 
     if(path==="/api/arcade/dice/play"){
-      let arcadeDiceResult;
-      try{
-        arcadeDiceResult=playArcadeDice(db,user.id,arcadeDiceSource,{
-          guess:data.guess,stake:data.stake,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),arcadeDiceResult});
+      return handleArcadeDice(res,user,data);
     }
 
     if(path==="/api/arcade/highlow/play"){
@@ -1038,34 +968,9 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),roadArrivalResult});
     }
 
-    if (path === "/api/coupon/redeem") {
-      let result;
-      try{
-        result=redeemEventCoupon(db,user.id,couponCatalog,{
-          sourceIndex:data.sourceIndex,originalName:data.originalName,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),couponResult:result});
-    }
+    if (path === "/api/coupon/redeem") return handleCouponRedeem(res,user,data);
 
-    if (path === "/api/retail/buy") {
-      const now=gameNow();
-      let bought;
-      try{
-        bought=buyRetailItem(db,user.id,data.shop===VENDING_SHOP?vendingCatalog:retailCatalog,{
-          shop:data.shop,sku:data.sku,requestId:data.requestId,
-          quantity:data.quantity??1,payment:data.payment??"cash",
-          cardSourceLine:data.cardSourceLine,
-          now,day:calendarDay(now,GAME_TIMEZONE),timeZone:GAME_TIMEZONE,
-          hasBuilding:(symbol,townId)=>{
-            const map=publicTownMap(db,townId,false);
-            return map.configured&&map.cells.some(cell=>cell.key===symbol);
-          }
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),retailResult:bought});
-    }
+    if (path === "/api/retail/buy") return handleRetailBuy(res,user,data);
     if(path === "/api/b-league/play"){
       let result;
       try{
@@ -1082,42 +987,9 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),bLeagueResult:result});
     }
     if (path === "/api/equipment/buy"||path === "/api/equipment/equip"||
-        path === "/api/equipment/sell"||path === "/api/equipment/forge") {
-      const now=gameNow();
-      const guards={now,requestId:data.requestId,hasBuilding:(symbol,townId)=>{
-        const map=publicTownMap(db,townId,false);
-        return map.configured&&map.cells.some(cell=>cell.key===symbol);
-      }};
-      let result;
-      try{
-        if(path === "/api/equipment/buy")
-          result=buyEquipment(db,user.id,equipmentCatalog,{...guards,sku:data.sku});
-        else if(path === "/api/equipment/equip")
-          result=equipEquipment(db,user.id,{...guards,itemId:data.itemId});
-        else if(path === "/api/equipment/sell")
-          result=sellEquipment(db,user.id,equipmentCatalog,{...guards,itemId:data.itemId});
-        else result=forgeEquipment(db,user.id,{
-          ...guards,itemId:data.itemId,powerUp:data.powerUp,usesUp:data.usesUp
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),equipmentResult:result});
-    }
-    if(path === "/api/mail/send"){
-      let result;
-      try{
-        result=sendPrivateMail(db,user.id,{
-          recipientName:data.recipientName,message:data.message,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
-    if(path === "/api/mail/delete"){
-      let result;
-      try{result=deletePrivateMailboxEntry(db,user.id,data.mailId);}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),mailResult:result});
-    }
+        path === "/api/equipment/sell"||path === "/api/equipment/forge") return handleEquipment(res,user,data,path);
+    if(path === "/api/mail/send")return handleMailSend(res,user,data);
+    if(path === "/api/mail/delete")return handleMailDelete(res,user,data);
     if(path === "/api/gift/convert"||path === "/api/gift/send"){
       const now=gameNow();
       let result;
@@ -1195,57 +1067,10 @@ async function handle(req, res) {
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),wholesaleResult:result});
     }
-    if (path === "/api/meal/eat") {
-      const meal=mealsByKey.get(data.key);
-      if (!meal) throw new HttpError(404,"找不到食堂餐點");
-      const now=gameNow();
-      const result=mutateCharacter(user.id,old=>{
-        try {
-          // 從原始來源選中的菜單與庫存只能由伺服器認定。
-          // 角色扣款與共用庫存扣一份都在 mutateCharacter 的同一筆交易。
-          ensureDiningRotation(db,meals,calendarDay(now,GAME_TIMEZONE));
-          const eaten=eatMeal(recoverEnergy(old,now),meal,now);
-          const remaining=takeDiningStock(db,meal);
-          return {...eaten,remaining};
-        } catch(error){throw new HttpError(400,error.message);}
-      });
-      return sendJson(res,200,{...snapshot(user),mealResult:{
-        name:result.meal,paid:result.paid,gained:result.gained,
-        weightGain:result.weightGain,remaining:result.remaining
-      }});
-    }
+    if (path === "/api/meal/eat") return handleMealEat(res,user,data);
 
     if (path === "/api/train") {
-      const lesson=trainingByKey.get(data.key);
-      if(!lesson)throw new HttpError(404,"找不到訓練課程");
-      const payment=data.payment??"cash";
-      if(!["cash","credit"].includes(payment))
-        throw new HttpError(400,"此課程不支援指定付款方式");
-      const now=gameNow();
-      const today=calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try{
-        if(payment==="credit"){
-          // 在任何銀行異動前先驗證本人原版卡片、購買日與剩餘有效天數。
-          requireClassroomCreditCard(db,user.id,data.sourceLine,now);
-          // 與現有銀行交易一致，先就舊餘額完成當天利息結算。
-          settleBankInterest(db,user.id,today,now);
-        }
-        result=mutateCharacter(user.id,old=>{
-          if(payment==="credit")requireClassroomCreditCard(db,user.id,data.sourceLine,now);
-          const trained=performTraining(old,lesson,now,today,payment);
-          if(payment==="credit")
-            // 帳簿和角色餘額一起在 mutateCharacter 的 SQLite 交易內寫入。
-            recordBankEntry(db,user.id,"ordinary",
-              ({school:"學校",gym:"健身房",classroom:"教室"})[lesson.type]+"信用付款（受講料）",
-              lesson.price,0,trained.character.bank,now);
-          return trained;
-        },()=>refreshBankTaxSnapshot(db,user.id,today));
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),trainingResult:{
-        name:result.lesson,gained:result.gained,paid:result.paid,
-        weightLoss:result.weightLoss,payment:result.payment
-      }});
+      return trainingRoutes.handleTrain(res,user,data);
     }
 
     if (path === "/api/bank" || path === "/api/bank/term") {
@@ -1383,6 +1208,9 @@ async function handle(req, res) {
   }
 }
 
+const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME_TIMEZONE,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
