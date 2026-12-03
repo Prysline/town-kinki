@@ -706,15 +706,19 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(html,/收件與寄件合計最多 50 封/);
   assert.match(script,/FACILITY_TAB_NAMES = Object\.freeze\(\[[^\]]*"mail"\]/);
   assert.match(script,/function renderMailbox\(\)/);
-  assert.match(script,/state\.mailbox/);
-  assert.match(script,/body\.textContent=mail\.message/);
-  assert.match(script,/gift\.textContent="禮品：/);
+  const mailboxView=readFileSync(new URL("../public/modules/mailbox-view.js",import.meta.url),"utf8");
+  assert.match(script,/createMailboxView\(\{getState:\(\)=>state,el,text,deleteMailboxMessage,mailActions:\(item,mail\)=>familyUI\.mailActions\(item,mail\)\}\)/);
+  assert.match(mailboxView,/function renderMailbox\(\)/);
+  assert.match(mailboxView,/state\.mailbox/);
+  assert.match(mailboxView,/body\.textContent=mail\.message/);
+  assert.match(mailboxView,/gift\.textContent="禮品：/);
   assert.match(script,/await api\("mail\/send",pendingMailAction\)/);
   assert.match(script,/await api\("mail\/delete",\{mailId\}\)/);
   assert.match(script,/pendingMailAction\.message!==message/);
   assert.match(script,/payload\.message=message/);
   assert.match(readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8"),/message\.maxLength=1000/);
   assert.doesNotMatch(script,/body\.innerHTML=mail\.message/);
+  assert.doesNotMatch(mailboxView,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
 });
 
