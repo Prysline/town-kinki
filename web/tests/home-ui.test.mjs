@@ -205,7 +205,8 @@ test("IT-02／MP-06：只將後端核實的ギフト類公路載具顯示為可�
   assert.match(script,/goToFacility\("road-travel-panel"\)/);
   assert.match(script,/select\.value=String\(vehicle\.sourceLine\)/);
   assert.match(script,/select\.dispatchEvent\(new Event\("change",\{bubbles:true\}\)\)/);
-  assert.match(script,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
+  const roadView=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
+  assert.match(roadView,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
   assert.match(css,/\.inventory-gift-row\{display:flex;/);
   assert.match(html,/id="road-travel-panel"/);
 });
@@ -985,6 +986,9 @@ test("第61階段：四寶箱有來源獎池、扣款與真實33欄入庫／直�
 });
 
 test("第62階段：公路旅行原版秒數、寶箱載具選擇、倒數完成與安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes("renderRoadTravelView({state,el,displayRetailItemName,roadTravelBusy,updateRoadCountdown,startRoadJourney,finishRoadJourney,getState:()=>state})"));
+  assert.ok(view.includes("to!==getState().character.townId"));
   for(const id of ["road-travel-panel","road-travel-to","road-travel-vehicle",
     "road-travel-status","road-travel-quote","road-travel-start",
     "road-travel-arrive","road-travel-result","road-travel-history"])
@@ -1001,48 +1005,56 @@ test("第62階段：公路旅行原版秒數、寶箱載具選擇、倒數完成
   assert.ok(script.includes("pendingRoadStart"));
   assert.ok(script.includes("roadTravelBusy"));
   assert.ok(script.includes("Boolean(state.roadTravel?.pending)"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.vehicleName"));
+  assert.ok(!view.includes("innerHTML=trip.vehicleName"));
 });
 
 test("第63階段：原版迷路／事故後改道只在抵達時公布，並列原定與實際目的地",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("持有「三輪滑板車」必定迷路"));
   assert.ok(html.includes("否則有1/5機率迷路"));
   assert.ok(html.includes("只有「迷路且發生交通事故」"));
   assert.ok(html.includes("單純迷路時"));
   assert.ok(html.includes("到站之前不提前公布"));
-  assert.ok(script.includes("trip.requestedToTownId"));
-  assert.ok(script.includes("trip.rerouted"));
-  assert.ok(script.includes("trip.lost"));
+  assert.ok(view.includes("trip.requestedToTownId"));
+  assert.ok(view.includes('trip.durabilityAfter===null?"｜事故未扣耐久":"｜事故耐久−1"'));
+  assert.ok(view.includes("trip.rerouted"));
+  assert.ok(view.includes("trip.lost"));
   assert.ok(script.includes("原版觸發迷路提示，但沒有事故"));
   assert.ok(script.includes("迷路、事故及可能改道的結果都會在抵達時公布"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.rerouted"));
+  assert.ok(!view.includes("innerHTML=trip.rerouted"));
 });
 
 test("第64階段：原版500元巴士納入既有公路選單、現金檢查與安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("第64階段新增原版 mati_idou2 巴士"));
   assert.ok(html.includes("現金不足500元不可上車"));
-  assert.ok(script.includes('bus.value="bus"'));
+  assert.ok(view.includes('bus.value="bus"'));
   assert.ok(script.includes('byBus,requestId:pendingRoadStart.requestId'));
   assert.ok(script.includes("roadTravel.busSeconds"));
   assert.ok(script.includes("info.busFare"));
-  assert.ok(script.includes("trip.farePaid"));
+  assert.ok(view.includes("trip.farePaid"));
   assert.ok(script.includes("巴士車資500元從現金扣款"));
   assert.ok(script.includes("const affordable=!byBus||state.character.money>=info.busFare"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.farePaid"));
+  assert.ok(!view.includes("innerHTML=trip.farePaid"));
 });
 
 test("第65階段：真實百貨車輛顯示來源與耐久，仍使用原安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("第66階段重新核對的18種原版百貨"));
   assert.ok(html.includes("購買流水與33欄原始資料相符"));
   assert.ok(html.includes("專賣店限定商品"));
-  assert.ok(script.includes('item.origin==="retail"?(item.category==="ギフト"?"百貨禮品":"百貨")'));
-  assert.ok(script.includes('item.origin==="coupon"?"優惠券":"寶箱"'));
+  assert.ok(view.includes('item.origin==="retail"?(item.category==="ギフト"?"百貨禮品":"百貨")'));
+  assert.ok(view.includes('item.origin==="coupon"?"優惠券":"寶箱"'));
   assert.ok(script.includes("可用寶箱／百貨載具"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=item.origin"));
+  assert.ok(!view.includes("innerHTML=item.origin"));
 });
 
 test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒絕虛構漁獲",()=>{
@@ -1087,13 +1099,14 @@ test("IT-02 本人優惠券與一般類別合法載具在背包可進入公路�
 });
 
 test("第66階段：公路選單說明不再錯稱專門店備註禁止百貨購入",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.match(html,/18種原版百貨/);
   assert.match(html,/6種標有「專賣店限定商品」/);
   assert.match(html,/7種禮品類別車/);
   assert.match(html,/禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證/);
-  assert.ok(script.includes("百貨禮品"));
-  assert.ok(script.includes("vehicle.append(option)"));
-  assert.ok(script.includes("option.textContent=displayRetailItemName(item.name)"));
+  assert.ok(view.includes("百貨禮品"));
+  assert.ok(view.includes("vehicle.append(option)"));
+  assert.ok(view.includes("option.textContent=displayRetailItemName(item.name)"));
 });
 
 test("大阪挑戰：原版兩種地圖入口與遊樂中心共用伺服器戰鬥面板",()=>{

@@ -621,6 +621,9 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(trip.pending.vehicleSourceLine,line);
     assert.equal(trip.money,before.money);
     assert.equal(trip.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
     // V48: after real arrival the same rendered controls must accept a new route,
     // without reload, refresh, or a synthetic DOM reset.
     await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false","真公路倒數完成");
@@ -1078,7 +1081,7 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
   try{
     web=await startWeb(join(workspace,"sqlite"));chrome=await openChrome(join(workspace,"chrome"));
     await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
-    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","建角入口");
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0&&!document.querySelector('#create-submit').disabled&&document.querySelector('#create-submit').getBoundingClientRect().width>0","建角入口及實際可見提交按鈕");
     await evaluate(chrome,"window.confirm=()=>true");await fill(chrome,'#create-form [name="name"]',"聯賽測試居民");await click(chrome,"#create-submit");
     await until(chrome,"document.querySelector('#game')?.hidden===false","主畫面");
     await click(chrome,"#home-c-league");
