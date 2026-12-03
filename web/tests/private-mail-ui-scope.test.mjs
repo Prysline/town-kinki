@@ -72,6 +72,7 @@ test("A13.36 複合郵件使用同一 scope／請求；普通禮品與券、遺�
   const first=run('submitPrivateMail("乙","普通禮品",5,{sourceLine:42,quantity:2})');
   assert.equal(calls[0].path,"gift/send");assert.equal(calls[0].body.sourceLine,42);assert.equal(calls[0].body.quantity,2);assert.equal(calls[0].body.kpointAmount,5);
   await run('submitPrivateMail("乙","普通禮品",5,{sourceLine:42,quantity:1})');assert.equal(calls.length,1);
+  assert.equal(notices.length,1);assert.match(notices[0][0],/重送原未確認/);notices.length=0;
   run("suspendPrivateMail()");ctx.state=account("beta",8,[],3);run("resumePrivateMail()");
   assert.deepEqual(fields["mail-gift"].options.map(o=>o.value),["","coupon"]);
   const second=run('submitPrivateMail("甲","優惠券",3,{giftCoupon:true,quantity:3})');

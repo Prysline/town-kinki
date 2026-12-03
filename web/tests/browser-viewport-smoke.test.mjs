@@ -2182,3 +2182,67 @@ test("SC-02 Chrome 一般寄券指定份數、零餘額仍可重送與跨帳號�
   console.log("SC02_PHYSICAL_COUPON_SALE_CHROME "+JSON.stringify({ordinaryInventory:true,controlledAge:true,zeroPrice:true,replyRetry:true,physicalRemoved:true}));
  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("SC-02 Chrome 私人信箱同封普通禮品／優惠券與 K 點，耗盡後重送及帳號隔離",{timeout:120000},async()=>{
+ const workspace=mkdtempSync(join(tmpdir(),"town-chrome-composite-mail-"));let web=null,chrome=null;
+ try{
+  web=await startWeb(join(workspace,"sqlite"),"multi");chrome=await openChrome(join(workspace,"chrome"));
+  await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+  await chrome.send("Page.navigate",{url:web.url});await until(chrome,"document.querySelector('#auth')?.hidden===false","多人登入");
+  const seeded=await evaluate(chrome,`(async()=>{
+   const post=(path,data)=>fetch("/api/"+path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+   const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti","tairyoku"].map(k=>[k,20]));
+   const results=[];for(const [username,name] of [["combo_mail_b","複合信乙"],["combo_mail_a","複合信甲"]]){
+    results.push((await post("register",{username,password:"combo-mail-pass"})).status);
+    results.push((await post("character",{name,gender:"male",stats})).status);
+   }return results;
+  })()`);
+  assert.deepEqual(seeded,[200,200,200,200]);
+  const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
+  try{
+   db.exec("DELETE FROM character_coupons");
+   const id=db.prepare("SELECT user_id FROM characters WHERE name='複合信甲'").get().user_id;
+   db.prepare("INSERT INTO character_coupons VALUES(?,3)").run(id);
+   db.prepare("UPDATE characters SET kpoint=8 WHERE user_id=?").run(id);
+   const raw=Array(33).fill("0");raw[0]="ギフト";raw[1]="油取り紙";raw[9]="無";raw[21]="2";raw[22]="回";raw[30]=String(Math.floor(Date.now()/1000));
+   db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_gift__',1000036,'ギフト','油取り紙','無',2,'回',?,0,?)").run(id,Number(raw[30]),JSON.stringify(raw));
+  }finally{db.close();}
+  await chrome.send("Page.reload");await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='複合信甲'","寄件登入");
+  await click(chrome,"#facility-tab-mail");
+  const readState=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+  const select=key=>evaluate(chrome,`(()=>{const select=document.querySelector('#mail-gift');select.value=${JSON.stringify(key)};select.dispatchEvent(new Event('change',{bubbles:true}));return select.value;})()`);
+  await evaluate(chrome,"window.confirm=()=>true");
+  for(const [key,qty,points,message] of [["1000036",2,3,"普通複合信"],["coupon",3,5,"優惠複合信"]]){
+   assert.equal(await select(key),key);
+   await fill(chrome,"#mail-recipient","複合信乙");await fill(chrome,"#mail-message",message);
+   await fill(chrome,"#mail-gift-quantity",qty);await fill(chrome,"#mail-kpoint",points);
+   await loseBattleResponse(chrome,"gift/send");
+   await click(chrome,"#mail-submit");
+   await until(chrome,"window.hRetry?.lost===true&&document.querySelector('#mail-submit')?.textContent==='重送未確認郵件'&&document.querySelector('#mail-submit')?.disabled===false","複合郵件回應遺失");
+   assert.equal(await evaluate(chrome,"document.querySelector('#mail-gift').disabled"),true);
+   await click(chrome,"#mail-submit");
+   await until(chrome,"document.querySelector('#mail-submit')?.textContent==='寄出私人站內信'&&document.querySelector('#result-dialog-message')?.textContent.includes('重複')","複合郵件重送確認");
+   await verifyBattleRetry(chrome);
+   const payload=await evaluate(chrome,"window.hRetry.requests[0]");
+   assert.equal(payload.quantity,qty);assert.equal(payload.kpointAmount,points);
+   if(key==="coupon"){assert.equal(payload.giftCoupon,true);assert.equal(payload.sourceLine,undefined);}
+   else assert.equal(payload.sourceLine,1000036);
+  }
+  const sent=await readState();assert.equal(sent.character.kpoint,0);assert.equal(sent.couponBalance,0);
+  assert.equal(sent.mailbox.filter(x=>x.kpointAmount).length,2);
+  await viewport(chrome,375,812);await click(chrome,"#logout");
+  await until(chrome,"document.querySelector('#auth')?.hidden===false","登出");
+  await fill(chrome,'#login-form [name="username"]',"combo_mail_b");
+  await fill(chrome,'#login-form [name="password"]',"combo-mail-pass");await click(chrome,"#login-form button[type=submit]");
+  await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelector('#character-name')?.textContent==='複合信乙'","收件登入");
+  await click(chrome,"#facility-tab-mail");await viewport(chrome,768,1024);
+  const received=await readState();assert.equal(received.character.kpoint,8);
+  assert.equal(received.mailbox.find(x=>x.message==="普通複合信").kpointAmount,3);
+  assert.equal(received.mailbox.find(x=>x.message==="優惠複合信").kpointAmount,5);
+  assert.equal(await evaluate(chrome,"document.querySelector('#mail-gift').value"),"");
+  assert.equal(await evaluate(chrome,"document.querySelector('#mail-kpoint').value"),"0");
+  const displayed=await evaluate(chrome,"document.querySelector('#mail-messages').textContent");
+  assert.match(displayed,/K 點附件：3/);assert.match(displayed,/K 點附件：5/);
+  console.log("SC02_COMPOSITE_MAIL_CHROME "+JSON.stringify({ordinaryGift:true,coupon:true,kpoints:8,replayed:true,accountIsolation:true,widths:[1440,375,768]}));
+ }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
