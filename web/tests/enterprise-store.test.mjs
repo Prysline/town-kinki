@@ -475,7 +475,9 @@ test("A13.42 historical transferred NULL is not promoted to original price at re
   const old=(origin,line,category,price)=>{
    const f=[...goods[0].rawFields];f[0]=category;f[17]=String(price);
    if(category==="ギフト商品"){f[9]="食料品";f[31]="0";}
-   f[21]="1";f[30]=String(Math.floor(now/1000)-3600);
+   f[21]="1";f[26]="0";f[30]=String(Math.floor(now/1000)-3600);
+   // Inventory rows retain numeric unit value f31, unlike the unpurchased catalog.
+   f[31]=category==="ギフト商品"?"0":"300";
    return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(1,?,?,?,?,?,?,?,?,0,?)").run(origin,line,f[0],f[1],f[9],1,f[22],Number(f[30]),JSON.stringify(f)).lastInsertRowid);
   };
   for(const [i,origin,category,price] of [[1,"__web_gift__","ギフト商品",300],[2,"__web_recycle__","食料品",1234],[3,"__web_resale__","食料品",1234]]){

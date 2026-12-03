@@ -1084,6 +1084,63 @@ test("A13.39 原版 Perl 公路 RNG 可達控制流程：徒步、巴士、車�
   }
 });
 
+test("A13.43 原版 Perl 同名事故掃描：略過未寄禮品與零耐久，第一個同名非禮品扣1（Web 明確選列差異保留）",()=>{
+  const segment=(s,first,last,start=0)=>{
+    const a=s.indexOf(first,start),b=s.indexOf(last,a+first.length);
+    assert.ok(a>=start&&b>a,first);return s.slice(a,b);
+  };
+  const helpers=segment(lib,"sub syouhin_sprit{","#---------------ジムファイル分割");
+  const accidentAt=maker.indexOf("if ($in{'ziko_flag'} eq \"on\" && $in{'ziko_idousyudan'} ne \"徒歩\"){");
+  assert.ok(accidentAt>=0);
+  const scan=segment(maker,"$ziko_sya_flg=0;","#+++++++++自分の所有物ファイルを更新",accidentAt);
+  // Execute actual original split/serialize and accident loop. Only the input
+  // array and stdout replace file IO; no rewritten decrement or selection rule.
+  const perl=[helpers,
+    '$in{"ziko_idousyudan"}="ポルシェ"; @mycar_hairetu=map { "$_\\n" } @ARGV;',
+    scan,
+    'print join("",@new_mycar_hairetu);'
+  ].join("\n");
+  const db=setupCouponRoad();
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 0");
+    initRetailTables(db);
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ポルシェ");
+    const coupon=redeemEventCoupon(db,1,couponCatalog,{sourceIndex:8,originalName:"ポルシェ",requestId:"a1343_coupon",now:NOW});
+    const raw=line=>JSON.parse(db.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(line).raw_fields_json);
+    const g=raw(gift.sourceLine),c=raw(coupon.sourceLine);
+    assert.equal(g[0],"ギフト");assert.equal(c[0],"クーポン交換品:25");
+    assert.equal(g[1],c[1]);assert.ok(Number(c[21])>1);
+    const changed=(row,index,value)=>{const out=[...row];out[index]=value;return out;};
+    const zero=changed(c,21,"0"),other=changed(c,1,"ジャガー");
+    const second=changed(c,21,String(Number(c[21])+1));
+    const received=changed(g,0,"ギフト商品");
+    const cases=[
+      {rows:[g,c],debit:1},
+      {rows:[c,g],debit:0},
+      {rows:[g,zero,other,c,second],debit:3},
+      {rows:[second,c],debit:0},
+      {rows:[g,zero,other],debit:-1},
+      {rows:[received,c],debit:0}
+    ];
+    for(const [i,{rows,debit}] of cases.entries()){
+      const result=execFileSync("perl",["-e",perl,...rows.map(f=>f.join("<>")+"<>")],{encoding:"utf8"}).trimEnd().split(/\r?\n/).map(s=>s.split("<>").slice(0,33));
+      assert.equal(result.length,rows.length);
+      const expected=rows.map((f,j)=>changed(f,21,String(Number(f[21])-(j===debit?1:0))));
+      // Original helpers escape comment angle brackets; this is their actual
+      // serialization behavior, not a mutation of the accident policy.
+      for(const f of expected)f[29]=f[29].replaceAll("<","&lt;").replaceAll(">","&gt;");
+      assert.deepEqual(result,expected,"source scan "+i);
+    }
+    const before=roadOverview(db,1,rules,NOW).choices.filter(x=>x.name==="ポルシェ");
+    const first=beginRoadTrip(db,1,rules,{toTownId:1,vehicleSourceLine:gift.sourceLine,requestId:"a1343_explicit_gift",now:NOW,randomIndex:()=>0,lostRandomIndex:()=>4});
+    const done=arrive(db,{tripId:first.id,now:first.arrivalAt});
+    assert.equal(done.accident,true);assert.equal(done.durabilityAfter,null);
+    assert.deepEqual(roadOverview(db,1,rules,first.arrivalAt).choices.filter(x=>x.name==="ポルシェ").map(x=>[x.sourceLine,x.remaining]),before.map(x=>[x.sourceLine,x.remaining]));
+    console.log("A1343_SAME_NAME_SOURCE",JSON.stringify({originalPerlCases:cases.length,originalFirstEligible:true,webExplicitSelection:true,sourceDifference:true,runtimeChanged:false}));
+  }finally{db.close();}
+});
+
 // Controlled time, real SQLite, response/snapshot adapters (not live HTTP).
 test("M2 road handlers keep bus fare, rejection, replay and arrival ordering",()=>{
   const db=setup();
