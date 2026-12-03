@@ -10,7 +10,7 @@ const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 export function projectPurchasedDirectSale(row,now){
   if(!row||!["__web_retail__","__web_store__"].includes(row.original_id)||
      row.category==="ギフト"||row.original_name==="健康保険"||
-     row.original_name==="クレジットカード"||
+     row.original_name==="クレジットカード"||row.effect==="クレジット"||
      !integer(now)||!integer(row.id)||row.id===0||
      !integer(row.source_line)||row.source_line===0||
      !integer(row.purchased_at)||row.purchased_at===0||
@@ -68,4 +68,36 @@ export function listPurchasedDirectSaleProjections(db,userId,now){
     const result=projectPurchasedDirectSale(row,now);
     return result?[result]:[];
   });
+}
+
+// Candidate only. The caller supplies a complete ordered set of this owner's
+// held rows, including non-saleable origins. Do not infer original ordering
+// from origin-specific sourceLine ranges or from the UI's filtered list.
+// Never silently substitute another row for the explicit Web row identity.
+export function resolvePurchasedDirectSaleCandidate({rows,userId,name,category,now,itemId,sourceLine}={}){
+  if(!Array.isArray(rows)||!integer(userId)||userId===0||!integer(now)||
+     !integer(itemId)||itemId===0||!integer(sourceLine)||sourceLine===0||
+     typeof name!=="string"||!name||typeof category!=="string"||!category||
+     rows.some(row=>!row||row.user_id!==userId))
+    throw Error("無效本人持有物出售選擇");
+  const waits=[];
+  const result=(status,selected=null,quote=null)=>({status,selected,quote,waits});
+  if(category==="ギフト"||!rows.some(row=>row.id===itemId&&row.source_line===sourceLine&&
+      row.original_name===name&&row.category===category&&inventoryLife(row,now).visible))
+    return result("not-found");
+  for(const row of rows){
+    if(row.original_name!==name||row.category!==category||!inventoryLife(row,now).visible)continue;
+    const pin={itemId:row.id,sourceLine:row.source_line};
+    const quote=projectPurchasedDirectSale(row,now);
+    // A matching held row of an unverified origin (or invalid/zero remaining
+    // fields) cannot be dropped just because the next row has a valid quote.
+    if(!quote)return result("blocked-row",pin);
+    if(quote.status==="purchase-wait"){waits.push(pin);continue;}
+    if(quote.status==="item-cooldown")return result("item-cooldown",pin,quote);
+    if(quote.status!=="sold"||quote.price<=0)return result("blocked-row",pin);
+    if(pin.itemId!==itemId||pin.sourceLine!==sourceLine)
+      return result("selection-mismatch",pin,quote);
+    return result("sold",pin,quote);
+  }
+  return result(waits.length?"purchase-wait":"not-found");
 }

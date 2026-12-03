@@ -111,3 +111,25 @@ test("direct sale actual Perl ordered name/category selection: skip exhausted, s
   const js=resolveDirectSaleSelection({rows:[gift],name:gift.name,category:gift.category,now:gift.now});
   assert.deepEqual({status:js.status,index:js.index,delta:js.price??0,waits:js.waits},originalSelection([gift],gift.name,gift.category,gift.now));
 });
+
+test("original purchase replenishment f31 resets tanka before division; source-only evidence",()=>{
+  const command=readFileSync(new URL("../../command.pl",import.meta.url),"utf8");
+  const start=command.indexOf("if($syo_taikyuu > 0){",command.indexOf("sub buy_syouhin {"));
+  const end=command.indexOf("\n\t\t\t}\n\n\t\t\t$motteru_flag",start);
+  assert.ok(start>=0&&end>start);
+  const block=command.slice(start,end);
+  assert.ok(block.includes("$tanka = 0;"));
+  const cases=[
+    [120,3,8,1000,0,"off",125],
+    [120,3,8,1000,100,"on",112],
+    [900,0,5,1000,100,"on",180],
+    [0,3,8,1000,0,"off",125]
+  ];
+  for(const [old,remaining,next,paid,cashback,flag,expected] of cases){
+    const p='($tanka,$nokotteru_taikyuu,$syo_taikyuu,$katta_nedan,$cashback_kingaku,$cashback_flag)=@ARGV; '+block+' print $tanka;';
+    const result=Number(execFileSync("perl",["-e",p,...[old,remaining,next,paid,cashback,flag].map(String)],{encoding:"utf8"}));
+    assert.equal(result,expected);
+  }
+  // This test pins only the frozen source fragment. It does not claim that
+  // existing Web weighted purchase/replenishment semantics are equivalent.
+});

@@ -11,7 +11,14 @@
 
 ## A13.50 玩家商店來源補件
 
-- 固定上一候選 8210430f270f63335e68f7e8e52995e7afb93b32。原版 command.pl L2010–2017 同城回饋、L2157–2167 初次購入 f31 以成交額減回饋除以耐久，對應 player-store.mjs 的 netCost 與 ownedFields[31]。實際 buyPlayerStore 取得 __web_store__ 持有列；估價沿用同一讀取投影，保留舊 retail-only export 契約。兩來源清冊仍不能作跨來源原版有序選擇或公開可售清單。
+- 固定上一候選 8210430f270f63335e68f7e8e52995e7afb93b32。原版 command.pl L2023–2027 同城回饋、L2157–2167 初次購入 f31 以成交額減回饋除以耐久，對應 player-store.mjs 的 netCost 與 ownedFields[31]。實際 buyPlayerStore 取得 __web_store__ 持有列；估價沿用同一讀取投影，保留舊 retail-only export 契約。兩來源清冊仍不能作跨來源原版有序選擇或公開可售清單。
 - 新測試以既有住宅商店 fixture 真實兩買家結帳、同城回饋與無回饋、實際 f31、本人 itemId/sourceLine、60 秒等待、受控 usage overlay、毫秒冷卻、唯讀及異常價格拒絕。未有新 CI 前不宣稱通過。
-- 來源警示：command.pl 的續購段 L2073–2094 在計算 tanka 前明寫 $tanka = 0；現 Web retail/player-store 續購使用舊 f31 加權。此次只讀取 Web 實際已保存 f31，不宣稱續購入價本身已與 Perl 等價，不改購買或回饋規則；需獨立重現 Perl 續購與既有測試，再決定具體相容修正。
+- 來源警示：command.pl 的續購段 L2084–2091 在計算 tanka 前明寫 $tanka = 0；現 Web retail/player-store 續購使用舊 f31 加權。此次只讀取 Web 實際已保存 f31，不宣稱續購入價本身已與 Perl 等價，不改購買或回饋規則；需獨立重現 Perl 續購與既有測試，再決定具體相容修正。
 - 釣獲可能保存空白 f31；合成、禮物、回收等來源仍須分別查證，不默認零價；原版唯讀、保險、信用卡、未寄禮仍排除。未新增出售交易、HTTP/UI 或銀行 hook。
+
+## A13.50.1 有序候選與來源補核
+- 新增內部 read-only resolvePurchasedDirectSaleCandidate，呼叫端必須提供同一帳號的完整有序持有列（含未核／不可售來源），檢查明確 itemId + sourceLine、同名／類別、軟等待後續掃描、硬冷卻阻擋、未核或無正額列阻擋及選中列不符拒絕，不自動替換成另一件。尚未公開交易或 UI。
+- 真實玩家商店與百貨同名購入測試同時證明 sourceLine 分區不等於購入時間順序；故 helper 不自行排序，既有 heldInventoryRows 排序只作本次受控案例，正式整合前須確認跨來源原版順序並接入完整權威，不宣稱已核跨來源時間順序。
+- 保持原版唯讀及健康保險獨立權威；依現有 legacy-credit.mjs 的 effect='クレジット' 判定，四種信用卡均維持出售暫排除。新增真實購入四卡測試。
+- 加入原版 command.pl L2084–2091 完整續購入價片段 Perl 執行測試，固定有無回饋、舊價非零與舊價零，單獨核證原版 tanka 歸零；不把測試當作已修復 Web 加權公式。兩者需要再核完整 33 欄序列及續購日／回行為後修真正差異。
+- 新測試尚未取得原始 CI；受控 fixture 非真人、非正式出售。

@@ -13,7 +13,9 @@ import {parseWholesaleCatalog,initWholesaleTables,listShopInventory,defaultStore
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,buyPlayerStore,
   listPlayerShopSales,PLAYER_STORE_ORIGIN} from "../src/player-store.mjs";
 
-import {listPurchasedDirectSaleProjections,projectRetailDirectSale,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
+import {listPurchasedDirectSaleProjections,projectRetailDirectSale,projectPurchasedDirectSale,resolvePurchasedDirectSaleCandidate} from "../src/inventory-direct-sale-retail.mjs";
+import {heldInventoryRows} from "../src/inventory-life.mjs";
+import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 
 const originalHouse=decodeLegacyText(readFileSync(new URL("../../original_house.cgi",import.meta.url)));
 const originalCommand=decodeLegacyText(readFileSync(new URL("../../command.pl",import.meta.url)));
@@ -254,5 +256,47 @@ test("ordinary sale quote uses actual player-store paid less cashback f31, not s
     assert.equal(quote(usedAt+interval).price,price*(row.durability-1));
     assert.deepEqual(getItem(db),row);
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,money);
+  }finally{db.close();}
+});
+
+test("ordered ordinary sale candidate cannot skip earlier held rows or substitute requested ID across actual purchase origins",()=>{
+  const db=fixture();try{
+    const player=buyPlayerStore(db,2,params("store_order_sale_01"));
+    const retailItem=parseLegacyRetailCatalog(source).find(x=>x.name===soap.name);
+    assert.ok(retailItem);
+    const day="2026-11-20";
+    initRetailTables(db);
+    ensureRetailDay(db,[retailItem],day,()=>0);
+    const retail=buyRetailItem(db,2,[retailItem],{shop:"depart1",sku:retailItem.sku,
+      requestId:"store_order_sale_02",now:now+1000,day,hasBuilding:()=>true});
+    const [a,b]=heldInventoryRows(db,2,now+60000);
+    assert.equal(a.source_line,retail.sourceLine);
+    assert.equal(b.source_line,player.sourceLine);
+    assert.ok(a.id>b.id,"source line namespaces are not purchase chronology");
+    const pick=(at,row=b,rows=heldInventoryRows(db,2,at))=>
+      resolvePurchasedDirectSaleCandidate({rows,userId:2,name:row.original_name,
+        category:row.category,now:at,itemId:row.id,sourceLine:row.source_line});
+    const soft=pick(now+60000);
+    assert.equal(soft.status,"sold");
+    assert.deepEqual(soft.selected,{itemId:b.id,sourceLine:b.source_line});
+    assert.deepEqual(soft.waits,[{itemId:a.id,sourceLine:a.source_line}]);
+    assert.equal(pick(now+61000).status,"selection-mismatch");
+    assert.equal(pick(now+61000,a).status,"sold");
+    assert.equal(pick(now+61000,{...b,id:a.id}).status,"not-found");
+    // Supply the opposite explicit order to prove the helper itself does not
+    // assert that namespace order or insertion order is the original order.
+    assert.equal(pick(now+61000,b,[b,a]).status,"sold");
+    const usedAt=now+61001;
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(2,?,?,?)")
+      .run(a.source_line,a.durability-1,usedAt);
+    assert.equal(pick(usedAt).status,"item-cooldown");
+    const raw=JSON.parse(a.raw_fields_json);
+    db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(2,'legacy',1,?,?,?,?,?,?,?,?)")
+      .run(a.category,a.original_name,a.effect,a.durability,a.durability_unit,a.purchased_at,a.last_used_at,JSON.stringify(raw));
+    const blocked=pick(usedAt);
+    assert.equal(blocked.status,"blocked-row");
+    assert.equal(blocked.selected.sourceLine,1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,3);
+    assert.throws(()=>pick(usedAt,b,[{...a,user_id:3},b]),/本人/);
   }finally{db.close();}
 });

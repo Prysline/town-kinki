@@ -95,3 +95,17 @@ test("direct sale real retail purchase, real item use, weighted replenishment an
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history WHERE user_id=1").get().n,1);
   }finally{db.close();}
 });
+
+test("ordinary sale candidate excludes all four actual credit-card purchases, not just the basic card",()=>{
+  for(const name of ["クレジットカード","ゴールドクレジットカード","スペシャルクレジットカード","ブラタンメンバーズカード"]){
+    const db=setup();try{
+      const item=catalog.find(x=>x.name===name);
+      assert.ok(item&&item.effect==="クレジット");
+      const receipt=buy(db,item,1,"sale_credit_guard_01");
+      const row=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(receipt.sourceLine);
+      assert.ok(Number(JSON.parse(row.raw_fields_json)[31])>0);
+      assert.equal(projectRetailDirectSale(row,now+60000),null);
+      assert.deepEqual(listRetailDirectSaleProjections(db,1,now+60000),[]);
+    }finally{db.close();}
+  }
+});
