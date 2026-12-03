@@ -1,0 +1,39 @@
+name: V101 original family news Chrome (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v101-family-news-20261204]
+permissions:
+  contents: read
+jobs:
+  family-news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET: 4167e7e668547d22f9ad5862c2fb2594967611b3
+      TREE: 8bea1f84735478cd8bb444f6900acede343ab8db
+      ARCHIVE: 97fa4f4b2df08996d0b7e567f825ae820aca9a7c
+      BLOB: e917f9306c0436a244d539da161162d390f8ca60
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v101-target" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v101-target" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v101-target" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v101-target" rev-parse HEAD HEAD^{tree}
+          SOURCE=web/scripts/v65-family-news-chrome.mjs
+          test "$(git rev-parse "$ARCHIVE:$SOURCE")" = "$BLOB"
+          OUT="$RUNNER_TEMP/v101-target/web/scripts/v101-v65-original.mjs"
+          test ! -e "$OUT"
+          git show "$ARCHIVE:$SOURCE" > "$OUT"
+          test "$(git hash-object "$OUT")" = "$BLOB"
+          echo "V101_EXACT_ORIGINAL target=$TARGET tree=$TREE blob=$BLOB archive=$ARCHIVE"
+          node --test "$OUT"
