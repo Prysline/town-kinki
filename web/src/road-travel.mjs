@@ -377,9 +377,10 @@ export function beginRoadTrip(db,userId,source,{toTownId,vehicleSourceLine=null,
     }
     // 原版先按出發城市判斷迷路：編號3不迷路；其餘若持有「ローラースルーゴーゴー」必定迷路，
     // 否則獨立1/5機率迷路。檢查「持有」而非只檢查這次選擇的車輛。
-    const roller=!byBus&&char.town_id!==3&&availableVehicles(db,userId,source,now)
+    // Original checks town/roller even for a bus, then overrides the lost flag.
+    const roller=char.town_id!==3&&availableVehicles(db,userId,source,now)
       .some(entry=>entry.name===LOST_ITEM_NAME);
-    const lostRoll=byBus||char.town_id===3||roller?null:lostRandomIndex(5);
+    const lostRoll=char.town_id===3||roller?null:lostRandomIndex(5);
     if(lostRoll!==null&&(!Number.isInteger(lostRoll)||lostRoll<0||lostRoll>=5))
       throw new Error("伺服器公路迷路亂數超出原版範圍");
     const lost=!byBus&&char.town_id!==3&&(roller||lostRoll===0);
@@ -388,17 +389,23 @@ export function beginRoadTrip(db,userId,source,{toTownId,vehicleSourceLine=null,
     if(!Number.isSafeInteger(arrivalAt))
       throw new Error("公路移動時間超出安全範圍");
     const exercise=byBus?{}:exerciseWalk(db,char,vehicle,randomIndex);
-    const crashRoll=byBus||vehicle===null?null:randomIndex(source.accidentDenominator);
-    if(vehicle!==null&&(!Number.isInteger(crashRoll)||crashRoll<0||
-       crashRoll>=source.accidentDenominator))
+    // header always draws the accident roll; the bus overrides the flag,
+    // and the maker ignores a walking accident.
+    const crashRoll=randomIndex(source.accidentDenominator);
+    if(!Number.isInteger(crashRoll)||crashRoll<0||
+       crashRoll>=source.accidentDenominator)
       throw new Error("伺服器公路事故亂數超出原版範圍");
     const accident=!byBus&&vehicle!==null&&crashRoll===0;
     // 原版只有「迷路且事故」才真正把 town_no 改成 int(rand(4))；
     // 單純迷路的 random(4) 存於未使用的 no_rand，最終仍走原目的地。
     const rerouted=lost&&accident;
-    const newTown=rerouted?rerouteRandomIndex(TOWNS):toTownId;
-    if(!Number.isInteger(newTown)||newTown<0||newTown>=TOWNS)
+    // Both lost branches draw once. The accident message exits the CGI,
+    // so an accident+lost does NOT reach the later lost-only branch.
+    // Preserve the existing Web adaptation: precompute within the start transaction.
+    const arrivalRoll=lost?rerouteRandomIndex(TOWNS):null;
+    if(arrivalRoll!==null&&(!Number.isInteger(arrivalRoll)||arrivalRoll<0||arrivalRoll>=TOWNS))
       throw new Error("伺服器迷路改道的城鎮亂數超出範圍");
+    const newTown=rerouted?arrivalRoll:toTownId;
     // 舊 CGI 在抵達後扣事故耐久；Web 為防行程中將載具轉手，改在出發時預先原子扣除。
     const durabilityAfter=accident?debitAccident(db,userId,vehicle,now):null;
     const added=db.prepare([
