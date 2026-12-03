@@ -8203,7 +8203,8 @@ test("A13.36 複合附件真 HTTP：三帳號、舊 schema 升級、重啟與原
     try{
       for(const [i,points] of [12,-4,8].entries())db.prepare("UPDATE characters SET kpoint=? WHERE name=?").run(points,names[i]);
       const id=db.prepare("SELECT user_id FROM characters WHERE name=?").get(names[0]).user_id;
-      db.prepare("INSERT INTO character_coupons VALUES(?,3)").run(id);
+      db.exec("DELETE FROM character_coupons");
+      db.prepare("INSERT INTO character_coupons(user_id,quantity) VALUES(?,3)").run(id);
       db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_gift__',1000036,'ギフト','油取り紙','無',3,'回',?,0,?)").run(id,Number(raw[30]),JSON.stringify(raw));
     }finally{db.close();}
     const oldText={recipientName:names[1],message:"舊純文字信",requestId:"combo_old_text_36"};

@@ -2212,9 +2212,11 @@ test("SC-02 Chrome 私人信箱同封普通禮品／優惠券與 K 點，耗盡�
   const readState=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
   const select=key=>evaluate(chrome,`(()=>{const select=document.querySelector('#mail-gift');select.value=${JSON.stringify(key)};select.dispatchEvent(new Event('change',{bubbles:true}));return select.value;})()`);
   await evaluate(chrome,"window.confirm=()=>true");
+  await evaluate(chrome,"window.__comboRealFetch=window.fetch");
   for(const [key,qty,points,message] of [["1000036",2,3,"普通複合信"],["coupon",3,5,"優惠複合信"]]){
    assert.equal(await select(key),key);
-   await fill(chrome,"#mail-recipient","複合信乙");await fill(chrome,"#mail-message",message);
+   await fill(chrome,"#mail-recipient","複合信乙");
+   await evaluate(chrome,`(()=>{const e=document.querySelector("#mail-message");e.value=${JSON.stringify(message)};e.dispatchEvent(new Event("input",{bubbles:true}));return e.value;})()`);
    await fill(chrome,"#mail-gift-quantity",qty);await fill(chrome,"#mail-kpoint",points);
    await loseBattleResponse(chrome,"gift/send");
    await click(chrome,"#mail-submit");
@@ -2227,6 +2229,7 @@ test("SC-02 Chrome 私人信箱同封普通禮品／優惠券與 K 點，耗盡�
    assert.equal(payload.quantity,qty);assert.equal(payload.kpointAmount,points);
    if(key==="coupon"){assert.equal(payload.giftCoupon,true);assert.equal(payload.sourceLine,undefined);}
    else assert.equal(payload.sourceLine,1000036);
+   await evaluate(chrome,"window.fetch=window.__comboRealFetch");
   }
   const sent=await readState();assert.equal(sent.character.kpoint,0);assert.equal(sent.couponBalance,0);
   assert.equal(sent.mailbox.filter(x=>x.kpointAmount).length,2);
