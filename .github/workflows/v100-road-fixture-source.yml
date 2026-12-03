@@ -1,0 +1,97 @@
+name: V100 road source fixture and formal recheck (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v100-road-fixture-source-20261204]
+permissions:
+  contents: read
+jobs:
+  road:
+    name: ${{ matrix.subject }} ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: A13.45
+            sha: 8ff304a579a529c013f642eca3dec5f9fa716766
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v56-adapted
+          - subject: G
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v56-adapted
+          - subject: M21
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+            kind: v56-adapted
+          - subject: A13.49
+            sha: 4167e7e668547d22f9ad5862c2fb2594967611b3
+            tree: 8bea1f84735478cd8bb444f6900acede343ab8db
+            kind: v56-adapted
+          - subject: formal-239
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: v48
+          - subject: formal-239
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: v51-original
+          - subject: formal-239
+            sha: f69f16fab8c665a5f637285581244af7f991e978
+            tree: dd2c26b6f00ca80de6e5f6b1fd82af78b14300b9
+            kind: v56-original
+          - subject: A13.49
+            sha: 4167e7e668547d22f9ad5862c2fb2594967611b3
+            tree: 8bea1f84735478cd8bb444f6900acede343ab8db
+            kind: v48
+          - subject: A13.49
+            sha: 4167e7e668547d22f9ad5862c2fb2594967611b3
+            tree: 8bea1f84735478cd8bb444f6900acede343ab8db
+            kind: v51-adapted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v100-target" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v100-target" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v100-target" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$RUNNER_TEMP/v100-target" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+          test "$(git -C "$RUNNER_TEMP/v100-target" hash-object town_maker.cgi)" = e2e01d76005de936b31ce35cd7230fa9793b08a8
+          case "$KIND" in
+            v48) FILE=v47-v49-m-scenario.mjs; BLOB=791dc658687af422c54172ec4ac64a0257121786 ;;
+            v51-*) FILE=v51-road-original-branches.mjs; BLOB=ea264d8a3d4f8d31e72993e173293ea5d761a861 ;;
+            v56-*) FILE=v56-road-remaining-branches.mjs; BLOB=9478a80c6853570e20aa84853a003fa46c10ae77 ;;
+            *) exit 1 ;;
+          esac
+          git show 83cfce3b16dae442a8b6b64062034b15bc2210a5:"web/scripts/$FILE" > "$RUNNER_TEMP/v100-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v100-original.mjs")" = "$BLOB"
+          DEST="$RUNNER_TEMP/v100-target/web/scripts/$FILE"
+          mkdir -p "$(dirname "$DEST")"
+          cp "$RUNNER_TEMP/v100-original.mjs" "$DEST"
+          test "$(git hash-object "$DEST")" = "$BLOB"
+          if [ "$KIND" = v56-adapted ]; then
+            node web/scripts/v100-v56-fixture.mjs "$DEST"
+          elif [ "$KIND" = v51-adapted ]; then
+            git show 83cfce3b16dae442a8b6b64062034b15bc2210a5:web/scripts/v97-v89-fixture.mjs > "$RUNNER_TEMP/v100-v89.mjs"
+            test "$(git hash-object "$RUNNER_TEMP/v100-v89.mjs")" = 92d994c73333896d6394f48ce2a707efe9e39f82
+            node "$RUNNER_TEMP/v100-v89.mjs" "$DEST"
+          fi
+          if [ "$KIND" = v48 ]; then
+            V_KIND=road node --test "$DEST"
+          else
+            node --test "$DEST"
+          fi
