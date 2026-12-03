@@ -11,6 +11,7 @@ const raw=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",impo
 const originalRows=raw.split(/\r?\n/).filter(line=>line.startsWith("食料品<>"))
   .map(line=>line.split("<>"));
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 
 test("原版食料品 39 筆都有單一繁體中文對照，沒有無來源或空白譯名",()=>{
   assert.equal(originalRows.length,39);
@@ -73,9 +74,9 @@ test("UI 可用繁體中文搜尋食品，商品與持有物使用中文顯示�
   assert.match(app,/import \{ displayRetailItemName,displayRetailItemCategory \} from "\.\/retail-item-translations\.js"/);
   assert.match(app,/document\.createTextNode\(displayProductName\(item\.name\)\)/);
   assert.match(app,/name\.textContent=displayRetailItemName\(item\.name\)/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
-  assert.match(app,/displayRetailItemName\(purchase\.name\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
+  assert.match(retailView,/displayRetailItemName\(purchase\.name\)/);
   assert.match(app,/displayRetailItemName\(result\.name\)/);
   assert.match(app,/displayRetailItemName\(stock\.name\)/);
   assert.match(app,/displayRetailItemName\(entry\.name\)/);
