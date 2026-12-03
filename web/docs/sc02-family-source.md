@@ -152,3 +152,12 @@ command.pl L2003–2019、L2111 買禮品與 gifutoya.cgi L179–187 的10格都
 - command.pl::mail_do L2840–2861、L2877–2881、L2909–2913：正常禮品或有效券帳先移轉，再移轉 K 點，雙副本同封附記。Web 既有安全契約要求一筆 SQLite 交易，不仿原版分段檔案寫回的部分提交風險。
 - gift_events 新增預設 0 的 kpoint_amount，普通 gift/send 選填 kpointAmount；正額沿 private-mail 共用角色權威 helper，不新建點數帳本。既有 gift_events 回執同一 ID 必須比對點數。雙方 gift_mail_messages 同一封各保留點數；舊零額 API 形狀與家庭送禮規則不變。
 - 新增實際 SQLite 普通禮品／有效券帳測試：先轉禮後點數不足、雙副本寫入故障 rollback、原 ID 重送與改量拒絕、收件既有零券帳。一般 compose 的禮品選擇、複合 HTTP／Chrome 證據仍待後續；不宣告完整交付。
+
+### A13.36 普通郵件複合附件（候選）
+
+- 原版 `command.pl` L2603–2639、L2824–2938 實讀：同一 mail_do 表單有禮品選擇、份數及 K 點；先移轉禮品再更新雙方 K 點，兩份信件各含附件說明。
+- Web 私人信箱增加選填本人可寄送禮品／有效券帳與份數；一封只有一種禮品來源，無附件仍使用原 `mail/send`，複合或單純寄禮只使用一次 `gift/send`。原 gift-view、coupon-mail 及家庭通知不改。
+- 沿用原 A13.34 帳號 scope、版本、sessionStorage 與 memory；待確認請求凍結收件人、文字、來源、份數、點數、requestId，耗盡後重送不依現餘額。拒絕不同 scope 或不符附件的回執；未確認狀態不等於未提交。
+- 測試候選：實際前端函式 VM、多人真 HTTP 三帳號、舊 pre-K-point 欄位升級、程序重啟、Chrome 原頁面操作與受控遺失回應。受控點數／物品／券 fixture 非真人合法取得證據。
+- 稅務來源 `town_maker.cgi` L235–254：25/50/100/250/500/1000 六門檻；受控 SQLite 測試組合原交易與銀行結算，含收件人已結算／未結算、重送不重算。不改稅率、稅基、結算觸發或家庭 K 點規則。
+- CI 尚須核證實際 checkout/tree。歷史 schema 試驗是由新 schema 移除三個全零新欄位復原 pre-K-point 形狀，不代表已執行所有歷史正式備份。

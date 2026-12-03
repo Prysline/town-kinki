@@ -3240,7 +3240,7 @@ async function submitPrivateMail(recipientName,message,kpointAmount=0,gift={}){
   privateMailBusy=true;syncPrivateMailScope();
   try{
     const giftKey=privateMailGiftKey(body);
-    const next=await api(giftKey?"gift/send":"mail/send",body);
+    const next=giftKey?await api("gift/send",pendingMailAction):await api("mail/send",pendingMailAction);
     if(version!==privateMailVersion||scope!==state?.enterpriseReceiptScope)return;
     const result=giftKey?next.giftResult:next.mailResult;
     const correctAttachment=giftKey?result?.action==="send"&&result.sourceLine===(giftKey==="coupon"?0:body.sourceLine)&&

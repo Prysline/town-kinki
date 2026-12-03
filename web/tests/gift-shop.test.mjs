@@ -8,6 +8,7 @@ import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
 import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {initPrivateMailTables,listMailbox} from "../src/private-mail.mjs";
+import {initBankTables,settleBankInterest,bankTaxOverview} from "../src/banking.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
   convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction,listPhysicalCouponSaleOptions,sellReceivedCoupon
@@ -680,4 +681,43 @@ test("A13.35 有效券帳＋K 點同封：點數不足不扣券；零列收件�
     assert.equal(listMailbox(db,2)[0].kpointAmount,3);
     assert.equal(listMailbox(db,2)[0].giftName,"クーポン");
   }finally{db.close();}
+});
+
+test("A13.36 原版寄禮 K 點跨稅級：星期一各本人結算及重送不重算",()=>{
+  // town_maker.cgi::login_view L235–254: first tax at the new balance;
+  // command.pl::mail_do transfers K before its return to the status screen.
+  const sunday="2026-11-22",monday="2026-11-23";
+  const sun=Date.parse(sunday+"T12:00:00+08:00"),mon=Date.parse(monday+"T12:00:00+08:00");
+  const maker=decodeLegacyText(readFileSync(new URL("../../town_maker.cgi",import.meta.url)));
+  assert.match(maker,/if\(\$kpoint < 25\)/);
+  assert.match(maker,/elsif\(\$kpoint < 1000\)/);
+  // At base 2,000,000 gross is 20,000. Test each exact boundary independently.
+  for(const [threshold,below,at] of [[25,20000,15000],[50,15000,13334],[100,13334,10000],[250,10000,6666],[500,6666,5000],[1000,5000,0]]){
+    for(const recipientAlreadySettled of [false,true]){
+      const db=fixture();try{
+        initPrivateMailTables(db);initBankTables(db);
+        db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0; ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 2000000;");
+        db.prepare("UPDATE characters SET money=0,kpoint=? WHERE user_id=1").run(threshold);
+        db.prepare("UPDATE characters SET money=0,kpoint=? WHERE user_id=2").run(threshold-1);
+        settleBankInterest(db,1,sunday,sun);settleBankInterest(db,2,sunday,sun);
+        if(recipientAlreadySettled)assert.equal(settleBankInterest(db,2,monday,mon).tax.due,below);
+        seed(db,{category:"ギフト",durability:1,purchasedAt:Math.floor(sun/1000)});
+        const body={sourceLine:1000001,quantity:1,recipientName:"收件人",message:"跨稅級",requestId:"gift_tax_boundary",now:mon,kpointAmount:1};
+        const result=sendGift(db,1,body);assert.equal(result.kpointAmount,1);
+        assert.equal(settleBankInterest(db,1,monday,mon).tax.due,below);
+        const next=settleBankInterest(db,2,monday,mon);
+        if(recipientAlreadySettled)assert.equal(next.applied,false);
+        else assert.equal(next.tax.due,at);
+        const before=[bankTaxOverview(db,1).lastAssessment,bankTaxOverview(db,2).lastAssessment];
+        assert.deepEqual(before.map(x=>x.kpoint),[threshold-1,recipientAlreadySettled?threshold-1:threshold]);
+        assert.deepEqual(before.map(x=>x.paid),[below,recipientAlreadySettled?below:at]);
+        assert.equal(sendGift(db,1,body).replayed,true);
+        assert.equal(settleBankInterest(db,1,monday,mon+1).applied,false);
+        assert.equal(settleBankInterest(db,2,monday,mon+1).applied,false);
+        assert.deepEqual([bankTaxOverview(db,1).lastAssessment,bankTaxOverview(db,2).lastAssessment],before);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bank_tax_assessments").get().n,2);
+        assert.deepEqual(db.prepare("SELECT kpoint FROM characters WHERE user_id IN (1,2) ORDER BY user_id").all().map(x=>x.kpoint),[threshold-1,threshold]);
+      }finally{db.close();}
+    }
+  }
 });
