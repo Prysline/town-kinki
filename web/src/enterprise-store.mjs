@@ -1,3 +1,4 @@
+import {carryInventorySourcePrice} from "./inventory-price-source.mjs";
 // Enterprise persistence. Called by authenticated adapters; all monetary writes use
 // BEGIN IMMEDIATE and actual account/card state. No legacy player import.
 import {createHash} from "node:crypto";
@@ -281,10 +282,9 @@ function resaleSource(row,now,rules,price=0,storage=false){
  const last=row.last_used_at_ms??(row.last_used_at??0)*1000;
  safe(last);
  result.fields[26]=String(Math.floor(last/1000));
- // Preserve previously verified price through gift/recycle transitions, not
- // the newly displayed price. Older unknown resale rows remain unknown.
- const sourcePrice=row.resale_source_price!=null?safe(row.resale_source_price):
-  row.original_id==="__web_resale__"?null:safe(Number(f[17]));
+ // Missing evidence on any previously transferred row remains unknown.
+ const carried=carryInventorySourcePrice(row,f);
+ const sourcePrice=carried===null?null:safe(carried);
  return {...result,lastUsedAtMs:last,sourcePrice};
 }
 export function resaleOverview(db,rules,userId,houseId,now){

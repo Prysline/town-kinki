@@ -460,3 +460,52 @@ test("A13.40 回收歷史貨架加法升級：原始價格缺證保留 NULL，�
   assert.equal(col.type,"INTEGER");assert.equal(col.notnull,0);assert.equal(col.dflt_value,null);
  }finally{db.close();}
 });
+
+test("A13.42 historical transferred NULL is not promoted to original price at resale; newly transferred direct purchases preserve evidence",()=>{
+ const db=setup();try{
+  initLegacyItemUseTables(db);initGiftTables(db);initRecycleTables(db);initRetailTables(db);
+  const h=build(db,"resale",1,"a1342_build");
+  const rr=parseResaleRules(src("basic.cgi"),src("mothimonohanbai.cgi"),src("town_ini.cgi"));
+  const goods=parseLegacyRetailCatalog(src("dat_dir/syouhin.cgi")).filter(x=>x.name==="笹かまぼこ");
+  assert.equal(goods.length,1);assert.equal(goods[0].rawFields[17],"300");
+  const row=(uid,line)=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(uid,line);
+  const run=(args,time=now)=>mutateResale(db,rr,1,{houseId:h.houseId,now:time,today,...args});
+  // Historical rows are controlled migration fixtures, not claimed acquisitions.
+  // Their current f17 might be an old asking price, even when it equals a catalog price.
+  const old=(origin,line,category,price)=>{
+   const f=[...goods[0].rawFields];f[0]=category;f[17]=String(price);
+   if(category==="ギフト商品"){f[9]="食料品";f[31]="0";}
+   f[21]="1";f[30]=String(Math.floor(now/1000)-3600);
+   return Number(db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(1,?,?,?,?,?,?,?,?,0,?)").run(origin,line,f[0],f[1],f[9],1,f[22],Number(f[30]),JSON.stringify(f)).lastInsertRowid);
+  };
+  for(const [i,origin,category,price] of [[1,"__web_gift__","ギフト商品",300],[2,"__web_recycle__","食料品",1234],[3,"__web_resale__","食料品",1234]]){
+   const itemId=old(origin,6300000+i,category,price);
+   const list=run({action:"list",itemId,price:2345,requestId:"a1342_old_list_"+i});
+   assert.equal(db.prepare("SELECT source_price FROM enterprise_resale_items WHERE id=?").get(list.listingId).source_price,null);
+   const bought=run({action:"buy",listingId:list.listingId,requestId:"a1342_old_buy_"+i});
+   const held=row(1,bought.sourceLine);
+   assert.equal(held.resale_source_price,null);assert.equal(JSON.parse(held.raw_fields_json)[17],"2345");
+   const second=run({action:"list",itemId:held.id,price:3456,requestId:"a1342_old_relist_"+i},now+60000);
+   assert.equal(db.prepare("SELECT source_price FROM enterprise_resale_items WHERE id=?").get(second.listingId).source_price,null);
+  }
+  // Direct source price captured on new gift and recycle transfers, before any resale.
+  ensureRetailDay(db,goods,today,()=>0);
+  const paid=buyRetailItem(db,1,goods,{shop:"depart1",sku:goods[0].sku,quantity:3,requestId:"a1342_paid",now:now-3600000,day:today,hasBuilding:()=>true});
+  const original=row(1,paid.sourceLine);
+  assert.equal(original.resale_source_price,null);assert.equal(original.durability,3);
+  const gift=convertToGift(db,1,{sourceLine:paid.sourceLine,quantity:2,requestId:"a1342_gift",now,hasBuilding:()=>true});
+  assert.equal(row(1,gift.giftSourceLine).resale_source_price,300);
+  assert.equal(row(1,paid.sourceLine).resale_source_price,null);
+  const sent=sendGift(db,1,{sourceLine:gift.giftSourceLine,quantity:1,recipientName:"居民2",requestId:"a1342_send",now});
+  assert.equal(row(2,sent.giftSourceLine).resale_source_price,300);
+  const sold=sellToRecycle(db,1,{sourceLine:paid.sourceLine,requestId:"a1342_direct_recycle",now,hasBuilding:()=>true});
+  assert.equal(db.prepare("SELECT resale_source_price FROM recycle_listings WHERE id=?").get(sold.newListingId).resale_source_price,300);
+  const recycled=buyFromRecycle(db,1,{listingId:sold.newListingId,requestId:"a1342_direct_buy",now,hasBuilding:()=>true});
+  const recycledRow=row(1,recycled.sourceLine);assert.equal(recycledRow.resale_source_price,300);
+  const repriced=run({action:"list",itemId:recycledRow.id,price:2345,requestId:"a1342_direct_reprice"},now+60000);
+  const final=run({action:"buy",listingId:repriced.listingId,requestId:"a1342_direct_final"},now+60000);
+  const finalRow=row(1,final.sourceLine);
+  assert.equal(finalRow.resale_source_price,300);assert.equal(JSON.parse(finalRow.raw_fields_json)[17],"2345");
+  assert.equal(supportsLegacyItemUse(JSON.parse(finalRow.raw_fields_json),{originalId:finalRow.original_id,resaleSourcePrice:300}),true);
+ }finally{db.close();}
+});
