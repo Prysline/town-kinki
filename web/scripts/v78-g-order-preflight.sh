@@ -2,7 +2,8 @@
 set -euo pipefail
 export GIT_AUTHOR_NAME="V78 isolated oracle" GIT_AUTHOR_EMAIL="v78@example.invalid"
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-export GIT_AUTHOR_DATE="2026-12-03T00:00:00+08:00" GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+export GIT_AUTHOR_DATE="2026-12-03T00:00:00+08:00"
+export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
 base=c0e6539d3585ae61f30f41712142d8aa6fb8ba43
 test "$(git rev-parse "$base^{tree}")" = "63daea34dcf68046c762994b6e95ac26fe680979"
 test "$(git rev-parse "c8fa1bba5a14b4ffff4d9203b27cb5f890f01866^{tree}")" = "fdc1fa124729aa6a945caf91bffa109561808a96"
