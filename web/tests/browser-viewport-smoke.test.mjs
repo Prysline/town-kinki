@@ -660,7 +660,7 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     await chrome.send("Runtime.enable");
     await viewport(chrome,1440,900);
     await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0","開始單機建角");
+    await until(chrome,CREATE_FORM_READY_EXPRESSION+"&&document.querySelector('#create-submit')?.getBoundingClientRect().height>0&&!document.querySelector('#create-submit').disabled&&document.querySelector('#create-submit').getBoundingClientRect().width>0","開始單機建角及表單實際可操作");
     await evaluate(chrome,"window.confirm=()=>true");
     await fill(chrome,'#create-form [name="name"]',"Chrome禮品載具居民");
     await click(chrome,"#create-submit");
