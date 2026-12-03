@@ -1,0 +1,32 @@
+name: V18 enterprise fixed regression (validation only)
+on:
+  push:
+    branches: [validation/v18-enterprise-fixed-regression-20261130]
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse e12e3314a32967b513b9b4494246f04b96c05693^{tree})" = "d8829181bbb59ede6f640a683d53b5d5fa0a7ea5"
+          git merge-base --is-ancestor e12e3314a32967b513b9b4494246f04b96c05693 HEAD
+          node web/scripts/v14-enterprise-chrome.mjs .
+  http:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse e12e3314a32967b513b9b4494246f04b96c05693^{tree})" = "d8829181bbb59ede6f640a683d53b5d5fa0a7ea5"
+          node --test web/tests/v15-enterprise-http-tax.test.mjs web/tests/v16-enterprise-actor-daily-http.test.mjs web/tests/v17-enterprise-board-http.test.mjs
