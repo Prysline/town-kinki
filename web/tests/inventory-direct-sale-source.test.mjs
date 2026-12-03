@@ -133,3 +133,54 @@ test("original purchase replenishment f31 resets tanka before division; source-o
   // This test pins only the frozen source fragment. It does not claim that
   // existing Web weighted purchase/replenishment semantics are equivalent.
 });
+
+ 
+// Run the entire existing-row purchase loop, including the real 33-field
+// decoder/encoder. No reconstructed price formula is used in the oracle.
+test("original replenishment round-trips 33 fields in mono.cgi order for day/count and cashback",()=>{
+  const command=readFileSync(new URL("../../command.pl",import.meta.url),"utf8");
+  const start=command.indexOf("$motteru_flag =0;\n\t@new_myitem_list = ();",command.indexOf("sub buy_syouhin {"));
+  const end=command.indexOf("$katta_syouhin = $katta_syouhin_tmp;",start);
+  assert.ok(start>=0&&end>start);
+  const block=command.slice(start,end);
+  const decoder=lib.match(/^sub syouhin_sprit\s*\{[\s\S]*?^\}/m)?.[0];
+  const encoder=lib.match(/^sub syouhin_temp\s*\{[\s\S]*?^\}/m)?.[0];
+  assert.ok(decoder&&encoder&&block.includes("$tanka = 0;"));
+  const now=1000000;
+  const row=(name,unit,dur,at,price)=>{
+    const f=Array.from({length:33},(_,i)=>String(i));
+    f[0]="日用品";f[1]=name;f[9]="通常";f[21]=String(dur);f[22]=unit;
+    f[23]="1";f[26]="123";f[29]="memo";f[30]=String(at);f[31]=String(price);f[32]="0";
+    return f;
+  };
+  const first=row("先購入","回",4,700000,77);
+  const last=row("後購入","回",2,900000,88);
+  const cases=[
+    {unit:"回",old:3,at:900000,added:5,quantity:1,rebate:0,next:8,price:125},
+    {unit:"回",old:3,at:900000,added:5,quantity:1,rebate:100,next:8,price:112},
+    {unit:"日",old:10,at:now-2*86400,added:5,quantity:1,rebate:0,next:13,price:76},
+    {unit:"日",old:10,at:now-2*86400,added:5,quantity:1,rebate:100,next:13,price:69},
+    // Original remainder is modulo total purchased durability, not one unit.
+    {unit:"日",old:9,at:now-2*86400,added:8,quantity:2,rebate:0,next:19,price:52}
+  ];
+  for(const c of cases){
+    const held=row("續購",c.unit,c.old,c.at,120);
+    const args=[c.added,c.quantity,c.rebate,c.rebate?"on":"off",
+      ...[first,held,last].map(f=>f.join("<>")+"<>\n")].map(String);
+    const perl='BEGIN { *CORE::GLOBAL::time=sub(){0+$ENV{"ORACLE_NOW"}}; }\n'+
+      decoder+"\n"+encoder+
+      '\nsub error { die $_[0]; } ($katta_taikyuu,$in{"kosuu"},$cashback_kingaku,$cashback_flag)=splice(@ARGV,0,4); '+
+      '@my_item_list=@ARGV; $katta_syouhin="續購"; $katta_syubetu_b="日用品"; $katta_nedan=1000; $item_kosuuseigen=5; $in{"siharaihouhou"}="現金"; $money=10000; '+
+      block+' print "$motteru_flag,$money\\n",@new_myitem_list;';
+    const lines=execFileSync("perl",["-e",perl,...args],{
+      encoding:"utf8",env:{...process.env,ORACLE_NOW:String(now)}
+    }).trimEnd().split("\n");
+    assert.equal(lines.shift(),"1,9000");
+    const actual=lines.map(line=>{assert.ok(line.endsWith("<>"));return line.slice(0,-2).split("<>");});
+    const expected=[...held];
+    expected[21]=String(c.next);expected[31]=String(c.price);
+    if(c.unit==="日")expected[30]=String(now);
+    assert.deepEqual(actual,[first,expected,last],JSON.stringify(c));
+    assert.ok(actual.every(f=>f.length===33));
+  }
+});
