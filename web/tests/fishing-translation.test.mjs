@@ -61,7 +61,8 @@ test("釣魚顯示接線涵蓋清單、確認、購買及釣獲通知、歷史�
   const start=app.indexOf("let pendingFishingAction=null;");
   const end=app.indexOf("let pendingCraftingAction=null;",start);
   assert.ok(start>=0&&end>start);
-  const ui=app.slice(start,end);
+  const ui=app.slice(start,end)+readFileSync(new URL("../public/modules/fishing-view.js",import.meta.url),"utf8");
+  assert.match(app,/renderFishingView\(/);
   for(const text of [
     "displayRetailItemName(result.name)",
     "displayRetailItemName(result.baitName)",

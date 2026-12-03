@@ -15,6 +15,7 @@ const rows=source.split(/\r?\n/).map((line,i)=>({
   sourceLine:i+1,fields:line.split("<>")
 })).filter(x=>x.fields[0]==="お花");
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
 
 test("原版花卉 29 列、27 種不同名稱完整覆蓋，無不存在的翻譯鍵",()=>{
   assert.equal(rows.length,29);
@@ -96,8 +97,8 @@ test("花卉透過既有共用入口呈現與搜尋，不變更 app.js 或提交
   assert.match(app,/from "\.\/retail-item-translations\.js"/);
   assert.doesNotMatch(app,/from "\.\/retail-flower-translations\.js"/);
   assert.match(app,/const displayProductName=shopName==="自動販賣機"\?displayVendingName:displayRetailItemName/);
-  assert.match(app,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
-  assert.match(app,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
+  assert.match(retailView,/displayRetailItemName\(item\.name\)\.toLocaleLowerCase\("zh-TW"\)\.includes\(search\)/);
+  assert.match(retailView,/displayRetailItemCategory\(item\.category\)\.toLocaleLowerCase\("zh-TW"\)/);
   assert.match(app,/pendingRetailPurchase=\{shop:item\.shop,sku:item\.sku,quantity,payment/);
   assert.match(app,/submitLegacyUse\(item\.sourceLine,item\.name\)/);
   assert.match(app,/if\(item\.category!==category\)/);

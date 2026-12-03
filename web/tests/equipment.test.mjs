@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
+import {createEquipmentRoutes} from "../src/routes/equipment.mjs";
 import {
   parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,
   listEquipmentTransactions,buyEquipment,equipEquipment,sellEquipment,forgeEquipment,FORGE_INCREMENTS
@@ -230,5 +231,53 @@ test("原版鍛造現金剛好等於費用時可成功，但非法增量、缺�
       itemId:id,powerUp:0,usesUp:1,...opts("equipment_forge_after_zero")
     }),/現金不足/);
     assert.equal(listEquipmentTransactions(db,1).length,2);
+  }finally{db.close();}
+});
+
+test("裝備屋 HTTP adapter 四路由保留本人交易、地圖閘門、重送與回應順序",()=>{
+  const db=fixture();try{
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const calls=[],res={},user={id:1},other={id:2};
+    let available=false;
+    const money=id=>db.prepare("SELECT money FROM characters WHERE user_id=?").get(id).money;
+    const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog:catalog,
+      publicTownMap:(d,townId,privileged)=>{
+        assert.equal(d,db);assert.equal(townId,0);assert.equal(privileged,false);
+        calls.push("map");return {configured:available,cells:[{key:"装備屋"}]};
+      },
+      gameNow:()=>{calls.push("clock");return now;},
+      snapshot:u=>{calls.push("snapshot");return {money:money(u.id),items:listEquipmentItems(db,u.id)};},
+      sendJson:(r,status,body)=>{assert.equal(r,res);calls.push("response");return {status,body};},HttpError
+    });
+    const act=(action,data,actor=user)=>{calls.length=0;return handleEquipment(res,actor,data,"/api/equipment/"+action);};
+    const sku=catalog[0].sku;
+    assert.throws(()=>act("buy",{sku,requestId:"adapter_no_shop"}),e=>e.status===400&&/沒有裝備屋/.test(e.message));
+    assert.deepEqual(calls,["clock","map"]);
+    assert.equal(money(1),1000000);assert.equal(listEquipmentTransactions(db,1).length,0);
+    available=true;
+    const bought=act("buy",{sku,requestId:"adapter_buy",userId:2});
+    assert.equal(bought.status,200);assert.equal(bought.body.equipmentResult.amount,-50);
+    assert.deepEqual(calls,["clock","map","snapshot","response"]);
+    const id=bought.body.equipmentResult.itemId;
+    assert.equal(bought.body.money,999950);assert.equal(money(2),1000000);
+    assert.deepEqual(listEquipmentItems(db,2),[]);
+    assert.equal(act("buy",{sku,requestId:"adapter_buy"}).body.equipmentResult.replayed,true);
+    assert.equal(money(1),999950);
+    assert.throws(()=>act("equip",{itemId:id,requestId:"adapter_other"},other),e=>e.status===400&&/本人/.test(e.message));
+    assert.ok(!calls.includes("snapshot"));assert.ok(!calls.includes("response"));
+    const forged=act("forge",{itemId:id,powerUp:1,usesUp:3,requestId:"adapter_forge"});
+    assert.equal(forged.body.equipmentResult.amount,-13000);assert.equal(forged.body.money,986950);
+    const worn=act("equip",{itemId:id,requestId:"adapter_equip"});
+    assert.equal(worn.body.items.find(x=>x.id===id).status,"equipped");
+    assert.throws(()=>act("sell",{itemId:id,requestId:"adapter_worn_sale"}),e=>e.status===400&&/只能出售/.test(e.message));
+    assert.ok(!calls.includes("snapshot"));assert.equal(money(1),986950);
+    const second=act("buy",{sku:catalog[1].sku,requestId:"adapter_second"}).body.equipmentResult.itemId;
+    act("equip",{itemId:second,requestId:"adapter_switch"});
+    const beforeSale=money(1);
+    const sold=act("sell",{itemId:id,requestId:"adapter_sell"});
+    assert.equal(sold.body.equipmentResult.amount,5);assert.equal(sold.body.money,beforeSale+5);
+    assert.ok(!sold.body.items.some(x=>x.id===id));
+    assert.equal(act("sell",{itemId:id,requestId:"adapter_sell"}).body.equipmentResult.replayed,true);
+    assert.equal(money(1),beforeSale+5);assert.equal(money(2),1000000);
   }finally{db.close();}
 });
