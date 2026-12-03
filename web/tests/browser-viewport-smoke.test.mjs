@@ -395,6 +395,27 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     assert.equal(continued.name,"Chrome測試居民");
     assert.ok(continued.bank>=after.bank);
     assert.ok(continued.purchases>=1);
+    // Station view uses the real DOM and click-to-HTTP path, not a direct move POST.
+    const stationBefore=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();
+      return {townId:s.character.townId,money:s.character.money,towns:s.towns,routes:s.trainDestinations};})()`);
+    const destination=stationBefore.towns.find(t=>t.id!==stationBefore.townId&&stationBefore.routes.some(r=>r.townId===t.id&&r.fare>0&&r.fare<=stationBefore.money));
+    assert.ok(destination,"車站需有合法可負擔的電車目的地");
+    const fare=stationBefore.routes.find(r=>r.townId===destination.id).fare;
+    const selector='#towns button:nth-child('+(stationBefore.towns.indexOf(destination)+1)+')';
+    const fareText=new Intl.NumberFormat("zh-TW").format(fare)+" 元";
+    for(const width of [1440,768,375]){
+      await viewport(chrome,width,width===375?812:900);
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#towns button').length"),stationBefore.towns.length);
+      assert.equal(await evaluate(chrome,"document.querySelector('#towns button.active').disabled"),true);
+      assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").disabled"),false);
+      assert.match(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+"+' small').textContent"),new RegExp(fareText));
+    }
+    await click(chrome,selector);
+    await until(chrome,"document.querySelector('#towns button.active span')?.textContent==="+JSON.stringify(destination.name),"真正電車到站及更新當前城鎮");
+    const stationAfter=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return {townId:s.character.townId,money:s.character.money};})()`);
+    assert.deepEqual(stationAfter,{townId:destination.id,money:stationBefore.money-fare});
+    console.log("M1_STATION_CHROME "+JSON.stringify({widths:[1440,768,375],from:stationBefore.townId,to:destination.id,fare,realClick:true}));
+
   }finally{
     await chrome?.stop();
     await web?.stop();
