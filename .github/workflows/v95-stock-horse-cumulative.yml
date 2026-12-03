@@ -99,7 +99,7 @@ jobs:
             assert.equal(adapted.replaceAll(target,oldHead).replaceAll(tree,oldTree).replace(newGuard,oldGuard),original);
             writeFileSync(output,adapted);
             console.log("V95_PIN_ONLY_ADAPTATION "+JSON.stringify({target,tree,reverseByteEqual:true,gameplayAssertionsChanged:false}));
-            NODE
+          NODE
             node --check "$RUNNER_TEMP/v95-adapted.mjs"
             node "$RUNNER_TEMP/v95-adapted.mjs" "$RUNNER_TEMP/v95"
           fi
