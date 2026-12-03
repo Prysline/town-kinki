@@ -1,0 +1,74 @@
+name: V98 exact training mailbox coupon road (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v98-training-mail-coupon-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.subject }} ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v03
+          - subject: A13.47
+            sha: 9914f076488e5c23a9816a7387af2b306d538c3c
+            tree: 871544ae27c7e60a6280689297e0b90c768a7308
+            kind: v03
+          - subject: A13.47
+            sha: 9914f076488e5c23a9816a7387af2b306d538c3c
+            tree: 871544ae27c7e60a6280689297e0b90c768a7308
+            kind: v31
+          - subject: A13.47
+            sha: 9914f076488e5c23a9816a7387af2b306d538c3c
+            tree: 871544ae27c7e60a6280689297e0b90c768a7308
+            kind: v66
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v57
+          - subject: A13.47
+            sha: 9914f076488e5c23a9816a7387af2b306d538c3c
+            tree: 871544ae27c7e60a6280689297e0b90c768a7308
+            kind: v57
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v98-target" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v98-target" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v98-target" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v98-target" rev-parse HEAD HEAD^{tree}
+          case "$KIND" in
+            v03) SOURCE=web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs; DEST=web/tests/v98-v03-original.test.mjs; BLOB=e2b88b808db23362a654a9867037e73f26bbb6c7 ;;
+            v31) SOURCE=web/scripts/v31-mailbox-scenario.mjs; DEST=web/scripts/v98-v31-original.mjs; BLOB=ce1e7a7e0f9b645576f6e832a6267d9c93a17c3c ;;
+            v66) SOURCE=web/scripts/v66-event-coupon-chain.mjs; DEST=web/scripts/v98-v66-original.mjs; BLOB=8519fd27d6d16bc386ce1a738a34093c4a2a1692 ;;
+            v57) SOURCE=web/scripts/v57-road-natural-rng.mjs; DEST=web/scripts/v98-v57-original.mjs; BLOB=0fe8dcec8455b1cdd202a5d7d06467501e84c9f9 ;;
+            *) exit 1 ;;
+          esac
+          test "$(git hash-object "$SOURCE")" = "$BLOB"
+          OUT="$RUNNER_TEMP/v98-target/$DEST"
+          test ! -e "$OUT"
+          cp "$SOURCE" "$OUT"
+          test "$(git hash-object "$OUT")" = "$BLOB"
+          echo "V98_EXACT_ORIGINAL kind=$KIND target=$TARGET tree=$TREE blob=$BLOB"
+          node --test "$OUT"
