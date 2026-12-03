@@ -9,6 +9,8 @@ import {
  sellToRecycle,buyFromRecycle,RECYCLE_SYMBOL,RECYCLE_WAIT_MS,RECYCLE_MAX_LISTINGS
 } from "../src/recycle.mjs";
 
+import {projectPurchasedDirectSale,listPurchasedDirectSaleProjections,projectRetailDirectSale} from "../src/inventory-direct-sale-retail.mjs";
+
 const original=decodeLegacyText(readFileSync(new URL("../../recycle.cgi",import.meta.url)));
 const now=Date.parse("2026-11-20T12:00:00Z");
 const options=(requestId,extra={})=>({requestId,now,hasBuilding:()=>true,...extra});
@@ -186,5 +188,32 @@ test("庫存、現金、本人資料及 requestId 撞單失敗時不異動資產
       listingId:sold.newListingId,...options("recycle_no_building_buy",{hasBuilding:()=>false})
     }),/沒有回收商店/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recycle_transactions").get().n,1);
+  }finally{db.close();}
+});
+
+test("ordinary sale quote follows actual recycle purchase stored f31 without changing recycle wait or resale cap",()=>{
+  const db=fixture();try{
+    seed(db,{tanka:100000,durability:5});
+    const sale=sellToRecycle(db,1,{sourceLine:1000001,...options("recycle_direct_quote_sell")});
+    assert.equal(sale.amount,200000);
+    const buy=buyFromRecycle(db,2,{listingId:sale.newListingId,...options("recycle_direct_quote_buy")});
+    assert.equal(buy.amount,-160000);
+    const item=row(db,2,buy.sourceLine);
+    const raw=JSON.parse(item.raw_fields_json);
+    assert.equal(raw[31],"32000");
+    const quote=at=>listPurchasedDirectSaleProjections(db,2,at)[0];
+    assert.equal(quote(now+59999).status,"purchase-wait");
+    assert.deepEqual(quote(now+60000),{itemId:item.id,sourceLine:buy.sourceLine,
+      name:item.original_name,category:"リサイクル",unit:"回",unitPrice:32000,
+      remaining:5,status:"sold",price:160000});
+    assert.equal(projectRetailDirectSale(item,now+60000),null);
+    assert.equal(projectPurchasedDirectSale({...item,original_name:"クーポン",
+      raw_fields_json:JSON.stringify(raw.map((v,i)=>i===1?"クーポン":v))},now+60000),null);
+    assert.deepEqual(listPurchasedDirectSaleProjections(db,1,now+60000),[]);
+    assert.throws(()=>sellToRecycle(db,2,{sourceLine:buy.sourceLine,
+      ...options("recycle_direct_not_recycle",{now:now+60000})}),/30 分鐘/);
+    assert.deepEqual(row(db,2,buy.sourceLine),item);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,340000);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM recycle_transactions").get().n,2);
   }finally{db.close();}
 });
