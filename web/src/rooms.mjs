@@ -83,20 +83,29 @@ function houseForVisitor(db, visitorId, houseId) {
   return house;
 }
 
+// Original primary-home spouse management; never impersonate the owner's account.
+export function spouseHomeAccess(db,actor,house){
+ if(actor===house.owner_user_id)return false;
+ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_spouses'").get())return false;
+ if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enterprise_buildings'").get()&&
+    db.prepare("SELECT 1 FROM enterprise_buildings WHERE house_id=?").get(house.id))return false;
+ const a=Math.min(actor,house.owner_user_id),b=Math.max(actor,house.owner_user_id);
+ return Boolean(db.prepare("SELECT 1 FROM family_relations r JOIN family_spouses sa ON sa.relation_id=r.id AND sa.user_id=r.a_id JOIN family_spouses sb ON sb.relation_id=r.id AND sb.user_id=r.b_id WHERE r.a_id=? AND r.b_id=? AND r.kind='spouse'").get(a,b));
+}
 export function setRoomSlots(db, visitorId, houseId, input, now = Date.now()) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const house = houseForVisitor(db, visitorId, houseId);
-    if (house.owner_user_id !== visitorId) throw new Error("只有屋主可以更改室內設定");
+    if (house.owner_user_id !== visitorId && !spouseHomeAccess(db,visitorId,house)) throw new Error("只有屋主或配偶可以更改室內設定");
     const capacity = roomCapacity(house.interior_rank);
     const updated = validateRoomSlots(input, capacity);
-    const all = getRoomSlots(db, visitorId);
+    const all = getRoomSlots(db, house.owner_user_id);
     // 原版位於 member/<玩家ID>，不因房屋出售而清除其餘欄位。
     for (let i = 0; i < capacity; i++) all[i] = updated[i];
     db.prepare(
       "INSERT INTO room_settings(owner_user_id,slots_json,updated_at) VALUES(?,?,?) "+
       "ON CONFLICT(owner_user_id) DO UPDATE SET slots_json=excluded.slots_json,updated_at=excluded.updated_at"
-    ).run(visitorId, JSON.stringify(all), now);
+    ).run(house.owner_user_id, JSON.stringify(all), now);
     db.exec("COMMIT");
     return { houseId, slots: all.slice(0, capacity) };
   } catch (error) {
@@ -108,11 +117,12 @@ export function setRoomSlots(db, visitorId, houseId, input, now = Date.now()) {
 export function viewRoom(db, visitorId, houseId, requestedSlot = null) {
   const house = houseForVisitor(db, visitorId, houseId);
   const owner = visitorId === house.owner_user_id;
+  const spouse=spouseHomeAccess(db,visitorId,house),manage=owner||spouse;
   const capacity = roomCapacity(house.interior_rank);
   const slots = getRoomSlots(db, house.owner_user_id).slice(0, capacity);
   const available = slots.map((slot, index) => ({ index, ...slot }))
     .filter(slot => slot.type !== "");
-  if (!owner && !available.length) throw new Error("這間住宅尚未公開室內內容");
+  if (!manage && !available.length) throw new Error("這間住宅尚未公開室內內容");
   let selectedIndex;
   if (requestedSlot === null || requestedSlot === undefined) {
     selectedIndex = available[0]?.index ?? null;
@@ -122,7 +132,7 @@ export function viewRoom(db, visitorId, houseId, requestedSlot = null) {
     selectedIndex = requestedSlot;
   }
   const selected = selectedIndex === null ? null : available.find(item => item.index === selectedIndex) ?? null;
-  if (!selected && !owner) throw new Error("這個內容尚未公開");
+  if (!selected && !manage) throw new Error("這個內容尚未公開");
   const type = selected?.type;
   const posts = type === "0" || type === "3"
     ? db.prepare([
@@ -131,13 +141,14 @@ export function viewRoom(db, visitorId, houseId, requestedSlot = null) {
         "WHERE p.owner_user_id=? AND p.board_type=? ORDER BY p.id DESC LIMIT 50"
       ].join(" ")).all(house.owner_user_id, type)
       .map(p => ({ id:p.id,body:p.body,authorName:p.author_name,createdAt:p.created_at,
-        canDelete:owner || p.author_user_id === visitorId }))
+        canDelete:type==="3" ? manage&&p.author_user_id===visitorId : owner || p.author_user_id === visitorId }))
     : [];
   return {
     houseId: house.id, houseName: house.name, ownerName: house.owner_name,
     owner, capacity, available, selectedIndex, selected, posts,
-    canPost: type === "0" || (type === "3" && owner),
-    editableSlots: owner ? slots : null
+    canPost: type === "0" || (type === "3" && manage),
+    editableSlots: manage ? slots : null,
+    ...(spouse?{spouse:true}:{})
   };
 }
 
@@ -178,7 +189,7 @@ export function deleteRoomPost(db, visitorId, houseId, postId) {
     ).get(postId);
     if (!post || post.owner_user_id !== house.owner_user_id)
       throw new Error("找不到留言");
-    if (post.author_user_id !== visitorId && house.owner_user_id !== visitorId)
+    if (post.board_type==="3" ? (post.author_user_id!==visitorId || (house.owner_user_id!==visitorId&&!spouseHomeAccess(db,visitorId,house))) : (post.author_user_id!==visitorId&&house.owner_user_id!==visitorId))
       throw new Error("沒有刪除這篇留言的權限");
     const slots = getRoomSlots(db, house.owner_user_id).slice(0, roomCapacity(house.interior_rank));
     if (!slots.some(slot => slot.type === post.board_type))
