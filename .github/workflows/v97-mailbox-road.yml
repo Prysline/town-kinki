@@ -1,0 +1,141 @@
+name: V97 formal mailbox and exact road (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v97-formal-mailbox-road-20261204]
+permissions:
+  contents: read
+jobs:
+  mailbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          test "$(git hash-object web/scripts/v31-mailbox-scenario.mjs)" = ce1e7a7e0f9b645576f6e832a6267d9c93a17c3c
+          git worktree add --detach "$RUNNER_TEMP/v97-before" a9ef23a64401e0a38ea4c216641f673e9371e39d
+          git worktree add --detach "$RUNNER_TEMP/v97-after" 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+          test "$(git -C "$RUNNER_TEMP/v97-before" rev-parse HEAD^{tree})" = f21f57cdfc1e6953c3e41092dcee5d1bb3db7c48
+          test "$(git -C "$RUNNER_TEMP/v97-after" rev-parse HEAD^{tree})" = 2af0c632e851a76476c2d398fbfa5d1d061cea82
+          git -C "$RUNNER_TEMP/v97-before" rev-parse HEAD HEAD^{tree}
+          git -C "$RUNNER_TEMP/v97-after" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v97-mailbox-diff.mjs "$RUNNER_TEMP/v97-before" "$RUNNER_TEMP/v97-after"
+  road:
+    name: ${{ matrix.subject }} ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v48
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v51-original
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v51-adapted
+          - subject: formal
+            sha: 5553cc6008ab304fdd83d340f86e1fcefaf4b21f
+            tree: 2af0c632e851a76476c2d398fbfa5d1d061cea82
+            kind: v56
+          - subject: A13.45
+            sha: 8ff304a579a529c013f642eca3dec5f9fa716766
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v48
+          - subject: A13.45
+            sha: 8ff304a579a529c013f642eca3dec5f9fa716766
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v51-original
+          - subject: A13.45
+            sha: 8ff304a579a529c013f642eca3dec5f9fa716766
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v51-adapted
+          - subject: A13.45
+            sha: 8ff304a579a529c013f642eca3dec5f9fa716766
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v56
+          - subject: G
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v48
+          - subject: G
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v51-original
+          - subject: G
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v51-adapted
+          - subject: G
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+            kind: v56
+          - subject: M21
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+            kind: v48
+          - subject: M21
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+            kind: v51-original
+          - subject: M21
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+            kind: v51-adapted
+          - subject: M21
+            sha: dd2c44e1e4381d99a65225df23c3dee16b89273e
+            tree: 80c892aa3a11cccacf76ca1c0dcba8c2551221e6
+            kind: v56
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v97-target" "$TARGET"
+          test "$(git -C "$RUNNER_TEMP/v97-target" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$RUNNER_TEMP/v97-target" rev-parse HEAD HEAD^{tree}
+          case "$KIND" in
+            v48) FILE=v47-v49-m-scenario.mjs; BLOB=791dc658687af422c54172ec4ac64a0257121786 ;;
+            v51-*) FILE=v51-road-original-branches.mjs; BLOB=ea264d8a3d4f8d31e72993e173293ea5d761a861 ;;
+            v56) FILE=v56-road-remaining-branches.mjs; BLOB=9478a80c6853570e20aa84853a003fa46c10ae77 ;;
+            *) exit 1 ;;
+          esac
+          test "$(git hash-object "web/scripts/$FILE")" = "$BLOB"
+          DEST="$RUNNER_TEMP/v97-target/web/scripts/$FILE"
+          mkdir -p "$(dirname "$DEST")"
+          cp "web/scripts/$FILE" "$DEST"
+          test "$(git hash-object "$DEST")" = "$BLOB"
+          if [ "$KIND" = v51-adapted ]; then
+            test "$(git hash-object web/scripts/v97-v89-fixture.mjs)" = 92d994c73333896d6394f48ce2a707efe9e39f82
+            node web/scripts/v97-v89-fixture.mjs "$DEST"
+          fi
+          if [ "$KIND" = v48 ]; then
+            V_KIND=road node --test "$DEST"
+          else
+            node --test "$DEST"
+          fi
