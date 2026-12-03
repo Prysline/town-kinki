@@ -409,3 +409,165 @@ test("HS-03 controlled HTTP credit resale: actor card, exact bank debit, seller 
   }finally{verify.close();}
  }finally{await srv.stop();}
 });
+
+test("A13.41 real multiplayer HTTP: repriced original food gift/recycle provenance, rejection, atomic rollback and SQLite restart",async()=>{
+ const {decodeLegacyText,STAT_KEYS}=await import("../src/engine.mjs");
+ const {parseLegacyRetailCatalog,ensureRetailDay}=await import("../src/retail.mjs");
+ const {calendarDay}=await import("../src/training.mjs");
+ const directory=mkdtempSync(join(tmpdir(),"town-a1341-"));
+ const clockFile=join(directory,"clock-ms"),preload=join(directory,"test-clock.mjs");
+ // Test process only: advance the real server's clock, never expose a clock or RNG API.
+ const t0=Date.parse("2026-11-29T03:00:00Z");
+ const advance=ms=>writeFileSync(clockFile,String(t0+ms));
+ advance(0);
+ writeFileSync(preload,'import {readFileSync} from "node:fs";\nDate.now=()=>Number(readFileSync('+JSON.stringify(clockFile)+',"utf8"));\n');
+ const env={NODE_OPTIONS:[process.env.NODE_OPTIONS,"--import="+preload].filter(Boolean).join(" "),GAME_TIMEZONE:"Asia/Taipei"};
+ let srv;
+ const dbWork=(fn,readOnly=true)=>{
+  const db=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly});
+  try{return fn(db);}finally{db.close();}
+ };
+ try{
+  srv=await start("multi",null,directory,env);
+  const accounts=[];
+  const names=["來源甲","來源乙","來源丙"];
+  for(let i=0;i<names.length;i++){
+   const account=await api(srv.url,"register",{username:"provenance_a1341_"+i,password:"provenance-pass-123"});
+   assert.equal(account.status,200,JSON.stringify(account.result));
+   const created=await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},account.cookie);
+   assert.equal(created.status,200,JSON.stringify(created.result));
+   accounts.push(account.cookie);
+  }
+  const call=(i,route,body)=>api(srv.url,route,body,accounts[i]);
+  const post=async(i,route,body)=>{
+   const r=await call(i,route,body);assert.equal(r.status,200,route+": "+JSON.stringify(r.result));return r.result;
+  };
+  const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+  const matches=catalog.filter(x=>x.name==="笹かまぼこ");
+  assert.equal(matches.length,1);
+  const food=matches[0];assert.equal(food.rawFields[17],"300");assert.ok(food.originalStock>=3);
+  const ids=dbWork(db=>{
+   const tiles=Array(192).fill("空地");tiles[2]="デパ";tiles[3]="ギフト屋";tiles[4]="リサイ";
+   storeTownMap(db,3,{tiles},"web-edited");
+   db.prepare("UPDATE characters SET town_id=3,money=200000000,bank=0").run();
+   const ids=names.map(name=>db.prepare("SELECT user_id FROM characters WHERE name=?").get(name).user_id);
+   db.prepare("UPDATE characters SET stats_json=? WHERE user_id=?").run(JSON.stringify(Object.fromEntries(STAT_KEYS.map(k=>[k,10000]))),ids[0]);
+   // Control the shelf using the actual full-catalog generator; no held item or provenance is injected.
+   db.exec("BEGIN IMMEDIATE");
+   try{
+    db.exec("DELETE FROM retail_day");
+    const index=catalog.indexOf(food);
+    assert.equal(ensureRetailDay(db,catalog,calendarDay(t0,"Asia/Taipei"),n=>n-1===index?0:n-1),true);
+    db.exec("COMMIT");
+   }catch(error){db.exec("ROLLBACK");throw error;}
+   assert.equal(db.prepare("SELECT remaining FROM retail_stock WHERE shop='depart1' AND sku=?").get(food.sku).remaining,food.originalStock);
+   assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items").get().n,0);
+   return ids;
+  },false);
+  const held=(i,line)=>dbWork(db=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(ids[i],line));
+  const cash=i=>dbWork(db=>db.prepare("SELECT money FROM characters WHERE user_id=?").get(ids[i]).money);
+  const stats=i=>dbWork(db=>JSON.parse(db.prepare("SELECT stats_json FROM characters WHERE user_id=?").get(ids[i]).stats_json));
+  const check=(i,line,category,durability,price,origin)=>{
+   const row=held(i,line);assert.ok(row);
+   assert.equal(row.category,category);assert.equal(row.durability,durability);
+   assert.equal(row.resale_source_price,300);assert.equal(JSON.parse(row.raw_fields_json)[17],String(price));
+   if(origin)assert.equal(row.original_id,origin);
+   return row;
+  };
+  const state=await call(0,"state");
+  assert.equal(state.result.gameTimeMs,t0);
+  assert.ok(state.result.retailAvailable.includes("depart1"));
+  assert.equal(state.result.recycleAvailable,true);
+  await post(0,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"});
+  const shop=await post(0,"enterprise/build",{kind:"resale",image:"house/kamakura.gif",row:0,column:1,payment:"cash",requestId:"a1341_build"});
+  const houseId=shop.enterpriseResult.houseId;
+  const resale=(i,body)=>post(i,"enterprise/resale",{houseId,...body});
+  const purchase={shop:"depart1",sku:food.sku,quantity:3,requestId:"a1341_retail"};
+  const before=cash(0);
+  const retail=(await post(0,"retail/buy",purchase)).retailResult;
+  assert.equal(retail.paid,food.unitPrice*3);assert.equal(cash(0),before-retail.paid);
+  const original=held(0,retail.sourceLine);
+  assert.equal(original.category,"食料品");assert.equal(original.durability,3);
+  assert.equal(original.resale_source_price,null);assert.equal(JSON.parse(original.raw_fields_json)[17],"300");
+  const list={action:"list",itemId:original.id,price:1234,requestId:"a1341_list"};
+  assert.equal((await call(0,"enterprise/resale",{houseId,...list})).status,400);
+  advance(60000);
+  const listed=(await resale(0,list)).enterpriseResult;
+  const retrieve={action:"buy",listingId:listed.listingId,requestId:"a1341_retrieve"};
+  const retrieved=(await resale(0,retrieve)).enterpriseResult;
+  check(0,retrieved.sourceLine,"食料品",3,1234,"__web_resale__");
+  const split={sourceLine:retrieved.sourceLine,quantity:2,requestId:"a1341_split"};
+  const gift=(await post(0,"gift/convert",split)).giftResult;
+  assert.notEqual(gift.giftSourceLine,retrieved.sourceLine);
+  assert.equal(gift.fee,50000);
+  check(0,retrieved.sourceLine,"食料品",1,1234,"__web_resale__");
+  check(0,gift.giftSourceLine,"ギフト",2,1234,"__web_gift__");
+  const send={sourceLine:gift.giftSourceLine,quantity:1,recipientName:names[1],requestId:"a1341_send"};
+  assert.equal((await call(2,"gift/send",send)).status,400);
+  const sent=(await post(0,"gift/send",send)).giftResult;
+  check(0,gift.giftSourceLine,"ギフト",1,1234,"__web_gift__");
+  const received=check(1,sent.giftSourceLine,"ギフト商品",1,1234,"__web_gift__");
+  assert.equal(JSON.parse(received.raw_fields_json)[31],"0");
+  const sell={sourceLine:sent.giftSourceLine,requestId:"a1341_recycle_sell"};
+  assert.equal((await call(1,"recycle/sell",sell)).status,400);
+  advance(31*60000);
+  const sellerCash=cash(1);
+  dbWork(db=>db.exec("CREATE TRIGGER a1341_fault BEFORE INSERT ON recycle_listings BEGIN SELECT RAISE(ABORT,'a1341 provenance fault'); END"),false);
+  const failure=await call(1,"recycle/sell",sell);
+  assert.equal(failure.status,400);assert.match(failure.result.error,/a1341 provenance fault/);
+  assert.deepEqual(held(1,sent.giftSourceLine),received);assert.equal(cash(1),sellerCash);
+  assert.equal(dbWork(db=>db.prepare("SELECT COUNT(*) n FROM recycle_listings").get().n),0);
+  assert.equal(dbWork(db=>db.prepare("SELECT COUNT(*) n FROM recycle_transactions WHERE request_id=?").get(sell.requestId).n),0);
+  dbWork(db=>db.exec("DROP TRIGGER a1341_fault"),false);
+  const sold=(await post(1,"recycle/sell",sell)).recycleResult;
+  assert.equal(sold.amount,0);assert.equal(held(1,sent.giftSourceLine),undefined);
+  const shelf=()=>dbWork(db=>db.prepare("SELECT * FROM recycle_listings WHERE id=?").get(sold.newListingId));
+  const active=shelf();
+  assert.equal(active.status,"active");assert.equal(active.category,"食料品");assert.equal(active.resale_source_price,300);
+  assert.equal(JSON.parse(active.raw_fields_json)[17],"1234");
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory,env);
+  assert.deepEqual(shelf(),active);
+  assert.ok((await call(0,"state")).result.recycleListings.some(x=>x.id===sold.newListingId));
+  assert.equal((await post(1,"recycle/sell",sell)).recycleResult.replayed,true);
+  const buy={listingId:sold.newListingId,requestId:"a1341_recycle_buy"};
+  const bought=(await post(0,"recycle/buy",buy)).recycleResult;
+  const recycled=check(0,bought.sourceLine,"食料品",1,1234,"__web_recycle__");
+  assert.equal(shelf().status,"sold");
+  assert.equal((await call(2,"recycle/buy",{...buy,requestId:"a1341_duplicate_buyer"})).status,400);
+  advance(32*60000);
+  const relist={action:"list",itemId:recycled.id,price:2345,requestId:"a1341_relist"};
+  const relisted=(await resale(0,relist)).enterpriseResult;
+  const lastBuy={action:"buy",listingId:relisted.listingId,requestId:"a1341_final_buy"};
+  const lastCash=cash(2);
+  const final=(await resale(2,lastBuy)).enterpriseResult;
+  assert.equal(final.cashDebit,2345);assert.equal(cash(2),lastCash-2345);
+  check(2,final.sourceLine,"食料品",1,2345,"__web_resale__");
+  const use={sourceLine:final.sourceLine,requestId:"a1341_use"};
+  assert.equal((await call(1,"inventory/legacy/use",use)).status,400);
+  const beforeUse=stats(2);
+  const used=await post(2,"inventory/legacy/use",use);
+  assert.equal(used.itemUseResult.replayed,false);assert.equal(used.itemUseResult.changes.food,true);
+  const after=stats(2);
+  for(const k of STAT_KEYS)assert.equal(after[k],beforeUse[k]+(k==="tairyoku"?2:k==="kenkou"?5:0),k);
+  const usage=()=>dbWork(db=>db.prepare("SELECT * FROM legacy_item_usage WHERE user_id=? AND source_line=?").get(ids[2],final.sourceLine));
+  const exhausted=usage();assert.equal(exhausted.remaining,0);
+  const balances=ids.map((_,i)=>cash(i));
+  await srv.stop({preserveData:true});srv=await start("multi",null,directory,env);
+  assert.deepEqual(usage(),exhausted);assert.deepEqual(stats(2),after);
+  assert.equal((await post(0,"retail/buy",purchase)).retailResult.replayed,true);
+  assert.equal((await resale(0,retrieve)).enterpriseResult.replayed,true);
+  assert.equal((await post(0,"gift/convert",split)).giftResult.replayed,true);
+  assert.equal((await post(0,"gift/send",send)).giftResult.replayed,true);
+  assert.equal((await post(0,"recycle/buy",buy)).recycleResult.replayed,true);
+  assert.equal((await resale(2,lastBuy)).enterpriseResult.replayed,true);
+  assert.equal((await post(2,"inventory/legacy/use",use)).itemUseResult.replayed,true);
+  assert.deepEqual(ids.map((_,i)=>cash(i)),balances);
+  assert.deepEqual(usage(),exhausted);assert.deepEqual(stats(2),after);
+  assert.equal(dbWork(db=>db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history WHERE user_id=?").get(ids[2]).n),1);
+  assert.deepEqual(dbWork(db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
+  console.log("A1341_HTTP_PROVENANCE",JSON.stringify({actualHTTP:true,sqlite:true,controlledClock:true,controlledShelf:true,originalPrice:300,prices:[1234,2345],faultRollback:true,restarts:2,replay:true,human:false}));
+ }finally{
+  if(srv)await srv.stop();
+  rmSync(directory,{recursive:true,force:true});
+ }
+});
