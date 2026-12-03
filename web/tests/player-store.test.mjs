@@ -13,6 +13,8 @@ import {parseWholesaleCatalog,initWholesaleTables,listShopInventory,defaultStore
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,buyPlayerStore,
   listPlayerShopSales,PLAYER_STORE_ORIGIN} from "../src/player-store.mjs";
 
+import {listPurchasedDirectSaleProjections,projectRetailDirectSale,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
+
 const originalHouse=decodeLegacyText(readFileSync(new URL("../../original_house.cgi",import.meta.url)));
 const originalCommand=decodeLegacyText(readFileSync(new URL("../../command.pl",import.meta.url)));
 const source=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));
@@ -217,5 +219,40 @@ test("店鋪未公開／類別移除後無法繞過路由出售，買家原版�
     assert.throws(()=>buyPlayerStore(db,2,params("store_closed_buy")),/未公開/);
     assert.throws(()=>viewPlayerStore(db,2,1),/未公開/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM player_shop_sales").get().n,0);
+  }finally{db.close();}
+});
+
+test("ordinary sale quote uses actual player-store paid less cashback f31, not shop catalogue price",()=>{
+  const db=fixture();try{
+    const receipt=buyPlayerStore(db,2,params("store_sale_quote_01",{quantity:2}));
+    const row=getItem(db);
+    const f=JSON.parse(row.raw_fields_json);
+    const price=Math.floor((receipt.paid-receipt.cashback)/row.durability);
+    assert.equal(Number(f[31]),price);
+    assert.ok(receipt.cashback>0);
+    assert.notEqual(price,Math.floor(receipt.paid/row.durability));
+    const quote=at=>listPurchasedDirectSaleProjections(db,2,at)[0];
+    assert.equal(quote(now+59999).status,"purchase-wait");
+    assert.deepEqual(quote(now+60000),{itemId:row.id,sourceLine:receipt.sourceLine,
+      name:row.original_name,category:row.category,unit:"回",unitPrice:price,
+      remaining:row.durability,status:"sold",price:price*row.durability});
+    assert.equal(projectRetailDirectSale(row,now+60000),null);
+    assert.equal(projectPurchasedDirectSale({...row,original_id:"legacy"},now+60000),null);
+    assert.equal(projectPurchasedDirectSale({...row,raw_fields_json:JSON.stringify(f.map((v,i)=>i===31?"":v))},now+60000),null);
+    assert.deepEqual(listPurchasedDirectSaleProjections(db,1,now+60000),[]);
+    const other=buyPlayerStore(db,3,params("store_sale_quote_02"));
+    const otherQuote=listPurchasedDirectSaleProjections(db,3,now+60000)[0];
+    assert.equal(other.cashback,0);
+    assert.equal(otherQuote.unitPrice,Math.floor(other.paid/soap.durability));
+    assert.notEqual(otherQuote.itemId,row.id);
+    const usedAt=now+60001;
+    const interval=Number(f[23])*60000;
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(2,?,?,?)")
+      .run(row.source_line,row.durability-1,usedAt);
+    const money=db.prepare("SELECT money FROM characters WHERE user_id=2").get().money;
+    assert.equal(quote(usedAt+interval-1).status,"item-cooldown");
+    assert.equal(quote(usedAt+interval).price,price*(row.durability-1));
+    assert.deepEqual(getItem(db),row);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,money);
   }finally{db.close();}
 });

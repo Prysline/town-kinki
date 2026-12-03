@@ -5,8 +5,10 @@ import {projectDirectSale} from "./inventory-direct-sale-source.mjs";
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 
-export function projectRetailDirectSale(row,now){
-  if(!row||row.original_id!=="__web_retail__"||
+// Only origins whose real purchase path writes the numeric held-row f31.
+// Keep this allowlist narrow: no assumption that a blank acquisition price is zero.
+export function projectPurchasedDirectSale(row,now){
+  if(!row||!["__web_retail__","__web_store__"].includes(row.original_id)||
      row.category==="ギフト"||row.original_name==="健康保険"||
      row.original_name==="クレジットカード"||
      !integer(now)||!integer(row.id)||row.id===0||
@@ -45,12 +47,25 @@ export function projectRetailDirectSale(row,now){
     remaining:quote.remaining,status,price:status==="sold"?quote.price:null};
 }
 
+export function projectRetailDirectSale(row,now){
+  return row?.original_id==="__web_retail__"?projectPurchasedDirectSale(row,now):null;
+}
+
 // Owner-scoped source-line order. This is an inventory projection, NOT the
 // original ordered name/category selection over every legal origin.
 export function listRetailDirectSaleProjections(db,userId,now){
   if(!integer(userId)||userId===0||!integer(now))throw Error("無效持有物查詢");
   return heldInventoryRows(db,userId,now).flatMap(row=>{
     const result=projectRetailDirectSale(row,now);
+    return result?[result]:[];
+  });
+}
+
+// Still only a read-only projection, NOT a cross-origin ordered selection.
+export function listPurchasedDirectSaleProjections(db,userId,now){
+  if(!integer(userId)||userId===0||!integer(now))throw Error("無效持有物查詢");
+  return heldInventoryRows(db,userId,now).flatMap(row=>{
+    const result=projectPurchasedDirectSale(row,now);
     return result?[result]:[];
   });
 }
