@@ -64,7 +64,8 @@ import {createEquipmentRoutes} from "./routes/equipment.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate,listPhysicalCouponSaleOptions,sellReceivedCoupon} from "./gift-shop.mjs";
 import {initPrivateMailTables,initFamilyMailTables,listMailbox} from "./private-mail.mjs";
 import {createMailboxRoutes} from "./routes/mailbox.mjs";
-import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory,buyFromRecycle,sellToRecycle} from "./recycle.mjs";
+import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory} from "./recycle.mjs";
+import {createRecycleRoutes} from "./routes/recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
   listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory,listSpouseShopHomes}
@@ -75,7 +76,8 @@ import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
 import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
-import { initBankTables, setBankActorDailyHook, settleBankInterest, bankOperation, bankOverview, bankLedger, recordBankEntry, transferToPlayer, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, borrowBankLoan, payoffBankLoan, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
+import { initBankTables, setBankActorDailyHook, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
+import {createBankRoutes} from "./routes/bank.mjs";
 import { initSoloClock, gameTimestamp, advanceSoloClock, soloOffset } from "./solo-clock.mjs";
 import { deleteSoloCharacter } from "./solo-character.mjs";
 import {parseOsakaRules} from "./osaka-challenge-core.mjs";
@@ -692,6 +694,8 @@ const handleArcadeDice=createArcadeDiceRoute({db,arcadeDiceSource,gameNow,snapsh
 
 const trainingRoutes=createTrainingRoutes({db,trainingByKey,GAME_TIMEZONE,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 
+const bankRoutes=createBankRoutes({db,MODE,GAME_TIMEZONE,gameNow,getCharacter,jobsByKey,snapshot,sendJson,HttpError});
+
 async function handle(req, res) {
   try {
     const url = new URL(req.url, "http://localhost");
@@ -1061,19 +1065,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),giftResult:result});
     }
     if(path==="/api/recycle/sell"||path==="/api/recycle/buy"){
-      const now=gameNow();
-      const args={requestId:data.requestId,now,
-        hasBuilding:(symbol,townId)=>{
-          const map=publicTownMap(db,townId,false);
-          return map.configured&&map.cells.some(cell=>cell.key===symbol);
-        }};
-      let outcome;
-      try{
-        if(path==="/api/recycle/sell")
-          outcome=sellToRecycle(db,user.id,{...args,sourceLine:data.sourceLine});
-        else outcome=buyFromRecycle(db,user.id,{...args,listingId:data.listingId});
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),recycleResult:outcome});
+      return handleRecycle(res,user,data,path);
     }
     if(path==="/api/shop/price"||path==="/api/shop/buy"){
       let result;
@@ -1124,47 +1116,15 @@ async function handle(req, res) {
     }
 
     if (path === "/api/bank" || path === "/api/bank/term") {
-      const now=gameNow();
-      const today = calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try {
-        if (path === "/api/bank") {
-          result = bankOperation(db,user.id,data.action,data.amount,today,now);
-        } else {
-          const action = data.action === "deposit" ? "termDeposit" :
-            data.action === "cancel" ? "termCancel" : data.action;
-          result = bankOperation(db,user.id,action,
-            action === "termCancel" ? data.amount : data.units,today,now);
-        }
-      } catch (error) { throw new HttpError(400,error.message); }
-      return sendJson(res, 200, { ...snapshot(user), bankResult: result });
+      return bankRoutes.handleBank(path,res,user,data);
     }
 
     if (path === "/api/bank/transfer") {
-      if (MODE !== "multi") throw new HttpError(403,"單機模式無法轉帳給其他玩家");
-      let result;
-      try {
-        result = transferToPlayer(db,user.id,data.recipientName,data.amount,
-          calendarDay(gameNow(),GAME_TIMEZONE),data.requestId);
-      } catch(error) { throw new HttpError(400,error.message); }
-      return sendJson(res,200,{ ...snapshot(user),transferResult:result });
+      return bankRoutes.handleTransfer(res,user,data);
     }
 
     if (path === "/api/bank/loan/borrow" || path === "/api/bank/loan/payoff") {
-      const now=gameNow();
-      const today = calendarDay(now,GAME_TIMEZONE);
-      let result;
-      try {
-        if (path === "/api/bank/loan/borrow") {
-          const character = getCharacter(user.id);
-          if (!character) throw new Error("請先建立角色");
-          const job = jobsByKey.get(character.jobId);
-          result = borrowBankLoan(db,user.id,job,data.payments,today,now);
-        } else {
-          result = payoffBankLoan(db,user.id,today,now);
-        }
-      } catch (error) { throw new HttpError(400,error.message); }
-      return sendJson(res,200,{ ...snapshot(user),loanResult:result });
+      return bankRoutes.handleLoan(path,res,user,data);
     }
 
     if(path==="/api/family/action"){
@@ -1279,6 +1239,7 @@ const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME
 const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
+const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);

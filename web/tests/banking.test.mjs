@@ -1,9 +1,10 @@
 import test from "node:test";
+import {createBankRoutes} from "../src/routes/bank.mjs";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
   BANK_RATES,TERM_UNIT,BANK_LEDGER_LIMIT,
-  initBankTables,calculateInterest,settleBankInterest,bankOperation,
+  initBankTables,setBankActorDailyHook,calculateInterest,settleBankInterest,bankOperation,
   transferToPlayer,BANK_TRANSFER_LIMIT,NEW_MEMBER_DAYS,NEW_MEMBER_TRANSFER_LIMIT,
   bankOverview,bankLedger,recordBankEntry,calculateWeeklyTax,bankTaxOverview,refreshBankTaxSnapshot
 } from "../src/banking.mjs";
@@ -427,5 +428,72 @@ test("舊版非負 K 點稅務表升級保留歷史，負 K 點可在下週正�
     assert.equal(bankTaxOverview(db,1).lastAssessment.kpoint,-3);
     initBankTables(db);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bank_tax_assessments").get().n,2);
+  }finally{db.close();}
+});
+
+test("銀行 HTTP adapter 保留普通／定期存提款、單機拒絕及交易後回應",()=>{
+  const db=createDb();
+  try {
+    const now=Date.UTC(2026,10,18,5);
+    const user={id:1}, calls=[];
+    class HttpError extends Error {
+      constructor(status,message){super(message);this.status=status;}
+    }
+    const read=id=>({...db.prepare("SELECT money,bank FROM characters WHERE user_id=?").get(id)});
+    const routes=createBankRoutes({
+      db,MODE:"solo",GAME_TIMEZONE:"Asia/Taipei",gameNow:()=>now,
+      getCharacter:()=>null,jobsByKey:new Map(),
+      snapshot(actor){assert.equal(actor,user);calls.push("snapshot");return {character:read(actor.id)};},
+      sendJson(res,status,value){assert.equal(res,user);calls.push("response");return {status,value};},
+      HttpError
+    });
+    const before=read(1), other=read(2);
+    const rejected=(callback,status,message)=>assert.throws(callback,error=>
+      error instanceof HttpError&&error.status===status&&message.test(error.message));
+    rejected(()=>routes.handleTransfer(user,user,{recipientName:"乙",amount:100}),403,/單機模式無法轉帳/);
+    rejected(()=>routes.handleLoan("/api/bank/loan/borrow",user,user,{payments:1}),400,/請先建立角色/);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(read(1),before);
+    const deposit=routes.handleBank("/api/bank",user,user,{action:"deposit",amount:100000});
+    assert.equal(deposit.status,200);
+    assert.deepEqual(deposit.value.character,{money:4900000,bank:1100000});
+    assert.equal(deposit.value.bankResult.bank,1100000);
+    const term=routes.handleBank("/api/bank/term",user,user,{action:"deposit",units:1});
+    assert.equal(term.value.bankResult.termBalance,1000000);
+    assert.deepEqual(term.value.character,{money:3900000,bank:1100000});
+    const saved=read(1), ledger=bankLedger(db,1);
+    rejected(()=>routes.handleBank("/api/bank/term",user,user,{action:"cancel",amount:1}),400,/不接受部分金額/);
+    assert.deepEqual(read(1),saved);
+    assert.deepEqual(bankLedger(db,1),ledger);
+    const cancel=routes.handleBank("/api/bank/term",user,user,{action:"cancel"});
+    assert.equal(cancel.value.bankResult.termBalance,0);
+    assert.deepEqual(cancel.value.character,{money:4900000,bank:1100000});
+    assert.deepEqual(read(2),other);
+    assert.deepEqual(calls,["snapshot","response","snapshot","response","snapshot","response"]);
+    assert.deepEqual(bankLedger(db,1).map(x=>x.action),["超級定期解約","超級定期存入","存入"]);
+  } finally {db.close();}
+});
+
+
+test("M2 銀行 adapter 保留 A 主動角色結算 owner、被動收款隔離及失敗回滾",()=>{
+  const db=createDb();try{
+    const sunday=Date.UTC(2026,10,22,15,50),monday=Date.UTC(2026,10,22,16,5);
+    settleBankInterest(db,1,"2026-11-22",sunday);settleBankInterest(db,2,"2026-11-22",sunday);
+    db.exec("CREATE TABLE actor_probe(user_id INTEGER,day TEXT)");
+    setBankActorDailyHook(db,(userId,day)=>{assert.equal(db.isTransaction,true);db.prepare("INSERT INTO actor_probe VALUES(?,?)").run(userId,day);});
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const read=id=>({...db.prepare("SELECT money,bank FROM characters WHERE user_id=?").get(id)});
+    const probes=()=>db.prepare("SELECT user_id,day FROM actor_probe ORDER BY rowid").all().map(x=>({...x}));
+    const user={id:1},res={},calls=[];
+    const route=createBankRoutes({db,MODE:"multi",GAME_TIMEZONE:"Asia/Taipei",gameNow:()=>monday,getCharacter:()=>null,jobsByKey:new Map(),snapshot:actor=>{assert.equal(actor,user);assert.equal(db.isTransaction,false);calls.push("snapshot");return {character:read(actor.id)};},sendJson:(response,status,value)=>{assert.equal(response,res);assert.equal(status,200);calls.push("response");return value;},HttpError});
+    const before=read(1),other=read(2);
+    assert.throws(()=>route.handleBank("/api/bank",res,user,{action:"deposit",amount:6000000}),e=>e instanceof HttpError&&e.status===400&&/現金餘額不足/.test(e.message));
+    assert.deepEqual(read(1),before);assert.deepEqual(read(2),other);assert.deepEqual(probes(),[]);assert.deepEqual(calls,[]);assert.equal(bankLedger(db,1).length,0);assert.equal(bankOverview(db,1).lastInterestDay,"2026-11-22");
+    const payload={recipientName:"乙",amount:100,requestId:"bank_adapter_actor_transfer_01"};
+    const sent=route.handleTransfer(res,user,payload);
+    assert.equal(sent.transferResult.duplicate,false);assert.equal(sent.character.bank,944900);assert.equal(read(2).bank,50350);
+    assert.deepEqual(probes(),[{user_id:1,day:"2026-11-23"}]);assert.equal(bankTaxOverview(db,1).lastAssessment.assessmentBase,6000000);assert.equal(bankTaxOverview(db,1).lastAssessment.paid,60000);
+    assert.deepEqual(bankLedger(db,1).map(x=>x.action),["轉帳給：乙","每週納稅","普通存款利息"]);
+    assert.equal(route.handleTransfer(res,user,payload).transferResult.duplicate,true);assert.equal(read(1).bank,944900);assert.equal(read(2).bank,50350);assert.deepEqual(probes(),[{user_id:1,day:"2026-11-23"}]);assert.deepEqual(calls,["snapshot","response","snapshot","response"]);
   }finally{db.close();}
 });
