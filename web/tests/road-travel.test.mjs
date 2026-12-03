@@ -957,3 +957,62 @@ test("V51 真購禮品類ベスパ事故保留耐久與原始列，事故迷路�
     assert.deepEqual(items(),original);assert.deepEqual(usage(),used);
   }finally{db.close();}
 });
+
+test("A13.37 同名ポルシェ：真百貨禮品與真券獎車的明確選列、事故及原請求重送",()=>{
+  // Web explicit vehicle selection is an existing adaptation, not the original
+  // maker.cgi first positive non-gift matching-name scan. Keep both facts visible.
+  assert.match(maker,/\$syo_syubetu\s+ne\s+"ギフト"\s+&&\s+\$syo_taikyuu\s*>\s*0\s+&&\s+\$in\{'ziko_idousyudan'\}\s+eq\s+"\$syo_hinmoku"\s+&&\s+\$ziko_sya_flg\s*==\s*0/);
+  const db=setupCouponRoad();
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 0");
+    initRetailTables(db);
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ポルシェ");
+    const coupon=redeemEventCoupon(db,1,couponCatalog,{
+      sourceIndex:8,originalName:"ポルシェ",requestId:"a1337_coupon_porsche",now:NOW
+    });
+    assert.equal(gift.replayed,false);assert.equal(coupon.replayed,false);
+    assert.notEqual(gift.sourceLine,coupon.sourceLine);
+    assert.equal(db.prepare("SELECT quantity FROM character_coupons WHERE user_id=1").get().quantity,100);
+    const choices=()=>roadOverview(db,1,rules,NOW).choices.filter(x=>x.name==="ポルシェ");
+    const find=line=>choices().find(x=>x.sourceLine===line);
+    const giftBefore=find(gift.sourceLine),couponBefore=find(coupon.sourceLine);
+    assert.equal(choices().length,2);
+    assert.equal(giftBefore.category,"ギフト");assert.equal(giftBefore.origin,"retail");
+    assert.equal(couponBefore.category,"クーポン交換品:25");assert.equal(couponBefore.origin,"coupon");
+    assert.equal(giftBefore.seconds,3);assert.equal(couponBefore.seconds,3);
+    assert.ok(giftBefore.remaining>0&&couponBefore.remaining>1);
+    assert.equal(roadOverview(db,2,rules,NOW).choices.length,0);
+    const usage=()=>db.prepare("SELECT source_line,remaining FROM legacy_item_usage WHERE user_id=1 ORDER BY source_line").all();
+    const beforeUsage=usage(),draws=[];
+    const rng=(kind,value)=>n=>{draws.push([kind,n]);return value;};
+    const args={toTownId:1,vehicleSourceLine:gift.sourceLine,requestId:"a1337_same_name_gift",now:NOW,
+      randomIndex:rng("accident",0),lostRandomIndex:rng("lost",4),rerouteRandomIndex:rng("reroute",2)};
+    const first=beginRoadTrip(db,1,rules,args);
+    assert.deepEqual(draws,[["lost",5],["accident",10]]);
+    assert.equal(first.vehicleSourceLine,gift.sourceLine);assert.equal(first.accident,undefined);
+    assert.throws(()=>beginRoadTrip(db,1,rules,{...args,vehicleSourceLine:coupon.sourceLine}),/不可更換/);
+    assert.equal(beginRoadTrip(db,1,rules,args).replayed,true);
+    assert.deepEqual(draws,[["lost",5],["accident",10]],"拒絕及重送不消耗 RNG");
+    const done=arrive(db,{tripId:first.id,now:NOW+3000});
+    assert.equal(done.accident,true);assert.equal(done.durabilityAfter,null);
+    assert.equal(done.vehicleSourceLine,gift.sourceLine);
+    assert.deepEqual(usage(),beforeUsage);
+    assert.equal(find(gift.sourceLine).remaining,giftBefore.remaining);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining);
+    const secondArgs={...args,toTownId:2,vehicleSourceLine:coupon.sourceLine,
+      requestId:"a1337_same_name_coupon",now:NOW+4000};
+    const second=beginRoadTrip(db,1,rules,secondArgs);
+    assert.equal(second.vehicleSourceLine,coupon.sourceLine);
+    assert.equal(beginRoadTrip(db,1,rules,secondArgs).replayed,true);
+    assert.deepEqual(draws,[["lost",5],["accident",10],["lost",5],["accident",10]]);
+    const secondDone=arrive(db,{tripId:second.id,now:NOW+7000});
+    assert.equal(secondDone.accident,true);
+    assert.equal(secondDone.durabilityAfter,couponBefore.remaining-1);
+    assert.equal(find(gift.sourceLine).remaining,giftBefore.remaining);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining-1);
+    assert.equal(arrive(db,{tripId:second.id,now:NOW+7000}).replayed,true);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining-1);
+    assert.equal(trips(db),2);
+  }finally{db.close();}
+});
