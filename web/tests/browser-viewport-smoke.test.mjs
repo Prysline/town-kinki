@@ -2321,3 +2321,91 @@ test("Chrome M1：多人信箱寄收、純文字安全、各自刪除及重載",
     console.log("UI_MAILBOX "+JSON.stringify({widths:[1440,768,375],plainText:true,ownership:true,reload:true,human:false}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+test("Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據與三視埠",{
+  timeout:90000
+},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-player-store-"));
+  const directory=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(directory,"multi");
+    const seed=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{
+      const tiles=Array(192).fill("");tiles[0]="空地";tiles[1]="問屋";
+      seed.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(3,'和歌山アイランド','legacy-import',?,?) ON CONFLICT(town_id) DO UPDATE SET original_name=excluded.original_name,source=excluded.source,tiles_json=excluded.tiles_json,updated_at=excluded.updated_at").run(JSON.stringify(tiles),Date.now());
+    }finally{seed.close();}
+    await web.stop();web=await startWeb(directory,"multi");
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await chrome.send("Page.navigate",{url:web.url});
+    await until(chrome,"Boolean(document.querySelector('#auth'))","玩家商店登入頁");
+    const post=async(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const get=async path=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+");return {status:r.status,body:await r.json()}})()");
+    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+    async function create(username,name){
+      assert.equal((await post("register",{username,password:"m1-store-test-password"})).status,200);
+      assert.equal((await post("character",{name,gender:"other",stats})).status,200);
+      assert.equal((await post("move",{townId:3})).status,200);
+    }
+    await create("m1storeowner","模組商店屋主");
+    const db=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{db.prepare("UPDATE characters SET bank=100000000 WHERE name=?").run("模組商店屋主");}
+    finally{db.close();}
+    const built=await post("house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"bank"});
+    assert.equal(built.status,200);const houseId=built.body.houses[0].id;
+    assert.equal((await post("house/room/config",{houseId,slots:[{type:"1",title:"住宅商店"}]})).status,200);
+    const state=(await get("state")).body;
+    assert.equal(state.wholesaleAvailable,true);
+    const pick=state.wholesaleGoods.find(x=>state.shopCategories.includes(x.category)&&x.category!=="スーパー"&&x.price>=10&&x.price<=10000&&x.stock>=3);
+    assert.ok(pick,"真問屋貨架須有原版可購商品");
+    assert.equal((await post("shop/config",{houseId,category:pick.category,title:"模組實體店"})).status,200);
+    assert.equal((await post("wholesale/buy",{houseId,sku:pick.sku,quantity:3,requestId:"m1_store_ui_wholesale"})).status,200);
+    const visit=async()=>{
+      await chrome.send("Page.reload");
+      await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('.map-cell[aria-label^=\"A1：\"]'))","實際城鎮地圖");
+      await click(chrome,'.map-cell[aria-label^="A1："]');
+      await until(chrome,"!document.querySelector('#room-panel')?.hidden&&Boolean(document.querySelector('#room-body .training-tile'))","住宅商店真實畫面");
+    };
+    await visit();
+    const tile="#room-body .training-tile";
+    assert.match(await evaluate(chrome,"document.querySelector('#room-body').textContent"),/模組實體店/);
+    assert.match(await evaluate(chrome,"document.querySelector('#room-body').textContent"),/前往問屋／管理商店庫存/);
+    assert.equal(await evaluate(chrome,"document.querySelector('#room-body input[type=number]').value"),String(pick.price*2));
+    const price=pick.price*2-1;
+    await fill(chrome,tile+' input[type=number]',String(price));
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,tile+' button.secondary');
+    await until(chrome,"document.querySelector('#room-body .training-tile p')?.textContent.includes("+JSON.stringify("單價 "+new Intl.NumberFormat("zh-TW").format(price)+" 元")+")","屋主真實改價後重新載入貨架");
+    assert.equal((await get("shop/visit?houseId="+houseId)).body.items[0].price,price);
+    const sellerBefore=(await get("state")).body.character.bank;
+    await create("m1storeguest","模組商店訪客");await visit();
+    assert.equal(await evaluate(chrome,"document.querySelector('#room-body input[type=number]')===null"),true);
+    assert.doesNotMatch(await evaluate(chrome,"document.querySelector('#room-body').textContent"),/前往問屋／管理商店庫存/);
+    const before=(await get("state")).body.character.money;
+    const qty=tile+' select[aria-label$="玩家商店購買數量"]';
+    assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(qty+" option[value='4']")+")?.disabled"),true);
+    await evaluate(chrome,"(()=>{const e=document.querySelector("+JSON.stringify(qty)+");e.value='2';e.dispatchEvent(new Event('change',{bubbles:true}));})()");
+    assert.match(await evaluate(chrome,"document.querySelector('#room-body .training-tile').textContent"),new RegExp("合計 "+new Intl.NumberFormat("zh-TW").format(price*2)+" 元"));
+    await evaluate(chrome,"window.confirm=()=>true");
+    await click(chrome,tile+" button");
+    await until(chrome,"document.querySelector('#room-body .bank-ledger-list li')?.textContent.includes('購入')","訪客真實交易收據");
+    const bought=(await get("state")).body;
+    assert.equal(bought.character.money,before-price*2);
+    assert.ok(bought.legacyInventory.some(x=>x.origin==="store"&&x.name===pick.name));
+    assert.equal(bought.playerShopSales[0].role,"buyer");
+    assert.equal(bought.playerShopSales[0].paid,price*2);
+    assert.equal((await get("shop/visit?houseId="+houseId)).body.items[0].stock,1);
+    const readSeller=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
+    try{assert.equal(readSeller.prepare("SELECT bank FROM characters WHERE name=?").get("模組商店屋主").bank,sellerBefore+price*2);}
+    finally{readSeller.close();}
+    const receipt=await evaluate(chrome,"document.querySelector('#room-body .bank-ledger-list li').textContent");
+    for(const width of [768,375]){
+      await viewport(chrome,width,width===375?812:1024);
+      assert.equal(await evaluate(chrome,"document.querySelector('#room-body .bank-ledger-list li').textContent"),receipt);
+      assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(qty+" option[value='2']")+")?.disabled"),true);
+    }
+    await visit();
+    assert.equal(await evaluate(chrome,"document.querySelector('#room-body .bank-ledger-list li').textContent"),receipt);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});

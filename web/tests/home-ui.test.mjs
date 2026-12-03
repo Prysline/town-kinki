@@ -314,6 +314,16 @@ test("玩家住宅商店對外零售，店主售價與有效信用卡付款對�
   assert.match(script,/api\("shop\/price",\{houseId,sku:item\.sku,price\}\)/);
   assert.match(script,/current\.type === "1"/);
   assert.match(script,/state\.classroomCreditCards/);
+  const playerStoreView=readFileSync(new URL("../public/modules/player-store-view.js",import.meta.url),"utf8");
+  assert.match(script,/renderPlayerStoreView\(\{body,view,getState:\(\)=>state,money,buyFromPlayerRoom,setPlayerRoomPrice/);
+  assert.match(playerStoreView,/getState\(\)\.classroomCreditCards/);
+  assert.match(playerStoreView,/getState\(\)\.character\.bank:getState\(\)\.character\.money/);
+  assert.match(playerStoreView,/buyFromPlayerRoom\(item,Number\(qty\.value\)/);
+  assert.match(playerStoreView,/setPlayerRoomPrice\(item,Number\(price\.value\)\)/);
+  assert.match(playerStoreView,/openWholesale\(view\.houseId\)/);
+  assert.match(playerStoreView,/getState\(\)\.playerShopSales/);
+  assert.equal((playerStoreView.match(/if\(view\.owner\|\|view\.spouse\)/g)??[]).length,2);
+  assert.match(playerStoreView,/店主／配偶調整單價/);
   assert.match(script,/pendingPlayerStorePurchase/);
   assert.match(html,/顧客可用現金或本人有效信用卡購買/);
 });
