@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
-import {DIRECT_SALE_WAIT_SECONDS,DIRECT_SALE_MAX,projectDirectSale} from "../src/inventory-direct-sale-source.mjs";
+import {DIRECT_SALE_WAIT_SECONDS,DIRECT_SALE_MAX,projectDirectSale,resolveDirectSaleSelection} from "../src/inventory-direct-sale-source.mjs";
 const basic=readFileSync(new URL("../../basic.cgi",import.meta.url),"utf8");
 const lib=readFileSync(new URL("../../town_lib.pl",import.meta.url),"utf8");
 const wait=basic.match(/^\$uritobasi_kisei = \d+;/m)?.[0];
@@ -63,4 +63,51 @@ test("direct inventory sale actual Perl branch: purchase boundary, cooldown, who
 test("direct sale source projection rejects malformed fields instead of inventing prices",()=>{
   for(const patch of [{unitPrice:null},{unitPrice:-1},{durability:1.5},{intervalMinutes:NaN},{unit:"unknown"}])
     assert.throws(()=>projectDirectSale({...base,...patch}),/無效原版出售欄位/);
+});
+
+
+// Execute the original matching condition, exhausted skip, and actual sell
+// branch over a list, without simulating login or writing original files.
+function originalSelection(rows,name,category,now){
+  const begin=basic.indexOf('if ($in_syo_hinmoku eq "$syo_hinmoku" && $in_syo_syubetu eq $syo_syubetu && $syo_syubetu ne "ギフト")',basic.indexOf("sub item_do {"));
+  const finish=basic.indexOf('if ($in{\'command\'} eq "siyou"',begin);
+  assert.ok(begin>=0&&finish>begin);
+  const guard=basic.slice(begin,finish);
+  assert.ok(guard.includes('$syo_taikyuu <= 0'));
+  const fields=lib.match(/\((\$syo_syubetu,\$syo_hinmoku[^\n]+?)\)= split\(/)[1];
+  const values=rows.map(row=>{
+    const f=Array(33).fill("0");
+    f[0]=row.category;f[1]=row.name;f[21]=String(row.durability);f[22]=row.unit;
+    f[23]=String(row.intervalMinutes);f[26]=String(row.lastUsedAt);
+    f[30]=String(row.purchasedAt);f[31]=String(row.unitPrice);
+    return f.join("<>");
+  });
+  const p='BEGIN { *CORE::GLOBAL::time=sub(){0+$ENV{"ORACLE_NOW"}}; }\n'+wait+"\n"+cap+
+    '\n($in_syo_hinmoku,$in_syo_syubetu)=splice(@ARGV,0,2); $money=123; $siyouzumi_flag=0; $idx=-1; $sold=-1; $failed=-1; @waits=(); sub error { $failed=$idx; die "cooldown"; } eval { foreach (@ARGV) { $idx++; '+
+    '('+fields+')=split(/<>/,$_); '+guard+
+    'if ($siyouzumi_flag==0) { '+block.replace('$print_messe .= "●$in_syo_hinmokuの売却は未だ出来ません。";','$print_messe .= "●$in_syo_hinmokuの売却は未だ出来ません。"; push @waits,$idx;').replace('$siyouzumi_flag = 1;','$siyouzumi_flag = 1; $sold=$idx;')+
+    ' } } } }; print join("|",$@?"item-cooldown":$siyouzumi_flag?"sold":@waits?"purchase-wait":"not-found",$@?$failed:$sold,$money-123,join(",",@waits));';
+  const [status,index,delta,waitList]=execFileSync("perl",["-e",p,name,category,...values],{encoding:"utf8",env:{...process.env,ORACLE_NOW:String(now)}}).split("|");
+  return {status,index:Number(index)<0?null:Number(index),delta:Number(delta),waits:waitList?waitList.split(",").map(Number):[]};
+}
+test("direct sale actual Perl ordered name/category selection: skip exhausted, soft wait, hard cooldown, one whole row",()=>{
+  const row={...base,name:"同名",category:"日用品"};
+  const cases=[
+    [row,{...row,unitPrice:999}],
+    [{...row,purchasedAt:999941},{...row,unitPrice:999}],
+    [{...row,lastUsedAt:999941,intervalMinutes:1},{...row,unitPrice:999}],
+    [{...row,durability:0},{...row,unitPrice:999}],
+    [{...row,durability:0,lastUsedAt:999940,intervalMinutes:1},{...row,unitPrice:999}],
+    [{...row,category:"書籍"},{...row,name:"別名"},row],
+    [{...row,purchasedAt:999941}],
+    [{...row,name:"別名"}]
+  ];
+  for(const rows of cases){
+    const js=resolveDirectSaleSelection({rows,name:row.name,category:row.category,now:row.now});
+    const perl=originalSelection(rows,row.name,row.category,row.now);
+    assert.deepEqual({status:js.status,index:js.index,delta:js.price??0,waits:js.waits},perl);
+  }
+  const gift={...row,category:"ギフト"};
+  const js=resolveDirectSaleSelection({rows:[gift],name:gift.name,category:gift.category,now:gift.now});
+  assert.deepEqual({status:js.status,index:js.index,delta:js.price??0,waits:js.waits},originalSelection([gift],gift.name,gift.category,gift.now));
 });

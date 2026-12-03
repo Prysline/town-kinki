@@ -11,3 +11,6 @@
 現行 G 累積 10c7c0e6a8d29de47515e2035eb2b11c321401af 僅 /api/inventory/coupon/sell 已接普通持有物頁的實體券專案出售（零元，gift-shop.mjs）；不是一般持有物出售。回收及闇市有各自獨立契約，不可替代。
 
 後續：實際合法 Web 來源、f31、當前剩餘耐久、日制及全域冷卻與 UI／直接 POST 契約；身份／資料所有權、交易內稅基、回執與 sourceLine 重用、已耗盡列清掃、健康保險等獨立權威；真 HTTP/SQLite/Chrome/故障／重啟測試。保留實體券既有專用安全邊界。此批不宣稱 IT 功能移植完成或真人驗收。
+
+## A13.47 ordered selection
+The raw source accepts name+category, not a specific row. Matching zero durability is skipped only when its cooldown end is strictly before now; purchase wait leaves the consumed flag unset so later matching rows may succeed; hard cooldown aborts; one row at most is sold. Added an ordered resolver and direct extracted Perl scan differential. Normal item view independently hides expired days, uses same-name cooldown (nijyu_ok option and received gift exception), meal and snack gates; source L2195–2209,2250–2301,2323–2337. Non-button mode has a global sell selector, so do not claim every UI mode hides the purchase-wait option; item_do itself always enforces wait. No public HTTP or transaction yet. Before exposing, verify Web row ordering, item ID contract, safety exclusions, receipt and side effects. The A13.45 source-only caveat remains.

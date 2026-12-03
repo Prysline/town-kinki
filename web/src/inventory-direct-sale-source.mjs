@@ -18,3 +18,23 @@ export function projectDirectSale({now,purchasedAt,lastUsedAt,intervalMinutes,du
   if(!Number.isSafeInteger(price))throw Error("原版出售結果超出安全整數範圍");
   return {status:"sold",remaining,price};
 }
+
+
+// Frozen item_do scans the stored list, not a client-selected row ID.
+// Raw POST projection only: UI visibility and Web ownership are separate.
+// A purchase-wait message is soft and scanning continues; an item cooldown
+// is a hard error and blocks later rows. The order supplied is significant.
+export function resolveDirectSaleSelection({rows,name,category,now}){
+  if(!Array.isArray(rows)||typeof name!=="string"||!name||
+     typeof category!=="string"||!category||!valid(now))throw Error("無效原版出售選擇");
+  const waits=[];
+  if(category==="ギフト")return {status:"not-found",waits,index:null,price:null};
+  for(const [index,row] of rows.entries()){
+    if(row.name!==name||row.category!==category)continue;
+    const result=projectDirectSale({...row,now});
+    if(row.durability<=0&&BigInt(row.lastUsedAt)+BigInt(row.intervalMinutes)*60n<BigInt(now))continue;
+    if(result.status==="purchase-wait"){waits.push(index);continue;}
+    return {...result,waits,index};
+  }
+  return {status:waits.length?"purchase-wait":"not-found",waits,index:null,price:null};
+}
