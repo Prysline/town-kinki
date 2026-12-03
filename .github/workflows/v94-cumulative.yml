@@ -1,0 +1,212 @@
+name: V94 latest A M G provenance and enterprise family (validation only)
+on:
+  push:
+    branches: [validation/v94-a1342a-m20-g-cumulative-20261204]
+permissions:
+  contents: read
+jobs:
+  strict:
+    name: ${{ matrix.target.label }} ${{ matrix.scenario.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: A13.42a-43
+            sha: 157fbeb7e20563c0129abec8b0c19766e39de82e
+            tree: 4c9e7f2335b2cee408f662196dee1b403657cef0
+          - label: M20
+            sha: 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519
+            tree: c78d45cc598b575234fccabf6f851c4b0ac421ad
+          - label: G-cumulative
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+        scenario:
+          - label: V11
+            ref: 537e07d282ace9c69ebdb86b9d1a86073b1005cf
+            path: tests/v11-enterprise-tax.test.mjs
+            blob: ae5b998e8e8be60b795ae789f4f81d7c13a3b96d
+          - label: V15
+            ref: fe2663627520d91756b9876aaf1b3f973dfa6d85
+            path: tests/v15-enterprise-http-tax.test.mjs
+            blob: 5ad6f40e8fd4b5a0c682f8be2469f8d50bbd0fbe
+          - label: V16
+            ref: 3dae974924d04fbaa8d1cdaf77c3c18c36b60d18
+            path: tests/v16-enterprise-actor-daily-http.test.mjs
+            blob: 261d588bbf34f88084da47e0e9dd1475114506b3
+          - label: V21
+            ref: b4a3aef3bf8f313c814ff67d1b5a8ff785a463d8
+            path: scripts/v21-board-chrome.mjs
+            blob: 6a7ff9ac5052274262de7be6f1853bc24d2a0255
+          - label: V41
+            ref: 856e1e531183f5a098c0281cb531ab6bc44618ac
+            path: scripts/v41-spouse-room-http.mjs
+            blob: e7462a7491ddb7c8486b4b1231b13e0c8c370eaa
+          - label: V44
+            ref: b1db39f253739f577bfb2af94c919112a450a56c
+            path: scripts/v44-family-daily-ranking.mjs
+            blob: c6d0561239b3ed909503ac5043de51b428f13bef
+          - label: V45
+            ref: a5cfa71ec1ed82ecc87750a1b3818acf0f911411
+            path: scripts/v45-family-account-race.mjs
+            blob: 2b244127818d7333c5033710f9a635bd5775ea5b
+          - label: V46
+            ref: 15da3499ceb05ea6de8f4ba34eb518939c1ee500
+            path: scripts/v46-spouse-shop-browser.mjs
+            blob: 74acd5701a58ddd4a05eda4a374b9e7c1f7997a5
+          - label: V23
+            ref: bd630e125aca288d2d50fab0994b56fba70989a9
+            path: tests/v23-officer-daily-order.test.mjs
+            blob: a55f08183a7dfd6bf5cf0aa67ffbed1592a3eba6
+          - label: V03
+            ref: 3f8db52c0b29c44573337e684c21ab05a788e1e0
+            path: tests/v03-monday-training-tax.test.mjs
+            blob: e2b88b808db23362a654a9867037e73f26bbb6c7
+          - label: V90
+            ref: 62e857eb1603bce8d7901351b5b5b504f02d3e9c
+            path: scripts/v90-provenance-http.mjs
+            blob: fc0b483db0a897764252993e129ebb9e53809f93
+          - label: V94-NULL
+            ref: HEAD
+            path: scripts/v94-historical-null-http.mjs
+            blob: 932eaf1e2e6a84f1b1c8a74df4eb22d12cfe285e
+        exclude:
+          - target: {label: A13.42a-43}
+            scenario: {label: V11}
+          - target: {label: A13.42a-43}
+            scenario: {label: V15}
+          - target: {label: A13.42a-43}
+            scenario: {label: V16}
+          - target: {label: A13.42a-43}
+            scenario: {label: V21}
+          - target: {label: A13.42a-43}
+            scenario: {label: V23}
+          - target: {label: A13.42a-43}
+            scenario: {label: V44}
+          - target: {label: A13.42a-43}
+            scenario: {label: V45}
+          - target: {label: M20}
+            scenario: {label: V11}
+          - target: {label: M20}
+            scenario: {label: V15}
+          - target: {label: M20}
+            scenario: {label: V16}
+          - target: {label: M20}
+            scenario: {label: V21}
+          - target: {label: M20}
+            scenario: {label: V23}
+          - target: {label: M20}
+            scenario: {label: V44}
+          - target: {label: M20}
+            scenario: {label: V45}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          git fetch origin ${{ matrix.target.sha }}
+          test "$(git rev-parse ${{ matrix.target.sha }}^{tree})" = ${{ matrix.target.tree }}
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_ini.cgi town_maker.cgi command.pl basic.cgi kekkon.cgi original_house.cgi dat_dir/job.cgi dat_dir/syouhin.cgi mothimonohanbai.cgi gifutoya.cgi recycle.cgi; do
+            test "$(git rev-parse "${{ matrix.target.sha }}:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V94_SOURCE $p $(git rev-parse "${{ matrix.target.sha }}:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v94" ${{ matrix.target.sha }}
+          git -C "$RUNNER_TEMP/v94" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v94" status --porcelain)"
+          p="web/${{ matrix.scenario.path }}"
+          git show ${{ matrix.scenario.ref }}:"$p" > "$RUNNER_TEMP/v94-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v94-original.mjs")" = "${{ matrix.scenario.blob }}"
+          if test -f "$RUNNER_TEMP/v94/$p"; then
+            test "$(git hash-object "$RUNNER_TEMP/v94/$p")" = "${{ matrix.scenario.blob }}"
+          else
+            cp "$RUNNER_TEMP/v94-original.mjs" "$RUNNER_TEMP/v94/$p"
+          fi
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v94"
+          node --test "$p"
+  current-enterprise:
+    name: ${{ matrix.target.label }} current enterprise suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: A13.42a-43
+            sha: 157fbeb7e20563c0129abec8b0c19766e39de82e
+            tree: 4c9e7f2335b2cee408f662196dee1b403657cef0
+          - label: M20
+            sha: 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519
+            tree: c78d45cc598b575234fccabf6f851c4b0ac421ad
+          - label: G-cumulative
+            sha: 10c7c0e6a8d29de47515e2035eb2b11c321401af
+            tree: 3a2e023d06d15b42dbc029e3492c6bc481b8f845
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin ${{ matrix.target.sha }}
+          git worktree add --detach "$RUNNER_TEMP/v94" ${{ matrix.target.sha }}
+          test "$(git -C "$RUNNER_TEMP/v94" rev-parse HEAD^{tree})" = "${{ matrix.target.tree }}"
+          git -C "$RUNNER_TEMP/v94" rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          cd "$RUNNER_TEMP/v94"
+          node --test web/tests/enterprise-http.test.mjs web/tests/enterprise-store.test.mjs web/tests/enterprise-manufacture-resale-source.test.mjs web/tests/enterprise-ui.test.mjs
+  m-slice-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          git show 5cbb3c9d52048bac29d300daa39b7b6d853bc675:web/scripts/v24-player-store-scenario.mjs > "$RUNNER_TEMP/v24-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v24-original.mjs")" = 9808105e64f672a428d2b738d9f094d485eab9a6
+          git show 5cbb3c9d52048bac29d300daa39b7b6d853bc675:web/scripts/v24-player-store-diff.mjs > "$RUNNER_TEMP/v24-player-store-diff.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v24-player-store-diff.mjs")" = b581aa69ff134de768bec0e69dda68fe15c188c9
+          git show 78faed0a9f580a1bf47664d172d198bcedf4892d:web/scripts/v88-generate-shelf-scenario.mjs > "$RUNNER_TEMP/v88-generator.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v88-generator.mjs")" = 29058acdba04649188225215b7a6158d449aa037
+          node "$RUNNER_TEMP/v88-generator.mjs" "$RUNNER_TEMP/v24-original.mjs" "$RUNNER_TEMP/v24-player-store-scenario.mjs"
+          diff -u "$RUNNER_TEMP/v24-original.mjs" "$RUNNER_TEMP/v24-player-store-scenario.mjs" || test "$?" = 1
+          node --version
+          perl -v
+          google-chrome --version
+          test "$(git rev-parse 157fbeb7e20563c0129abec8b0c19766e39de82e^{tree})" = 4c9e7f2335b2cee408f662196dee1b403657cef0
+          test "$(git rev-parse 157fbeb7e20563c0129abec8b0c19766e39de82e:dat_dir/syouhin.cgi)" = 0e31ee558db6b450bb11d5029585e84e05484b95
+          test "$(git rev-parse 157fbeb7e20563c0129abec8b0c19766e39de82e:dat_dir/syouhin.cgi)" = "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403:dat_dir/syouhin.cgi)"
+          test "$(git rev-parse 157fbeb7e20563c0129abec8b0c19766e39de82e:web/src/wholesale.mjs)" = d36d1fbd99dd147cf3d4093e32e7b6890011468d
+          git worktree add --detach "$RUNNER_TEMP/v88-before" 157fbeb7e20563c0129abec8b0c19766e39de82e
+          git -C "$RUNNER_TEMP/v88-before" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v88-before" status --porcelain)"
+          test "$(git rev-parse 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519^{tree})" = c78d45cc598b575234fccabf6f851c4b0ac421ad
+          test "$(git rev-parse 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519:dat_dir/syouhin.cgi)" = 0e31ee558db6b450bb11d5029585e84e05484b95
+          test "$(git rev-parse 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519:dat_dir/syouhin.cgi)" = "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403:dat_dir/syouhin.cgi)"
+          test "$(git rev-parse 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519:web/src/wholesale.mjs)" = d36d1fbd99dd147cf3d4093e32e7b6890011468d
+          git worktree add --detach "$RUNNER_TEMP/v88-after" 1d6e2aa913f62f26f3c6af8601b92dacd1e6a519
+          git -C "$RUNNER_TEMP/v88-after" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v88-after" status --porcelain)"
+          node "$RUNNER_TEMP/v24-player-store-diff.mjs" "$RUNNER_TEMP/v88-before" "$RUNNER_TEMP/v88-after"
