@@ -1,0 +1,42 @@
+name: V74 retail vending cumulative HTTP differential (validation only)
+on:
+  push:
+    branches: ['validation/v74-retail-vending-cumulative-20261203']
+permissions:
+  contents: read
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [retail, vending]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v74-before" d735158ed7f9a378b8d406c5f084428dbd753323
+          git worktree add --detach "$RUNNER_TEMP/v74-after" c0e6539d3585ae61f30f41712142d8aa6fb8ba43
+          test "$(git -C "$RUNNER_TEMP/v74-before" rev-parse HEAD^{tree})" = "fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4"
+          test "$(git -C "$RUNNER_TEMP/v74-after" rev-parse HEAD^{tree})" = "63daea34dcf68046c762994b6e95ac26fe680979"
+          git -C "$RUNNER_TEMP/v74-before" rev-parse HEAD HEAD^{tree}
+          git -C "$RUNNER_TEMP/v74-after" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          mkdir "$RUNNER_TEMP/v74-oracle"
+          if [ "${{ matrix.kind }}" = retail ]; then
+            git show 3310bcc7f9542341563a82c206d7fa09ad5fa5c1:web/scripts/v13-retail-ui-diff.mjs > "$RUNNER_TEMP/v74-oracle/historical.mjs"
+            node web/scripts/v74-retail-pin-adapter.mjs "$RUNNER_TEMP/v74-oracle/historical.mjs" "$RUNNER_TEMP/v74-oracle/run.mjs"
+            diff -u "$RUNNER_TEMP/v74-oracle/historical.mjs" "$RUNNER_TEMP/v74-oracle/run.mjs" || test "$?" = 1
+            node "$RUNNER_TEMP/v74-oracle/run.mjs" "$RUNNER_TEMP/v74-before" "$RUNNER_TEMP/v74-after"
+          else
+            git show e9cb6bc19d78a961dbb793cb24e2a7982b037af8:web/scripts/v26-vending-diff.mjs > "$RUNNER_TEMP/v74-oracle/v26-vending-diff.mjs"
+            test "$(git hash-object "$RUNNER_TEMP/v74-oracle/v26-vending-diff.mjs")" = "ee25f554ee86f2181ea6b56080daac4fb0630fa1"
+            git show e9cb6bc19d78a961dbb793cb24e2a7982b037af8:web/scripts/v26-vending-scenario.mjs > "$RUNNER_TEMP/v74-oracle/v26-vending-scenario.mjs"
+            test "$(git hash-object "$RUNNER_TEMP/v74-oracle/v26-vending-scenario.mjs")" = "450ebf3eaa39101192765b8c2478580dd2028530"
+            node "$RUNNER_TEMP/v74-oracle/v26-vending-diff.mjs" "$RUNNER_TEMP/v74-before" "$RUNNER_TEMP/v74-after"
+          fi
