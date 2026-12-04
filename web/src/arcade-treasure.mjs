@@ -257,8 +257,14 @@ function grantInventory(db,userId,item,now){
     }
     return {sourceLine:existing.source_line,merged:true,amount};
   }
-  const max=db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?")
-    .get(userId).n;
+  // Previously issued receipts must never point at a newly granted row after deletion.
+  const max=db.prepare([
+    "SELECT COALESCE(MAX(source_line),0) n FROM (",
+    "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT inventory_source_line FROM arcade_treasure_rounds WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId).n;
   const sourceLine=Math.max(3_000_000,max+1);
   if(!Number.isSafeInteger(sourceLine))throw new Error("寶箱物品行號超出安全範圍");
   const fields=[...item.rawFields];

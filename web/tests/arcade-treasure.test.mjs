@@ -378,3 +378,39 @@ test("寶箱原版唯一日制獎品是金箱與特殊箱不可抽的末項，�
     assert.equal(funds(db).money,100000000);
   }finally{db.close();}
 });
+
+test("寶箱已提交回執與本人使用歷史保留身份，刪除後新獎品不重用舊行號",()=>{
+  const db=setup();
+  try{
+    const first=open(db,{requestId:"treasure_identity_first"});
+    const original=inventory(db)[0];
+    const oldReceipt={...first,replayed:true};
+    assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(1,first.sourceLine).changes,1);
+    const before=funds(db).money;
+    assert.deepEqual(open(db,{requestId:"treasure_identity_first",now:NOW+1000}),oldReceipt);
+    assert.equal(inventory(db).length,0);
+    assert.equal(funds(db).money,before);
+    const next=open(db,{requestId:"treasure_identity_second",now:NOW+300000});
+    const nextRow=inventory(db,1,NOW+300000)[0];
+    assert.equal(next.sourceLine,first.sourceLine+1);
+    assert.notEqual(nextRow.id,original.id);
+    assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(1,next.sourceLine).changes,1);
+    const other=open(db,{userId:2,requestId:"treasure_identity_other"});
+    const history=db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(?,?,?,?,?,?)");
+    history.run(1,5000000,"treasure_use_self","fixture","{}",NOW);
+    history.run(2,8000000,"treasure_use_other","fixture","{}",NOW);
+    const fundsBefore=funds(db).money;
+    db.exec("CREATE TRIGGER reject_identity_round BEFORE INSERT ON arcade_treasure_rounds BEGIN SELECT RAISE(ABORT,'identity blocked'); END;");
+    assert.throws(()=>open(db,{requestId:"treasure_identity_third",now:NOW+600000}),/identity blocked/);
+    assert.equal(inventory(db,1,NOW+600000).length,0);
+    assert.equal(funds(db).money,fundsBefore);
+    assert.equal(rounds(db),3);
+    db.exec("DROP TRIGGER reject_identity_round");
+    const third=open(db,{requestId:"treasure_identity_third",now:NOW+600000});
+    assert.equal(third.sourceLine,5000001);
+    assert.notEqual(inventory(db,1,NOW+600000)[0].id,nextRow.id);
+    assert.deepEqual(open(db,{requestId:"treasure_identity_first",now:NOW+601000}),oldReceipt);
+    assert.equal(inventory(db,2,NOW+600000)[0].source_line,other.sourceLine);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{db.close();}
+});

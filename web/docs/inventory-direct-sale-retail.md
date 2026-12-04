@@ -97,3 +97,8 @@
 - 原版 gouseiya.cgi L230–356：材料消耗、同名成品原位更新、初次成品 append，承繼既有來源核證。Web craftItem 的新成品原只取本人現有持有列 MAX，既有 crafting_transactions 與 legacy_item_use_history 保存獨立歷史身份。現有 BEGIN IMMEDIATE 內的新成品分配額外納入本人兩種歷史；同成品原位續合、材料扣除、原始欄位及原版行序不變。不新增持有物權威，不改舊回執。
 - 新回歸走真合成、受控刪除已提交成品（不是公開清掃）、舊回執重送、新 itemId/sourceLine、本人／他人高行號歷史 fixture、真他人合成及故障回滾；使用歷史 fixture 不冒稱真 item use。仍須核跨來源身份、未具回執刪除、保存重啟與合法 item 操作。未啟用物理清掃或普通出售交易。
 - V113 7421856561：原版合法同名同類 sale form 可在精確秒界線命中隱藏零耐久首列，實際收入 0 並只移除首列。來源 form projection 與 raw 掃描須分離；這不是僅偽造 POST 可達，也不授權解除 Web 零價或指定身份保護。保留原封 item_do 編譯紅及唯一語法適配證據。
+
+### A13.63 寶箱取得限定身份補件（新 CI 待核）
+
+- 寶箱既有 arcade_treasure_rounds.inventory_source_line 回執持久存在，新獎品原只看現有持有列 MAX。於原 BEGIN IMMEDIATE 中額外納入本人寶箱回執及使用歷史；原位續抽、獎池、費用、原始欄位、行序及舊回執不改。
+- 新受控測試以原版來源及真開箱、人工刪列（非公開清掃）、舊回執重送、新 itemId/sourceLine、本人及他人使用歷史 fixture、真他人開箱與故障回滾驗證；使用歷史 fixture 不等於真使用。仍未核全來源身份、未具回執刪除、合法 item、保存重啟及普通出售，未啟用清掃或現金交易。
