@@ -311,6 +311,14 @@ test("玩家住宅商店對外零售，店主售價與有效信用卡付款對�
   assert.match(script,/api\("shop\/price",\{houseId,sku:item\.sku,price\}\)/);
   assert.match(script,/current\.type === "1"/);
   assert.match(script,/state\.classroomCreditCards/);
+  const playerStoreView=readFileSync(new URL("../public/modules/player-store-view.js",import.meta.url),"utf8");
+  assert.match(script,/renderPlayerStoreView\(\{body,view,getState:\(\)=>state,money,buyFromPlayerRoom,setPlayerRoomPrice/);
+  assert.match(playerStoreView,/getState\(\)\.classroomCreditCards/);
+  assert.match(playerStoreView,/getState\(\)\.character\.bank:getState\(\)\.character\.money/);
+  assert.match(playerStoreView,/buyFromPlayerRoom\(item,Number\(qty\.value\)/);
+  assert.match(playerStoreView,/setPlayerRoomPrice\(item,Number\(price\.value\)\)/);
+  assert.match(playerStoreView,/openWholesale\(view\.houseId\)/);
+  assert.match(playerStoreView,/getState\(\)\.playerShopSales/);
   assert.match(script,/pendingPlayerStorePurchase/);
   assert.match(html,/顧客可用現金或本人有效信用卡購買/);
 });
@@ -797,6 +805,8 @@ test("單機 Web 試玩街區提供可操作的新手路線，不誤用在原版
 });
 
 test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事件券與原子入庫 UI",()=>{
+  const view=readFileSync(new URL("../public/modules/coupon-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes('renderCouponShopView({state,el,text,displayRetailItemName,getPendingCoupon,couponOwner,couponRedemptionBusy,submitCouponRedemption})'));
   assert.deepEqual(townCellAction(describeTile("クーポン")),
     {kind:"facility",panelId:"event-panel"});
   assert.match(html,/id="coupon-rewards"/);
@@ -806,17 +816,17 @@ test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事�
   assert.match(html,/一般持有物上限 25 格/);
   assert.match(script,/function renderCouponShop\(\)/);
   assert.match(script,/renderCouponShop\(\);/);
-  assert.match(script,/state\.couponRewards/);
-  assert.match(script,/state\.couponRedemptions/);
-  assert.match(script,/state\.couponShopAvailable===true/);
-  assert.match(script,/button\.disabled=couponRedemptionBusy\|\|\(!pending&&!reward\.canRedeem\)/);
-  assert.match(script,/heading\.textContent=displayRetailItemName\(reward\.originalName\)/);
-  assert.match(script,/reason\.textContent=pending\?/);
+  assert.match(view,/state\.couponRewards/);
+  assert.match(view,/state\.couponRedemptions/);
+  assert.match(view,/state\.couponShopAvailable===true/);
+  assert.match(view,/button\.disabled=couponRedemptionBusy\|\|\(!pending&&!reward\.canRedeem\)/);
+  assert.match(view,/heading\.textContent=displayRetailItemName\(reward\.originalName\)/);
+  assert.match(view,/reason\.textContent=pending\?/);
   assert.match(script,/const result=response\.couponResult/);
   assert.match(script,/await api\("coupon\/redeem",pendingCouponRedemption\)/);
   assert.match(script,/value\.originalName===reward\.originalName/);
   assert.match(script,/window\.confirm\(prompt\)/);
-  assert.doesNotMatch(script,/heading\.innerHTML=reward\.originalName/);
+  assert.doesNotMatch(view,/heading\.innerHTML=reward\.originalName/);
 });
 
 
