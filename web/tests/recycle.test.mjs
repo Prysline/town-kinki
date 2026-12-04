@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createRecycleRoutes} from "../src/routes/recycle.mjs";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
@@ -186,5 +187,70 @@ test("庫存、現金、本人資料及 requestId 撞單失敗時不異動資產
       listingId:sold.newListingId,...options("recycle_no_building_buy",{hasBuilding:()=>false})
     }),/沒有回收商店/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recycle_transactions").get().n,1);
+  }finally{db.close();}
+});
+
+test("回收 HTTP adapter 保留本人持有物、共享貨架、重送、地圖與交易回應順序",()=>{
+  const db=fixture();try{
+    seed(db);
+    seed(db,{sourceLine:1000002,origin:"old_original"});
+    const calls=[];
+    let configured=true,building=true;
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const response={};
+    const {handleRecycle}=createRecycleRoutes({
+      db,
+      gameNow:()=>{calls.push("clock");return now;},
+      publicTownMap:(database,townId,solo)=>{
+        assert.equal(database,db);assert.equal(townId,0);assert.equal(solo,false);
+        calls.push("map");return {configured,cells:building?[{key:RECYCLE_SYMBOL}]:[]};
+      },
+      snapshot:user=>{
+        assert.equal(db.isTransaction,false);
+        calls.push("snapshot:"+user.id);
+        return {money:db.prepare("SELECT money FROM characters WHERE user_id=?").get(user.id).money};
+      },
+      sendJson:(res,status,value)=>{
+        assert.equal(res,response);assert.equal(status,200);calls.push("response");return value;
+      },HttpError
+    });
+    const sell=(user,data)=>handleRecycle(response,{id:user},data,"/api/recycle/sell");
+    const buy=(user,data)=>handleRecycle(response,{id:user},data,"/api/recycle/buy");
+    const denied=(fn,pattern)=>assert.throws(fn,e=>e instanceof HttpError&&e.status===400&&pattern.test(e.message));
+    const sale={sourceLine:1000001,requestId:"adapter_recycle_sell",userId:2};
+    configured=false;
+    denied(()=>sell(1,sale),/沒有回收商店/);
+    assert.deepEqual(calls.splice(0),["clock","map"]);
+    configured=true;building=false;
+    denied(()=>sell(1,sale),/沒有回收商店/);
+    assert.deepEqual(calls.splice(0),["clock","map"]);
+    building=true;
+    denied(()=>sell(2,sale),/唯讀/);
+    assert.deepEqual(calls.splice(0),["clock","map"]);
+    denied(()=>sell(1,{sourceLine:1000002,requestId:"adapter_recycle_legacy"}),/唯讀/);
+    assert.deepEqual(calls.splice(0),["clock","map"]);
+    assert.equal(listRecycleListings(db,now).length,0);
+    const sold=sell(1,sale);
+    assert.equal(sold.money,500500);assert.equal(sold.recycleResult.amount,500);
+    assert.equal(row(db,1,1000001),undefined);assert.ok(row(db,1,1000002));
+    assert.deepEqual(calls.splice(0),["clock","map","snapshot:1","response"]);
+    const replay=sell(1,sale);
+    assert.equal(replay.recycleResult.replayed,true);assert.equal(replay.money,500500);
+    assert.deepEqual(calls.splice(0),["clock","snapshot:1","response"]);
+    const shelf=listRecycleListings(db,now);
+    assert.equal(shelf.length,1);assert.equal(shelf[0].price,500);
+    const purchase={listingId:shelf[0].id,requestId:"adapter_recycle_buy",userId:1};
+    const bought=buy(2,purchase);
+    assert.equal(bought.money,499500);assert.equal(bought.recycleResult.amount,-500);
+    assert.equal(row(db,2,bought.recycleResult.sourceLine).original_id,"__web_recycle__");
+    assert.deepEqual(calls.splice(0),["clock","map","snapshot:2","response"]);
+    assert.equal(buy(2,purchase).recycleResult.replayed,true);
+    assert.deepEqual(calls.splice(0),["clock","snapshot:2","response"]);
+    denied(()=>buy(3,{...purchase,requestId:"adapter_recycle_third"}),/已售出/);
+    assert.deepEqual(calls.splice(0),["clock","map"]);
+    assert.equal(listRecycleListings(db,now).length,0);
+    assert.equal(listRecycleHistory(db,1).length,1);
+    assert.equal(listRecycleHistory(db,2).length,1);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=3").get().money,500000);
   }finally{db.close();}
 });
