@@ -11,7 +11,7 @@ import { decodeLegacyText } from "../src/engine.mjs";
 import { LEGACY_ITEM_FIELDS, parseLegacyInventory, importLegacyInventory,
   listLegacyInventoryItems, initLegacyInventoryTables } from "../src/legacy-inventory.mjs";
 
-import { readLegacyMonoOrder } from "../src/legacy-mono-order.mjs";
+import { readLegacyMonoOrder,persistLegacyMonoSortOnly } from "../src/legacy-mono-order.mjs";
 
 const here=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const original=resolve(here,"..");
@@ -308,5 +308,45 @@ test("intermediate broad append trigger upgrade invalidates unreviewed metadata,
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,3);
     initLegacyInventoryTables(db);
     assert.equal(readLegacyMonoOrder(db,1),null);
+  }finally{db.close();}
+});
+
+test("explicit ordinary item sort writes known positions atomically, refuses cleanup or conversion",()=>{
+  const db=dbFixture();
+  try{
+    initLegacyInventoryTables(db);
+    const add=(user,origin,line,category,name,dur,marker="無",unit="回",purchased=nowSecs)=>{
+      const f=Array(33).fill("0");
+      f[0]=category;f[1]=name;f[9]=marker;f[21]=String(dur);
+      f[22]=unit;f[23]="1";f[30]=String(purchased);
+      return Number(db.prepare(`INSERT INTO legacy_inventory_items
+        (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+        VALUES(?,?,?,?,?,?,?,?,?,0,?)`).run(user,origin,line,category,name,marker,dur,unit,purchased,JSON.stringify(f)).lastInsertRowid);
+    };
+    const first=add(1,"__web_store__",200,"書籍","book",4);
+    const big=add(1,"__web_gift__",90,"ギフト商品","gift",5);
+    const second=add(1,"__web_retail__",10,"日用品","same",2);
+    const small=add(1,"__web_gift__",91,"ギフト商品","gift",1);
+    const third=add(1,"__web_store__",201,"日用品","same",3);
+    const other=add(2,"__web_retail__",1,"日用品","other",1);
+    const before=[first,big,second,small,third],after=[small,big,second,third,first];
+    assert.deepEqual(readLegacyMonoOrder(db,1),before);
+    const rawBefore=db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all();
+    db.exec("BEGIN IMMEDIATE");
+    assert.deepEqual(persistLegacyMonoSortOnly(db,1,ORIGINAL_NOW),after);
+    assert.deepEqual(readLegacyMonoOrder(db,1),after);
+    db.exec("ROLLBACK");
+    assert.deepEqual(readLegacyMonoOrder(db,1),before);
+    assert.deepEqual(persistLegacyMonoSortOnly(db,1,ORIGINAL_NOW),after);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[other]);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),rawBefore);
+    const converted=add(1,"__web_gift__",92,"ギフト商品","meal",1,"食料品");
+    assert.equal(persistLegacyMonoSortOnly(db,1,ORIGINAL_NOW),null);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[...after,converted]);
+    db.prepare("DELETE FROM legacy_inventory_items WHERE id=?").run(converted);
+    const expired=add(1,"__web_retail__",11,"日用品","expired",1,"無","日",nowSecs-86400);
+    assert.equal(persistLegacyMonoSortOnly(db,1,ORIGINAL_NOW),null);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[...after,expired]);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,6);
   }finally{db.close();}
 });

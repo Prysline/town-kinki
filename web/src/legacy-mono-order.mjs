@@ -63,3 +63,84 @@ export function readLegacyMonoOrder(db,userId){
      new Set(rows.map(r=>r.position)).size!==rows.length)return null;
   return rows.sort((a,b)=>a.position-b.position).map(r=>r.id);
 }
+
+// basic.cgi::item L2120-2151 and L2214-2222, ordinary 33-field rows only.
+// Rows must be supplied in the complete prior mono.cgi order. The original
+// converts received food in the aliased $data before sorting other categories.
+// The usage overlay represents current f21/f26 for the count-unit source.
+// This is a writeback plan, not a snapshot or a public item action.
+const equipmentCategories=new Set(["武器","防具","魔法","御守"]);
+const readNumber=(value)=>typeof value==="string"&&/^(?:[0-9]+)?$/.test(value)&&
+  Number.isSafeInteger(Number(value))?Number(value):null;
+export function planLegacyMonoItemWriteback(rows,now){
+  if(!Array.isArray(rows)||!Number.isSafeInteger(now)||now<0)return null;
+  const seen=new Set(), gifts=[], others=[];
+  const seconds=Math.floor(now/1000);
+  for(const row of rows){
+    let f;
+    try{f=JSON.parse(row.raw_fields_json);}catch{return null;}
+    if(!Number.isSafeInteger(row.id)||row.id<1||seen.has(row.id)||
+       !Array.isArray(f)||f.length!==33||f.some(v=>typeof v!=="string")||
+       !f[0]||f[0]!==row.category||f[1]!==row.original_name||
+       f[22]!==row.durability_unit||equipmentCategories.has(f[0]))return null;
+    seen.add(row.id);
+    const initial=readNumber(f[21]),interval=readNumber(f[23]),
+      purchased=readNumber(f[30]),storedLast=readNumber(f[26]);
+    if(initial===null||initial!==row.durability||interval===null||
+       purchased===null||storedLast===null)return null;
+    if(f[22]!=="回"&&f[22]!=="日")return null;
+    if(f[22]==="日"&&(purchased<=0||purchased!==row.purchased_at))return null;
+    const durability=f[22]==="回"?(row.web_remaining??initial):initial;
+    const lastMs=row.last_used_at_ms??storedLast*1000;
+    if(!Number.isSafeInteger(durability)||durability<0||
+       !Number.isSafeInteger(lastMs)||lastMs<0)return null;
+    const until=Math.floor(lastMs/1000)+interval*60;
+    if(!Number.isSafeInteger(until))return null;
+    let category=f[0];
+    if(category==="ギフト商品"&&f[9].includes("食料品"))category="食料品";
+    if(category==="ギフト商品"&&f[9].includes("ファ"))category="ファーストフード";
+    const expired=f[22]==="日"&&initial-Math.trunc((seconds-purchased)/86400)<=0;
+    const exhausted=durability<=0&&until<seconds;
+    const item={itemId:row.id,category,previousCategory:f[0],durability,remove:expired||exhausted};
+    (category==="ギフト商品"?gifts:others).push(item);
+  }
+  // Stable sort retains the prior relative order, including equal f21/f0.
+  gifts.sort((a,b)=>a.durability-b.durability);
+  others.sort((a,b)=>Buffer.compare(Buffer.from(a.category,"utf8"),Buffer.from(b.category,"utf8")));
+  const sorted=[...gifts,...others];
+  return {kept:sorted.filter(x=>!x.remove),removed:sorted.filter(x=>x.remove)};
+}
+
+// Explicit transaction-compatible writeback for the subset requiring only
+// position changes. Refuse conversion/cleanup until their product contracts
+// are integrated (raw archive, usage history, gifts and insurance authority).
+// Do not invoke from a passive snapshot. No arbitrary caller-supplied ordering.
+export function persistLegacyMonoSortOnly(db,userId,now){
+  db.exec("SAVEPOINT legacy_mono_sort");
+  try{
+    const ids=readLegacyMonoOrder(db,userId);
+    let result=null;
+    if(ids!==null){
+      const usage=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_item_usage'").get();
+      const rows=usage?db.prepare(`SELECT i.*,u.remaining AS web_remaining,u.last_used_at_ms
+        FROM legacy_inventory_items i LEFT JOIN legacy_item_usage u
+        ON u.user_id=i.user_id AND u.source_line=i.source_line WHERE i.user_id=?`).all(userId):
+        db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=?").all(userId);
+      const byId=new Map(rows.map(r=>[r.id,r]));
+      const known=new Set(APPEND_ORIGINS.match(/'([^']+)'/g).map(s=>s.slice(1,-1)));
+      if(ids.every(id=>known.has(byId.get(id)?.original_id))){
+        const plan=planLegacyMonoItemWriteback(ids.map(id=>byId.get(id)),now);
+        if(plan&&plan.removed.length===0&&plan.kept.every(x=>x.category===x.previousCategory)){
+          const update=db.prepare("UPDATE legacy_mono_order SET position=? WHERE item_id=?");
+          result=plan.kept.map(x=>x.itemId);
+          result.forEach((id,i)=>{if(update.run(i+1,id).changes!==1)throw Error("持有物行序寫回失敗");});
+        }
+      }
+    }
+    db.exec("RELEASE legacy_mono_sort");
+    return result;
+  }catch(error){
+    db.exec("ROLLBACK TO legacy_mono_sort; RELEASE legacy_mono_sort");
+    throw error;
+  }
+}

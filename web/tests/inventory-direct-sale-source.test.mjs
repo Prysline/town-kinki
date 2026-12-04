@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
+import {planLegacyMonoItemWriteback} from "../src/legacy-mono-order.mjs";
 import {ordinaryReplenishedDurability,ordinaryReplenishmentAllowed} from "../src/purchase-replenishment.mjs";
 import {DIRECT_SALE_WAIT_SECONDS,DIRECT_SALE_MAX,projectDirectSale,resolveDirectSaleSelection} from "../src/inventory-direct-sale-source.mjs";
 const basic=readFileSync(new URL("../../basic.cgi",import.meta.url),"utf8");
@@ -260,6 +261,18 @@ test("original item view persists category and received-gift durability ordering
   });
   const foodAfter=[...food];foodAfter[0]="食料品";
   assert.deepEqual(actual,[equip2,equip1,smallGift,bigGift,first,second,cooling,book,foodAfter]);
+  const ordinary=rows.filter(f=>f.length===33);
+  const webRows=ordinary.map((f,i)=>({id:i+1,category:f[0],original_name:f[1],
+    durability:Number(f[21]),durability_unit:f[22],purchased_at:Number(f[30]),
+    raw_fields_json:JSON.stringify(f)}));
+  const plan=planLegacyMonoItemWriteback(webRows,now*1000);
+  assert.ok(plan);
+  const webWritten=plan.kept.map(x=>{
+    const f=[...ordinary[x.itemId-1]];f[0]=x.category;return f;
+  });
+  assert.deepEqual(webWritten,actual.filter(f=>f.length===33));
+  assert.deepEqual(plan.removed.map(x=>ordinary[x.itemId-1][1]),["expired","exhausted"]);
+  assert.equal(planLegacyMonoItemWriteback([...webRows,{...webRows[0]}],now*1000),null);
   // Within ordinary identical name/category, the view sort preserves prior order;
   // it does not sort by f31, acquisition date, or a Web source namespace.
   assert.deepEqual(actual.filter(f=>f[1]==="same").map(f=>f[31]),["111","222"]);
