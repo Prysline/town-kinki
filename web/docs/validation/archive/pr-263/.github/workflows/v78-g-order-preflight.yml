@@ -1,0 +1,15 @@
+name: V78 G order isolated merge-tree preflight (validation only)
+on:
+  push:
+    branches: ['validation/v78-g-order-preflight-20261203']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: bash web/scripts/v78-g-order-preflight.sh

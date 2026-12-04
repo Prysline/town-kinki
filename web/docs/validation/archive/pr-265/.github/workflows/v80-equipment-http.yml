@@ -1,0 +1,31 @@
+name: V80 equipment cumulative HTTP differential (validation only)
+on:
+  push:
+    branches: ['validation/v80-equipment-http-cumulative-20261203']
+permissions:
+  contents: read
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v80-before" c0e6539d3585ae61f30f41712142d8aa6fb8ba43
+          git worktree add --detach "$RUNNER_TEMP/v80-after" 011bbc77af63cd41170f0033d04cc76502fa73e4
+          test "$(git -C "$RUNNER_TEMP/v80-before" rev-parse HEAD^{tree})" = "63daea34dcf68046c762994b6e95ac26fe680979"
+          test "$(git -C "$RUNNER_TEMP/v80-after" rev-parse HEAD^{tree})" = "f1878e056cc93171ac1db3a86aea4a7e3a8b9262"
+          git -C "$RUNNER_TEMP/v80-before" rev-parse HEAD HEAD^{tree}
+          git -C "$RUNNER_TEMP/v80-after" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          mkdir "$RUNNER_TEMP/v80-oracle"
+          git show 8e80f1e5eac9703986f9df49b2fdca84ff610f66:web/scripts/v28-equipment-diff.mjs > "$RUNNER_TEMP/v80-oracle/v28-equipment-diff.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v80-oracle/v28-equipment-diff.mjs")" = "06fb0e3a9ad1d11613ffe93a7db73579831b38a7"
+          git show 8e80f1e5eac9703986f9df49b2fdca84ff610f66:web/scripts/v28-equipment-scenario.mjs > "$RUNNER_TEMP/v80-oracle/v28-equipment-scenario.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v80-oracle/v28-equipment-scenario.mjs")" = "16b1c920008bb7c8babe9b190b2177835475993b"
+          node "$RUNNER_TEMP/v80-oracle/v28-equipment-diff.mjs" "$RUNNER_TEMP/v80-before" "$RUNNER_TEMP/v80-after"

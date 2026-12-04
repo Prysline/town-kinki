@@ -1,0 +1,45 @@
+name: V70 strict road fix on A plus merged M (validation only)
+on:
+  push:
+    branches: ['validation/v70-road-strict-a-m-20261203']
+permissions:
+  contents: read
+jobs:
+  original-road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v70-a" 4cbd29dd98a31c4710cef92a2852ebc1ce5ab0ce
+          test "$(git -C "$RUNNER_TEMP/v70-a" rev-parse HEAD^{tree})" = "aa079871c32869beb949971b246faa8283421cb5"
+          git -C "$RUNNER_TEMP/v70-a" rev-parse HEAD HEAD^{tree}
+          git show 26478d3f9bf5a71cccfc50ca54579e752910a860:web/scripts/v51-road-original-branches.mjs > "$RUNNER_TEMP/v51-road-original-branches.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v51-road-original-branches.mjs")" = "ea264d8a3d4f8d31e72993e173293ea5d761a861"
+          cp "$RUNNER_TEMP/v51-road-original-branches.mjs" "$RUNNER_TEMP/v70-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v70-a/web/scripts/v51-road-original-branches.mjs"
+  chrome-road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v70-a" 4cbd29dd98a31c4710cef92a2852ebc1ce5ab0ce
+          test "$(git -C "$RUNNER_TEMP/v70-a" rev-parse HEAD^{tree})" = "aa079871c32869beb949971b246faa8283421cb5"
+          git -C "$RUNNER_TEMP/v70-a" rev-parse HEAD HEAD^{tree}
+          git show 26478d3f9bf5a71cccfc50ca54579e752910a860:web/scripts/v47-v49-m-scenario.mjs > "$RUNNER_TEMP/v47-v49-m-scenario.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v47-v49-m-scenario.mjs")" = "791dc658687af422c54172ec4ac64a0257121786"
+          cp "$RUNNER_TEMP/v47-v49-m-scenario.mjs" "$RUNNER_TEMP/v70-a/web/scripts/"
+          V_KIND=road TZ=UTC node --test "$RUNNER_TEMP/v70-a/web/scripts/v47-v49-m-scenario.mjs" > "$RUNNER_TEMP/v70-chrome.log" 2>&1 || { grep -v 'V_DIFF ' "$RUNNER_TEMP/v70-chrome.log"; exit 1; }
+          grep -v 'V_DIFF ' "$RUNNER_TEMP/v70-chrome.log"
+          test "$(grep -c '# V_DIFF ' "$RUNNER_TEMP/v70-chrome.log")" = 6
