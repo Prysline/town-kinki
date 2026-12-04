@@ -1,0 +1,53 @@
+name: V106 exact original browser repeat (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v106-browser-repeat-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal-180
+            sha: f2950545f19a965883fed5a8e78fc4132e241ed0
+            tree: f956cdf0a693dbeac7fe6ed4ea9abb414a4e784e
+            blob: 02e0aede7b570f8c6ed3835637487b29fc272428
+          - subject: M-221
+            sha: 8ddde0124b460222605cc1f68b213554cdc88e15
+            tree: c0bb162446fdd1e65cccee862b370ea7892cb02e
+            blob: 0e2f983fe6467f9308eadd123669d68dcaf953cc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          BLOB: ${{ matrix.blob }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          DIR="$RUNNER_TEMP/v106-browser"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          cd "$DIR/web"
+          test "$(git hash-object tests/browser-viewport-smoke.test.mjs)" = "$BLOB"
+          git hash-object tests/browser-viewport-smoke.test.mjs
+          rc=0
+          for i in 1 2 3; do
+            echo "V106_SMOKE_ATTEMPT $i original entire browser file human=false"
+            node --test tests/browser-viewport-smoke.test.mjs || rc=1
+          done
+          exit "$rc"
