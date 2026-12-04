@@ -13,7 +13,8 @@ import {createJobsRoutes} from "./routes/jobs.mjs";
 import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability } from "./training.mjs";
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
-import { trainDestinations, travelByTrain } from "./transport.mjs";
+import { trainDestinations } from "./transport.mjs";
+import {createStationRoutes} from "./routes/station.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
 import { parseLegacyMeals, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
@@ -1159,19 +1160,7 @@ async function handle(req, res) {
       return sendJson(res, 200, snapshot(user));
     }
 
-    if (path === "/api/move") {
-      if(roadOverview(db,user.id,roadSource,gameNow()).pending)
-        throw new HttpError(400,"公路旅程尚未抵達，不可同時搭乘電車");
-      let journey;
-      try {
-        // mutateCharacter 開啟 BEGIN IMMEDIATE；從伺服器存檔中的 townId
-        // 計算原版票價、檢查現金並同筆更新所在地與餘額。
-        journey=mutateCharacter(user.id,old=>travelByTrain(old,data.townId));
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),travelResult:{
-        fromTownId:journey.fromTownId,toTownId:journey.toTownId,fare:journey.fare
-      }});
-    }
+    if (path === "/api/move") return handleStationMove(res,user,data);
     throw new HttpError(404, "找不到指定的功能");
   } catch (error) {
     if (error?.code?.startsWith("ERR_SQLITE") || /UNIQUE constraint failed/.test(error?.message || "")) {
@@ -1193,6 +1182,7 @@ const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog,GAME
 const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
+const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
