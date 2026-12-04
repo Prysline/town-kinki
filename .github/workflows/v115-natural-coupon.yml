@@ -1,0 +1,37 @@
+name: V115 natural coupon RNG (isolated)
+on:
+  push:
+    branches: ['validation/v115-natural-coupon-20261205']
+permissions:
+  contents: read
+jobs:
+  natural-coupon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal natural RNG coupon sample
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=4804e5dbfefda59c1b5918906d9708ffa2d7b5a1
+          TREE=74ff7173e126bec0708c6c822fb7b7d9003c1412
+          DIR="$RUNNER_TEMP/v115-natural-coupon"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/scripts/v57-road-natural-rng.mjs)" = 0fe8dcec8455b1cdd202a5d7d06467501e84c9f9
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/events.mjs)" = 3c7e4ea023f6bb12d5085d8a16d6d08849988594
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/event-effects.mjs)" = 303f420707595033d14626b348a2c010fbe13b99
+          test "$(git -C "$DIR" rev-parse HEAD:web/scripts/v66-event-coupon-chain.mjs)" = 8519fd27d6d16bc386ce1a738a34093c4a2a1692
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-natural-coupon.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-natural-coupon.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-natural-coupon.mjs
+          node --test scripts/v115-natural-coupon.mjs
