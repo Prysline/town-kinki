@@ -1,0 +1,47 @@
+name: V105 dual eligible vehicle original scan (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v105-dual-eligible-vehicle-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [V-independent-dual-eligible, A-authored-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v105-dual-car"
+          git worktree add --detach "$DIR" 802e8c3f099512751793fe76824f877a81d2e805
+          test "$(git -C "$DIR" rev-parse HEAD)" = 802e8c3f099512751793fe76824f877a81d2e805
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 90de7aa51452d702e551a96fe8d461ead84701e8
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object town_maker.cgi)" = e2e01d76005de936b31ce35cd7230fa9793b08a8
+          test "$(git -C "$DIR" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+          test "$(git -C "$DIR" hash-object otakara.cgi)" = 7197bad444c9f5108bf85bc0a3e39a3e691a265d
+          test "$(git -C "$DIR" hash-object coupon.cgi)" = e8f0a1d21f8b75a52843039fbd21e64275ad997e
+          test "$(git -C "$DIR" hash-object web/src/road-travel.mjs)" = f6c6b073cac6de8002917005b79a281f770629e8
+          if [ "$KIND" = V-independent-dual-eligible ]; then
+            cp web/scripts/v105-dual-eligible.mjs "$DIR/web/tests/v105-dual-eligible.mjs"
+            cd "$DIR/web"
+            node --test tests/v105-dual-eligible.mjs
+          else
+            cd "$DIR/web"
+            echo "V105_A_AUTHORED original road tests; not V oracle"
+            node --test tests/road-travel.test.mjs
+          fi
