@@ -1,0 +1,37 @@
+name: V110 frozen equipment and gift writeback oracle (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v110-original-equipment-gift-20261204]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v110-original-equipment-gift"
+          git worktree add --detach "$DIR" a9a73511e90f6c256353ef668473fccdffba28ce
+          test "$(git -C "$DIR" rev-parse HEAD)" = a9a73511e90f6c256353ef668473fccdffba28ce
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 648aa3cfed7f25a21103214cf9fd30a05f6a4ee0
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object basic.cgi)" = 557446ddf45cbd903811ac2211961e27ee1a47b8
+          test "$(git -C "$DIR" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+          test "$(git -C "$DIR" hash-object web/src/legacy-mono-order.mjs)" = 008811aa568c93e830a9ee3b24e39d1ba8e09dfd
+          test "$(git -C "$DIR" hash-object hanbai.cgi)" = ddf6accddeed4185f17e02ea4e304c9198b4b8e8
+          test "$(git -C "$DIR" hash-object dat_dir/soubi.cgi)" = 1c345b745ebccbf82a41e141820fd3265d01afb3
+          git -C "$DIR" hash-object web/src/legacy-item-use.mjs web/src/gift-shop.mjs
+          cp web/scripts/v110-original-equipment-gift-scan.mjs "$DIR/web/tests/v110-original-equipment-gift-scan.mjs"
+          cd "$DIR/web"
+          node --check tests/v110-original-equipment-gift-scan.mjs
+          node --test tests/v110-original-equipment-gift-scan.mjs
