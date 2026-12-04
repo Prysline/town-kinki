@@ -1,0 +1,31 @@
+name: V111 historical solo clock HTTP 409 trace (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v111-solo-clock-409-trace-20261205]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          DIR="$RUNNER_TEMP/v111-clock"
+          git worktree add --detach "$DIR" 1e049d0c5ead4cb7fb59fff937344f4a4c8ab171
+          test "$(git -C "$DIR" rev-parse HEAD)" = 1e049d0c5ead4cb7fb59fff937344f4a4c8ab171
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = f28095cc5a3b8e9cb8cbb2f0eb2334269d1a9d97
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+          node web/scripts/v111-solo-clock-409-trace.mjs "$DIR/web/tests/server.test.mjs"
+          cd "$DIR/web"
+          node --check tests/server.test.mjs
+          npm test
