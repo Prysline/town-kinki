@@ -97,7 +97,7 @@ function originalAccident(dir,rows){
 const t0=Date.UTC(2026,11,1,4),day=86400000;
 const index=treasure.pools.special.findIndex(x=>x.name===name),bound=treasure.pools.special.length-1;
 assert.ok(index>=0&&index<bound);
-assert.match(original("event.pl"),/if \(\$event_rand == 30\)\s*\{\s*\$my_rand = int\(rand\(5\)\+1;\s*&coupon_get\(\$my_rand\);/);
+assert.match(original("event.pl"),/if \(\$event_rand == 30\)\s*\{\s*\$my_rand = int\(rand\(5\)\)\+1;\s*&coupon_get\(\$my_rand\);/);
 const rng=(srv,file,values)=>writeFileSync(join(srv.directory,file),JSON.stringify(values));
 const used=(srv,file)=>assert.deepEqual(JSON.parse(readFileSync(join(srv.directory,file),"utf8")),[]);
 const clock=(srv,t)=>writeFileSync(join(srv.directory,"v57-clock"),String(t));
