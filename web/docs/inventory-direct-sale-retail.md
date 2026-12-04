@@ -102,3 +102,8 @@
 
 - 寶箱既有 arcade_treasure_rounds.inventory_source_line 回執持久存在，新獎品原只看現有持有列 MAX。於原 BEGIN IMMEDIATE 中額外納入本人寶箱回執及使用歷史；原位續抽、獎池、費用、原始欄位、行序及舊回執不改。
 - 新受控測試以原版來源及真開箱、人工刪列（非公開清掃）、舊回執重送、新 itemId/sourceLine、本人及他人使用歷史 fixture、真他人開箱與故障回滾驗證；使用歷史 fixture 不等於真使用。仍未核全來源身份、未具回執刪除、合法 item、保存重啟及普通出售，未啟用清掃或現金交易。
+
+### A13.63.1 釣魚取得限定身份補件（新 CI 待核）
+
+- 既有 fishing_transactions.source_line 保存 cast/sell 輸入，buy 的 result_json.sourceLine、cast 的 result_json.catchSourceLine 分別保存取得的輸出。新列分配在原 BEGIN IMMEDIATE 內納入本人這三類歷史及使用歷史，不改已提交回執、既有續購原位、魚餌/漁獲原始欄位、價格、冷卻、RNG 或行序。
+- 受控真買餌、真釣獲、既有市場競價、人工刪列及重送分開檢驗；測試人工刪列不等於公開清掃、使用歷史為 fixture。新增失敗回滾庫存/現金/持有物/回執及本人隔離，不啟用普通出售；仍不宣稱跨來源全部身份已完整。

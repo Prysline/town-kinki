@@ -164,8 +164,17 @@ function readFields(row){
   return f;
 }
 function sourceLine(db,userId){
-  const n=db.prepare("SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items WHERE user_id=?")
-    .get(userId).n;
+  // A buy receipt records its output in JSON; cast/sell record their input in the column,
+  // and a successful cast records a separate output in JSON. None may identify a new row.
+  const n=db.prepare([
+    "SELECT COALESCE(MAX(source_line),0) AS n FROM (",
+    "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM fishing_transactions WHERE user_id=?",
+    "UNION ALL SELECT json_extract(result_json,'$.sourceLine') FROM fishing_transactions WHERE user_id=? AND action='buy'",
+    "UNION ALL SELECT json_extract(result_json,'$.catchSourceLine') FROM fishing_transactions WHERE user_id=? AND action='cast'",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId,userId,userId).n;
   const next=Math.max(FISH_LINE_START,n+1);
   if(!Number.isSafeInteger(next))throw new Error("漁獲流水號超出安全整數範圍");
   return next;
