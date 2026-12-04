@@ -107,3 +107,8 @@
 
 - 既有 fishing_transactions.source_line 保存 cast/sell 輸入，buy 的 result_json.sourceLine、cast 的 result_json.catchSourceLine 分別保存取得的輸出。新列分配在原 BEGIN IMMEDIATE 內納入本人這三類歷史及使用歷史，不改已提交回執、既有續購原位、魚餌/漁獲原始欄位、價格、冷卻、RNG 或行序。
 - 受控真買餌、真釣獲、既有市場競價、人工刪列及重送分開檢驗；測試人工刪列不等於公開清掃、使用歷史為 fixture。新增失敗回滾庫存/現金/持有物/回執及本人隔離，不啟用普通出售；仍不宣稱跨來源全部身份已完整。
+
+### A13.64 回收店限定身份補件（新 CI 待核）
+
+- 回收店既有 sell 真正刪除原持有列，recycle_transactions.source_line 及 recycle_listings.seller_user_id/source_line 保留本人歷史；新買入仍在原 BEGIN IMMEDIATE 中分配，額外納入本人上述歷史及使用歷史，不改 30 分鐘/日制/回收上限/共用貨架或原價，不改舊回執或原版行序。
+- 新受控回歸以原始商品 fixture、真回收出售→買入→本人再出售→再買入的合法刪列驗證身份，不用人工刪除該買入列；核舊買賣重送、他人高行號貨架及使用歷史隔離、故障回滾。使用歷史為 fixture，非真 item use。仍非全來源身份或普通出售完成，不開放普通清掃/金錢。
