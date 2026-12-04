@@ -211,3 +211,76 @@ test("ordinary renewal original Perl precheck day old sets vs count resulting se
     if(ok)assert.equal(ordinaryReplenishedDurability(remaining,added,quantity,unit),next);
   }
 });
+
+// This is a frozen ordering/cleanup fragment, not the full HTML item action.
+// Run the original category conversion and sort, then the original write-loop
+// eligibility guard, encoder, and equipment prefix. The fixture uses a positive
+// interval so the omitted display-only formatting is immaterial to these rows.
+test("original item view persists category and received-gift durability ordering with equipment prefix",()=>{
+  const itemStart=basic.indexOf("sub item {");
+  const orderStart=basic.indexOf("$i = 0;\n\t@aitem_giftsyo = ();",itemStart);
+  const orderEndMarker="@alldata = (@itemgift,@itemsonota);";
+  const orderEnd=basic.indexOf(orderEndMarker,orderStart)+orderEndMarker.length;
+  const writeLoop=basic.indexOf("foreach (@alldata) {",basic.indexOf("@shiyozumi_hin = ();",orderEnd));
+  const guardStart=basic.indexOf('if ($syo_taikyuu_tani eq "日"){',writeLoop);
+  const guardEnd=basic.indexOf('if ($syo_syubetu ne "ギフト"){',guardStart);
+  const prefixStart=basic.indexOf("foreach(@soubihin){",guardEnd);
+  const prefixEnd=basic.indexOf("}",prefixStart)+1;
+  assert.ok(itemStart>=0&&orderStart>itemStart&&orderEnd>orderStart&&writeLoop>orderEnd&&guardStart>writeLoop&&guardEnd>guardStart&&prefixStart>guardEnd&&prefixEnd>prefixStart);
+  const decoder=lib.match(/^sub syouhin_sprit\s*\{[\s\S]*?^\}/m)?.[0];
+  const encoder=lib.match(/^sub syouhin_temp\s*\{[\s\S]*?^\}/m)?.[0];
+  assert.ok(decoder&&encoder);
+  const now=1000000;
+  const row=(category,name,dur,price,patch={})=>{
+    const f=Array(33).fill("0");
+    f[0]=category;f[1]=name;f[9]="無";f[21]=String(dur);f[22]="回";
+    f[23]="1";f[26]="0";f[30]="999000";f[31]=String(price);
+    for(const [i,v] of Object.entries(patch))f[Number(i)]=String(v);
+    return f;
+  };
+  const book=row("書籍","book",4,70);
+  const first=row("日用品","same",3,111);
+  const second=row("日用品","same",3,222);
+  const bigGift=row("ギフト商品","gift",5,0);
+  const smallGift=row("ギフト商品","gift",1,0);
+  const food=row("ギフト商品","meal",2,0,{9:"食料品"});
+  const expired=row("日用品","expired",1,10,{22:"日",30:now-86400});
+  const exhausted=row("日用品","exhausted",0,10);
+  const cooling=row("日用品","cooling",0,10,{26:now-30});
+  const equip1=["武器","weapon","1","2","3","4","5"];
+  const equip2=["防具","armor","1","2","3","4","5"];
+  const rows=[book,first,bigGift,equip1,food,expired,second,smallGift,equip2,exhausted,cooling];
+  const p=decoder+"\n"+encoder+'\n@myitem_hairetu=@ARGV; $now_time=0+$ENV{"ORACLE_NOW"}; '+
+    basic.slice(orderStart,orderEnd)+'\n @new_myitem_hairetu=(); foreach (@alldata) { &syouhin_sprit($_); '+
+    basic.slice(guardStart,guardEnd)+' &syouhin_temp; push @new_myitem_hairetu,$syo_temp; } '+
+    basic.slice(prefixStart,prefixEnd)+' print @new_myitem_hairetu;';
+  const actual=execFileSync("perl",["-e",p,...rows.map(f=>f.join("<>")+"<>\n")],{encoding:"utf8",env:{...process.env,ORACLE_NOW:String(now)}}).trimEnd().split("\n").map(line=>{
+    assert.ok(line.endsWith("<>"));
+    return line.slice(0,-2).split("<>");
+  });
+  const foodAfter=[...food];foodAfter[0]="食料品";
+  assert.deepEqual(actual,[equip2,equip1,smallGift,bigGift,first,second,cooling,book,foodAfter]);
+  // Within ordinary identical name/category, the view sort preserves prior order;
+  // it does not sort by f31, acquisition date, or a Web source namespace.
+  assert.deepEqual(actual.filter(f=>f[1]==="same").map(f=>f[31]),["111","222"]);
+  assert.ok(basic.slice(prefixEnd,basic.indexOf("sub item_do {",prefixEnd)).includes("print OUT @new_myitem_hairetu;"));
+});
+
+test("original item_do equipment predicate depends on aitm_hiretu variable, not decoded current category",()=>{
+  const itemDo=basic.indexOf("sub item_do {");
+  const begin=basic.indexOf('if($aitm_hiretu eq "武器"',itemDo);
+  const end=basic.indexOf("}",begin)+1;
+  assert.ok(itemDo>=0&&begin>itemDo&&end>begin);
+  const block=basic.slice(begin,end);
+  const decoder=lib.match(/^sub syouhin_sprit\s*\{[\s\S]*?^\}/m)?.[0];
+  assert.ok(decoder&&!decoder.includes("$aitm_hiretu")&&block.includes("push @soubihin,$_"));
+  const weapon=["武器","weapon",1,2,3,4,5].join("<>")+"<>\n";
+  const normal=Array(33).fill("0");normal[0]="日用品";normal[1]="ordinary";
+  const row=normal.join("<>")+"<>\n";
+  for(const [seed,expected] of [["",[]],["武器",[weapon,row]]]){
+    const p=decoder+'\n$aitm_hiretu=shift @ARGV; foreach (@ARGV) { &syouhin_sprit($_); '+block+' } print @soubihin;';
+    assert.equal(execFileSync("perl",["-e",p,seed,weapon,row],{encoding:"utf8"}),expected.join(""));
+  }
+  // This pins the variable dependency only, not a claim that a stale value is
+  // reachable in the complete CGI request or should be reproduced as a Web bug.
+});
