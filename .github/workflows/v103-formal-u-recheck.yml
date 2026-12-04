@@ -1,0 +1,128 @@
+name: V103 formal and U exact recheck (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v103-formal-u-recheck-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal-231-v03
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: v03
+          - subject: formal-231-v48
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: v48
+          - subject: formal-231-v51-original
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: v51
+          - subject: formal-231-v56-original
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: v56
+          - subject: formal-231-time-V
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: v-time
+          - subject: U1b.6-time-V
+            sha: 3a94b507ce0ebaa8f731f11cda3a0adca15ea7b1
+            tree: f2f508cde98cad51a0429e2732d8edac4b9ee618
+            kind: v-time
+          - subject: U1b.6-U-authored-original
+            sha: 3a94b507ce0ebaa8f731f11cda3a0adca15ea7b1
+            tree: f2f508cde98cad51a0429e2732d8edac4b9ee618
+            kind: u-time
+          - subject: 282-red-pin-browser-repeat
+            sha: 047fec8c4f2e8cc7f16fd102e88200fd7b0be93c
+            tree: ea038ed38d13dd69e4e9d1492b77eaa0297dc377
+            kind: smoke
+          - subject: formal-231-browser-repeat
+            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
+            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+            kind: smoke
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          DIR="$RUNNER_TEMP/v103-target"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          echo "V103_EXACT kind=$KIND target=$TARGET tree=$TREE human=false"
+          case "$KIND" in
+            v03)
+              SOURCE=web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs
+              BLOB=e2b88b808db23362a654a9867037e73f26bbb6c7
+              DEST="$DIR/web/tests/v103-v03-original.test.mjs"
+              test "$(git hash-object "$SOURCE")" = "$BLOB"
+              test ! -e "$DEST"
+              cp "$SOURCE" "$DEST"
+              test "$(git hash-object "$DEST")" = "$BLOB"
+              echo "V103_ORIGINAL kind=$KIND blob=$BLOB"
+              node --test "$DEST"
+              ;;
+            v48|v51|v56)
+              test "$(git -C "$DIR" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+              test "$(git -C "$DIR" hash-object town_maker.cgi)" = e2e01d76005de936b31ce35cd7230fa9793b08a8
+              case "$KIND" in
+                v48) FILE=v47-v49-m-scenario.mjs; BLOB=791dc658687af422c54172ec4ac64a0257121786 ;;
+                v51) FILE=v51-road-original-branches.mjs; BLOB=ea264d8a3d4f8d31e72993e173293ea5d761a861 ;;
+                v56) FILE=v56-road-remaining-branches.mjs; BLOB=9478a80c6853570e20aa84853a003fa46c10ae77 ;;
+              esac
+              DEST="$DIR/web/scripts/$FILE"
+              mkdir -p "$(dirname "$DEST")"
+              git show 83cfce3b16dae442a8b6b64062034b15bc2210a5:"web/scripts/$FILE" > "$DEST"
+              test "$(git hash-object "$DEST")" = "$BLOB"
+              echo "V103_ORIGINAL kind=$KIND blob=$BLOB"
+              if [ "$KIND" = v48 ]; then V_KIND=road node --test "$DEST"; else node --test "$DEST"; fi
+              ;;
+            v-time)
+              test "$(git -C "$DIR" hash-object top.pl)" = 2a58e42082cd47fa7df44a58bea2a9b13f0b7606
+              DEST="$DIR/web/tests/v100-time-oracle.mjs"
+              git show 040de559b02d94c1603d93665952bf440d31ba32:web/scripts/v100-time-oracle.mjs > "$DEST"
+              test "$(git hash-object "$DEST")" = 74de8a59acc3ab309bdbe458e551ef273979e2a7
+              echo "V103_INDEPENDENT_V_ORACLE controlledServerClock=true"
+              cd "$DIR/web"
+              node --test tests/v100-time-oracle.mjs
+              ;;
+            u-time)
+              cd "$DIR/web"
+              test "$(git hash-object tests/u1-time-theme-browser.test.mjs)" = a2036c88dca94554796d2f47eecee94110724ad7
+              echo "V103_U_AUTHORED independent execution only"
+              node --test tests/u1-time-theme-browser.test.mjs
+              ;;
+            smoke)
+              cd "$DIR/web"
+              git hash-object tests/browser-viewport-smoke.test.mjs
+              rc=0
+              for i in 1 2 3; do
+                echo "V103_SMOKE_ATTEMPT $i original entire browser file"
+                node --test tests/browser-viewport-smoke.test.mjs || rc=1
+              done
+              exit "$rc"
+              ;;
+            *) exit 1 ;;
+          esac
