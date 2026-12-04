@@ -1,0 +1,45 @@
+name: V103 independent renewal source matrix (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v103-renewal-independent-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [independent-source, A-authored-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v103-renewal"
+          git worktree add --detach "$DIR" 2396b4588ccf925f101f57e7a3ade82bfc218685
+          test "$(git -C "$DIR" rev-parse HEAD)" = 2396b4588ccf925f101f57e7a3ade82bfc218685
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 345ecb0277584d153819b7e756392663602b9b31
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object command.pl)" = 56ab47085701368c2812f8a676a7fe3910406570
+          test "$(git -C "$DIR" hash-object web/src/purchase-replenishment.mjs)" = 49a0fec1288c717c9aae2d8499d000d0e9a3d2e9
+          if [ "$KIND" = independent-source ]; then
+            cp web/scripts/v103-renewal-oracle.mjs "$DIR/web/tests/v103-renewal-oracle.mjs"
+            cd "$DIR/web"
+            node --test tests/v103-renewal-oracle.mjs
+          else
+            cd "$DIR/web"
+            test "$(git hash-object tests/inventory-direct-sale-source.test.mjs)" = 804f805f30554f0cafd2e223dc151cc6b681690f
+            echo "V103_A_AUTHORED original candidate tests, not independent V oracle"
+            node --test tests/inventory-direct-sale-source.test.mjs tests/inventory-direct-sale-retail.test.mjs tests/player-store.test.mjs tests/recycle.test.mjs
+          fi
