@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { DAY_MS, initInventoryTables, insuranceCoverage } from "./inventory.mjs";
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
+import { initLegacyMonoOrder } from "./legacy-mono-order.mjs";
 
 export const LEGACY_ITEM_FIELDS=Object.freeze([
   "category","name","kokugo","suugaku","rika","syakai","eigo","ongaku",
@@ -112,6 +113,7 @@ export function initLegacyInventoryTables(db) {
     "UNIQUE(user_id,source_line));",
     "CREATE INDEX IF NOT EXISTS legacy_inventory_items_user_idx ON legacy_inventory_items(user_id,id);"
   ].join("\n"));
+  initLegacyMonoOrder(db);
 }
 export function importLegacyInventory(db,parsed,{originalId,sourceFile,now=Date.now()}={}){
   validId(originalId);
@@ -152,10 +154,18 @@ export function importLegacyInventory(db,parsed,{originalId,sourceFile,now=Date.
       "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
       "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
     ].join(" "));
+    // Only a fresh, isolated import with monotonically increasing original
+    // file lines proves its order. Mixed imports have no cross-origin evidence.
+    const isolated=!db.prepare("SELECT 1 FROM legacy_inventory_items WHERE user_id=? LIMIT 1").get(userId);
+    const sourceOrdered=parsed.records.every((item,i)=>Number.isSafeInteger(item.sourceLine)&&
+      item.sourceLine>0&&(i===0||item.sourceLine>parsed.records[i-1].sourceLine));
+    const order=isolated&&sourceOrdered?
+      db.prepare("INSERT INTO legacy_mono_order(item_id,position) VALUES(?,?)"):null;
     for(const item of parsed.records){
-      stmt.run(userId,originalId,item.sourceLine,item.category,item.name,item.effect,
+      const inserted=stmt.run(userId,originalId,item.sourceLine,item.category,item.name,item.effect,
         item.durability,item.durabilityUnit,item.purchasedAt,item.lastUsedAt,
         JSON.stringify(item.rawFields));
+      if(order)order.run(inserted.lastInsertRowid,item.sourceLine);
     }
     if(insurance) {
       db.prepare([

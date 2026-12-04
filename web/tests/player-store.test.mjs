@@ -15,6 +15,7 @@ import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,buyPlayerStore
 
 import {listPurchasedDirectSaleProjections,projectRetailDirectSale,projectPurchasedDirectSale,resolvePurchasedDirectSaleCandidate} from "../src/inventory-direct-sale-retail.mjs";
 import {heldInventoryRows} from "../src/inventory-life.mjs";
+import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 
 const originalHouse=decodeLegacyText(readFileSync(new URL("../../original_house.cgi",import.meta.url)));
@@ -275,6 +276,9 @@ test("ordered ordinary sale candidate cannot skip earlier held rows or substitut
     assert.equal(a.source_line,retail.sourceLine);
     assert.equal(b.source_line,player.sourceLine);
     assert.ok(a.id>b.id,"source line namespaces are not purchase chronology");
+    // Actual player-store then retail append, independent of source namespaces.
+    assert.deepEqual(readLegacyMonoOrder(db,2),[b.id,a.id]);
+    assert.deepEqual(readLegacyMonoOrder(db,3),[]);
     const pick=(at,row=b,rows=heldInventoryRows(db,2,at))=>
       resolvePurchasedDirectSaleCandidate({rows,userId:2,name:row.original_name,
         category:row.category,now:at,itemId:row.id,sourceLine:row.source_line});
@@ -295,6 +299,7 @@ test("ordered ordinary sale candidate cannot skip earlier held rows or substitut
     const raw=JSON.parse(a.raw_fields_json);
     db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(2,'legacy',1,?,?,?,?,?,?,?,?)")
       .run(a.category,a.original_name,a.effect,a.durability,a.durability_unit,a.purchased_at,a.last_used_at,JSON.stringify(raw));
+    assert.equal(readLegacyMonoOrder(db,2),null,"unproven legacy row must block order authority");
     const blocked=pick(usedAt);
     assert.equal(blocked.status,"blocked-row");
     assert.equal(blocked.selected.sourceLine,1);

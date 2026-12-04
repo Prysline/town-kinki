@@ -11,6 +11,8 @@ import { decodeLegacyText } from "../src/engine.mjs";
 import { LEGACY_ITEM_FIELDS, parseLegacyInventory, importLegacyInventory,
   listLegacyInventoryItems, initLegacyInventoryTables } from "../src/legacy-inventory.mjs";
 
+import { readLegacyMonoOrder } from "../src/legacy-mono-order.mjs";
+
 const here=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const original=resolve(here,"..");
 const ORIGINAL_NOW=1700000000000;
@@ -97,6 +99,8 @@ test("合法已匯入角色 ID 才能收回原始物品，全部 33 欄存入唯
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,50000);
     const archive=db.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE user_id=1 ORDER BY source_line").all();
     assert.equal(archive.length,2);
+    assert.deepEqual(readLegacyMonoOrder(db,1),db.prepare("SELECT id FROM legacy_inventory_items WHERE user_id=1 ORDER BY source_line").all().map(x=>x.id));
+    assert.deepEqual(readLegacyMonoOrder(db,2),[]);
     assert.deepEqual(JSON.parse(archive[0].raw_fields_json),parsed.records[0].rawFields);
     assert.deepEqual(JSON.parse(archive[1].raw_fields_json),parsed.records[1].rawFields);
     assert.equal(listLegacyInventoryItems(db,1,50,null,ORIGINAL_NOW).length,2);
@@ -208,4 +212,61 @@ test("CLI 阻擋 member 數字資料夾與 --id 不符，以免指向其他角�
     assert.match(processResult.stderr,/與 --id 不符/);
     assert.equal(readdirSync(dir).sort().join(","),"member");
   } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("persistent mono order: migration keeps old rows unknown, append is owner-scoped and transactional, restart preserves order",()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-mono-order-"));
+  const filename=join(workspace,"order.sqlite");
+  let db=dbFixture(filename);
+  try{
+    initLegacyInventoryTables(db);
+    // Reproduce the pre-order schema: no order table or triggers existed.
+    db.exec("DROP TRIGGER legacy_mono_order_append; DROP TRIGGER legacy_mono_order_remove; DROP TABLE legacy_mono_order;");
+    const insert=(owner,line)=>db.prepare(`INSERT INTO legacy_inventory_items
+      (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+      VALUES(?,'__web_retail__',?,'日用品','test','無',1,'回',?,0,'[]')`).run(owner,line,nowSecs).lastInsertRowid;
+    const historical=insert(1,900);
+    initLegacyInventoryTables(db);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+    insert(1,1);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_mono_order").get().n,0);
+    const first=insert(2,9000);
+    const second=insert(2,2);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[first,second]);
+    db.exec("BEGIN IMMEDIATE");
+    const rolled=insert(2,3);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[first,second,rolled]);
+    db.exec("ROLLBACK");
+    assert.deepEqual(readLegacyMonoOrder(db,2),[first,second]);
+    db.prepare("UPDATE legacy_inventory_items SET durability=2 WHERE id=?").run(first);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[first,second]);
+    db.close();db=new DatabaseSync(filename);
+    db.exec("PRAGMA foreign_keys=ON");
+    initLegacyInventoryTables(db);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[first,second]);
+    db.prepare("DELETE FROM legacy_inventory_items WHERE id=?").run(first);
+    const third=insert(2,1);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[second,third]);
+    assert.equal(db.prepare("SELECT 1 FROM legacy_mono_order WHERE item_id=?").get(first),undefined);
+    assert.equal(db.prepare("SELECT 1 FROM legacy_mono_order WHERE item_id=?").get(historical),undefined);
+  }finally{db.close();rmSync(workspace,{recursive:true,force:true});}
+});
+
+test("mixed original import and Web holdings retain source archive without inventing cross-origin order",()=>{
+  const db=dbFixture();
+  try{
+    initLegacyInventoryTables(db);
+    db.prepare(`INSERT INTO legacy_inventory_items
+      (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+      VALUES(1,'__web_retail__',900,'日用品','test','無',1,'回',?,0,'[]')`).run(nowSecs);
+    const known=readLegacyMonoOrder(db,1);
+    assert.equal(known.length,1);
+    importLegacyInventory(db,parseLegacyInventory(record(),{now:ORIGINAL_NOW}),opts);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,3);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_mono_order").get().n,1);
+  }finally{db.close();}
 });
