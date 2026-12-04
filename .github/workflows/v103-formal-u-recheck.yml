@@ -1,4 +1,4 @@
-name: V113 formal post-U merge exact recheck (DO NOT MERGE)
+name: V114 M218 candidate V48 exact recheck (DO NOT MERGE)
 on:
   push:
     branches: [validation/v103-formal-u-recheck-20261204]
@@ -13,26 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - subject: formal-post280-v03-original
-            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
-            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
-            kind: v03
-          - subject: formal-post280-v48-original
-            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
-            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
+          - subject: candidate-m218-v48-original
+            sha: 9932eed7b06bb5f7564fcfa7ee674165e191cfc1
+            tree: 3a2f245bb706e97ab3a97bc45b5688d086b42968
             kind: v48
-          - subject: formal-post280-v51-original
-            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
-            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
-            kind: v51
-          - subject: formal-post280-v56-original
-            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
-            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
-            kind: v56
-          - subject: formal-post280-v-time-original
-            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
-            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
-            kind: v-time
     steps:
       - uses: actions/checkout@v4
         with:
