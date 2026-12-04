@@ -141,3 +141,32 @@ test("ordinary day renewal uses original total-added modulo, retains row and f31
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,balance-second.paid);
   }finally{db.close();}
 });
+
+test("ordinary retail day renewal checks original old sets, not a post-purchase cap",()=>{
+  const db=setup();try{
+    const item=catalog.find(x=>x.name==="無駄知識を覚える本");
+    assert.equal(item.durability,5);
+    const at=now+86400000,laterDay="2026-10-10";
+    ensureRetailDay(db,[item],day,()=>0);
+    const opts={shop:"depart1",sku:item.sku,quantity:4,now,day,hasBuilding:()=>true};
+    const a=buyRetailItem(db,1,[item],{...opts,requestId:"sale_day_cap_first"});
+    const old=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    assert.equal(old.durability,20);
+    ensureRetailDay(db,[item],laterDay,()=>0);
+    const nextOpts={...opts,quantity:2,now:at,day:laterDay,requestId:"sale_day_cap_next"};
+    const b=buyRetailItem(db,1,[item],nextOpts);
+    assert.equal(b.merged,true);assert.equal(b.sourceLine,a.sourceLine);
+    const actual=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    assert.equal(actual.id,old.id);assert.equal(actual.durability,34);
+    const expected=JSON.parse(old.raw_fields_json);
+    expected[21]="34";expected[30]=String(at/1000);expected[31]=String(Math.floor(b.paid/34));
+    assert.deepEqual(JSON.parse(actual.raw_fields_json),expected);
+    const money=db.prepare("SELECT money FROM characters WHERE user_id=1").get();
+    const stock=db.prepare("SELECT remaining FROM retail_stock WHERE shop='depart1' AND sku=?").get(item.sku);
+    assert.throws(()=>buyRetailItem(db,1,[item],{...nextOpts,quantity:1,requestId:"sale_day_cap_reject"}),/5 件持有上限/);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get(),actual);
+    assert.deepEqual(db.prepare("SELECT money FROM characters WHERE user_id=1").get(),money);
+    assert.deepEqual(db.prepare("SELECT remaining FROM retail_stock WHERE shop='depart1' AND sku=?").get(item.sku),stock);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM retail_purchases WHERE user_id=1").get().n,2);
+  }finally{db.close();}
+});

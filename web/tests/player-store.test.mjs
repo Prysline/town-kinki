@@ -331,3 +331,28 @@ test("ordinary player-store day renewal matches original modulo and net cashback
     assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,seller+b.paid);
   }finally{db.close();}
 });
+
+test("ordinary player-store day renewal may exceed five resulting sets but then rejects original precheck",()=>{
+  const db=fixture();try{
+    const book=catalog.find(x=>x.name==="無駄知識を覚える本");
+    assert.equal(book.durability,5);
+    db.prepare("UPDATE player_shops SET category='書籍' WHERE house_id=1").run();
+    seedStock(db,book,10);
+    const a=buyPlayerStore(db,2,params("store_day_cap_first",{sku:book.sku,quantity:4}));
+    const old=getItem(db);assert.equal(old.durability,20);
+    const at=now+86400000;
+    const opts=params("store_day_cap_next",{sku:book.sku,quantity:2,now:at});
+    const b=buyPlayerStore(db,2,opts);
+    const actual=getItem(db);assert.equal(actual.id,old.id);assert.equal(b.sourceLine,a.sourceLine);
+    assert.equal(actual.durability,34);assert.ok(b.cashback>0);
+    const expected=JSON.parse(old.raw_fields_json);
+    expected[21]="34";expected[30]=String(at/1000);expected[31]=String(Math.floor((b.paid-b.cashback)/34));
+    assert.deepEqual(JSON.parse(actual.raw_fields_json),expected);
+    const assets=()=>db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all();
+    const stock=()=>db.prepare("SELECT * FROM player_shop_stock WHERE house_id=1 AND sku=?").get(book.sku);
+    const before=assets(),beforeStock=stock();
+    assert.throws(()=>buyPlayerStore(db,2,{...opts,quantity:1,requestId:"store_day_cap_reject"}),/五份/);
+    assert.deepEqual(getItem(db),actual);assert.deepEqual(assets(),before);assert.deepEqual(stock(),beforeStock);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM player_shop_sales").get().n,2);
+  }finally{db.close();}
+});

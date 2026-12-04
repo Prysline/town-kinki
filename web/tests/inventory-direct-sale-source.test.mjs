@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
+import {ordinaryReplenishedDurability,ordinaryReplenishmentAllowed} from "../src/purchase-replenishment.mjs";
 import {DIRECT_SALE_WAIT_SECONDS,DIRECT_SALE_MAX,projectDirectSale,resolveDirectSaleSelection} from "../src/inventory-direct-sale-source.mjs";
 const basic=readFileSync(new URL("../../basic.cgi",import.meta.url),"utf8");
 const lib=readFileSync(new URL("../../town_lib.pl",import.meta.url),"utf8");
@@ -164,7 +165,8 @@ test("original replenishment round-trips 33 fields in mono.cgi order for day/cou
     {unit:"日",old:9,at:now-2*86400,added:8,quantity:2,rebate:0,next:19,price:52},
     // Same durability as the actual five-day book bought twice by each Web route.
     {unit:"日",old:10,at:now-2*86400,added:10,quantity:2,rebate:0,next:23,price:43},
-    {unit:"日",old:10,at:now-2*86400,added:10,quantity:2,rebate:100,next:23,price:39}
+    {unit:"日",old:10,at:now-2*86400,added:10,quantity:2,rebate:100,next:23,price:39},
+    {unit:"日",old:20,at:now-86400,added:10,quantity:2,rebate:0,next:34,price:29}
   ];
   for(const c of cases){
     const held=row("續購",c.unit,c.old,c.at,120);
@@ -185,5 +187,27 @@ test("original replenishment round-trips 33 fields in mono.cgi order for day/cou
     if(c.unit==="日")expected[30]=String(now);
     assert.deepEqual(actual,[first,expected,last],JSON.stringify(c));
     assert.ok(actual.every(f=>f.length===33));
+  }
+});
+
+test("ordinary renewal original Perl precheck day old sets vs count resulting sets",()=>{
+  const command=readFileSync(new URL("../../command.pl",import.meta.url),"utf8");
+  const start=command.indexOf('if ($syo_taikyuu_tani eq "日"){',command.indexOf("$motteru_flag =0;",command.indexOf("sub buy_syouhin {")));
+  const end=command.indexOf("if($syo_taikyuu > 0){",start);
+  assert.ok(start>=0&&end>start);
+  const block=command.slice(start,end);
+  assert.ok(block.includes("$item_kosuuseigen <= $nokoriset")&&block.includes("$item_kosuuseigen < $motikosuu"));
+  const now=1000000;
+  for(const [unit,remaining,added,quantity,ok,next] of [
+    ["日",19,10,2,true,34],["日",20,10,2,true,30],["日",24,10,2,false,null],
+    ["日",25,5,1,false,null],["日",34,5,1,false,null],
+    ["日",19,25,5,true,59],["回",15,10,2,true,25],["回",16,10,2,false,null]
+  ]){
+    const p='BEGIN { *CORE::GLOBAL::time=sub(){0+$ENV{"ORACLE_NOW"}}; } sub error { die "ORIGINAL_LIMIT"; } '+
+      '($syo_taikyuu_tani,$syo_taikyuu,$katta_taikyuu,$in{"kosuu"})=@ARGV; $syo_kounyuubi=time; $item_kosuuseigen=5; eval { '+block+' }; print $@ ? ($@ =~ /ORIGINAL_LIMIT/ ? "reject" : die $@) : "ok,$syo_taikyuu";';
+    const actual=execFileSync("perl",["-e",p,...[unit,remaining,added,quantity].map(String)],{encoding:"utf8",env:{...process.env,ORACLE_NOW:String(now)}});
+    assert.equal(actual,ok?"ok,"+next:"reject");
+    assert.equal(ordinaryReplenishmentAllowed(remaining,added,quantity,unit,5),ok);
+    if(ok)assert.equal(ordinaryReplenishedDurability(remaining,added,quantity,unit),next);
   }
 });

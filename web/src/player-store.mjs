@@ -5,7 +5,7 @@ import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
 import {getRoomSlots,roomCapacity} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
-import {ordinaryReplenishedDurability} from "./purchase-replenishment.mjs";
+import {ordinaryReplenishedDurability,ordinaryReplenishmentAllowed} from "./purchase-replenishment.mjs";
 
 export const PLAYER_STORE_ORIGIN="__web_store__";
 export const PLAYER_STORE_MAX_QUANTITY=5;
@@ -220,7 +220,9 @@ export function buyPlayerStore(db,userId,{
       if(matches.length){
         existing=matches.find(x=>
           Number.isSafeInteger(nextDurabilityFor(x))&&
-          nextDurabilityFor(x)<=perUnit*PLAYER_STORE_MAX_QUANTITY)??null;
+          (ordinaryReplenishment
+            ?ordinaryReplenishmentAllowed(x.remaining,durability,quantity,fields[22],PLAYER_STORE_MAX_QUANTITY)
+            :nextDurabilityFor(x)<=perUnit*PLAYER_STORE_MAX_QUANTITY))??null;
         if(!existing)throw new Error("相同商品已達五份持有上限");
       }
     }

@@ -7,7 +7,7 @@ import { recordBankEntry } from "./banking.mjs";
 import { initInventoryTables,insuranceCoverage,DAY_MS } from "./inventory.mjs";
 import { VENDING_SHOP,VENDING_SYMBOL,ensureVendingRotation } from "./vending.mjs";
 import { supportsLegacyItemUse } from "./legacy-item-use.mjs";
-import { ordinaryReplenishedDurability } from "./purchase-replenishment.mjs";
+import { ordinaryReplenishedDurability, ordinaryReplenishmentAllowed } from "./purchase-replenishment.mjs";
 
 export const RETAIL_SHOPS=Object.freeze({depart1:"デパ",depart2:"デパ2"});
 export const RETAIL_DAILY_LIMIT=110;
@@ -275,7 +275,9 @@ export function buyRetailItem(db,userId,catalog,{
       if(matches.length){
         // 兼容舊版 Web 同品多列：挑選尚可容納的一筆，不動歷史的其他列。
         existing=matches.find(x=>Number.isSafeInteger(nextDurabilityFor(x))&&
-          nextDurabilityFor(x)<=item.durability*RETAIL_MAX_QUANTITY)??null;
+          (ordinaryReplenishment
+            ?ordinaryReplenishmentAllowed(x.remainingNow,addedDurability,quantity,item.durabilityUnit,RETAIL_MAX_QUANTITY)
+            :nextDurabilityFor(x)<=item.durability*RETAIL_MAX_QUANTITY))??null;
         if(!existing)throw new Error("相同商品已達 5 件持有上限");
       }
     }

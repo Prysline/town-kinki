@@ -8,3 +8,15 @@ export function ordinaryReplenishedDurability(remaining,added,quantity,unit){
   const perUnit=added/quantity;
   return Math.floor(remaining/perUnit)*perUnit+added+remaining%added;
 }
+
+// command.pl L2060–2078: day items check the old number of sets, with the
+// same original total-added remainder; count items check the resulting sets.
+// The ordinary day rule can legitimately yield more than five sets.
+// Caller still validates quantity, stock, payment, and special-item authority.
+export function ordinaryReplenishmentAllowed(remaining,added,quantity,unit,limit){
+  const next=ordinaryReplenishedDurability(remaining,added,quantity,unit);
+  if(!Number.isSafeInteger(limit)||limit<=0||!Number.isSafeInteger(next))return false;
+  const perUnit=added/quantity;
+  if(unit==="日")return Math.floor(remaining/perUnit)+(remaining%added!==0?1:0)<limit;
+  return Math.ceil(next/perUnit)<=limit;
+}
