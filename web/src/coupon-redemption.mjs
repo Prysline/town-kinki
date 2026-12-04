@@ -107,9 +107,14 @@ export function redeemEventCoupon(db,userId,catalog,{
       "WHERE user_id=? AND quantity>=?"
     ].join(" ")).run(reward.requiredCoupons,userId,reward.requiredCoupons);
     if(changed.changes!==1)throw new Error("Web 事件優惠券點數不足");
-    const max=db.prepare(
-      "SELECT COALESCE(MAX(source_line),0) AS max_line FROM legacy_inventory_items WHERE user_id=?"
-    ).get(userId).max_line;
+    // A cleared award must not reuse a committed redemption's identity.
+    // These existing receipts are not inventory rows or the original mono order.
+    const max=db.prepare([
+      "SELECT COALESCE(MAX(source_line),0) AS max_line FROM (",
+      "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+      "UNION ALL SELECT source_line FROM coupon_redemptions WHERE user_id=?",
+      "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?)"
+    ].join(" ")).get(userId,userId,userId).max_line;
     const sourceLine=Math.max(PRIZE_START_LINE,max+1);
     if(!Number.isSafeInteger(sourceLine)||sourceLine<=0)
       throw new Error("獎品來源行號已超出安全範圍");

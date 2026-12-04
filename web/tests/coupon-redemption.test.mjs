@@ -268,3 +268,43 @@ test("原版三十種優惠券獎品無正額 f31；真兌換標價不等於普�
     assert.equal(getCouponBalance(db,2),0);
   }finally{db.close();}
 });
+
+test("普通持有物身份契約：已清空兌換獎品不重用本人歷史行號，舊回執保持且故障回滾",()=>{
+  const db=fixture({balance:4});
+  try{
+    const first=redeem(db,"coupon_identity_0001");
+    const firstItem=stored(db)[0];
+    const firstHistory={...db.prepare("SELECT * FROM coupon_redemptions WHERE user_id=1 AND request_id=?").get("coupon_identity_0001")};
+    // Controlled removal fixture only; not an exposed item cleanup operation.
+    assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=?").run(1,firstItem.id).changes,1);
+    assert.equal(stored(db).length,0);
+    const oldReplay=redeem(db,"coupon_identity_0001");
+    assert.deepEqual(oldReplay,{...first,replayed:true});
+    assert.equal(stored(db).length,0);
+    assert.equal(getCouponBalance(db,1),3);
+    // An unrelated actor's receipt must not raise this actor's identity floor.
+    db.prepare("INSERT INTO character_coupons(user_id,quantity) VALUES(2,1)").run();
+    const other=redeemEventCoupon(db,2,catalog,{sourceIndex:0,originalName:"福引券",requestId:"coupon_identity_other",now});
+    const otherHistory={...db.prepare("SELECT * FROM coupon_redemptions WHERE user_id=2").get()};
+    const otherItem={...db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2").get()};
+    assert.equal(other.sourceLine,first.sourceLine);
+    db.exec("CREATE TRIGGER block_identity_coupon BEFORE INSERT ON coupon_redemptions WHEN NEW.user_id=1 BEGIN SELECT RAISE(ABORT,'identity ledger blocked'); END;");
+    assert.throws(()=>redeem(db,"coupon_identity_0002"),/identity ledger blocked/);
+    assert.equal(stored(db).length,0);
+    assert.equal(getCouponBalance(db,1),3);
+    assert.equal(listCouponRedemptions(db,1).length,1);
+    db.exec("DROP TRIGGER block_identity_coupon");
+    const second=redeem(db,"coupon_identity_0002");
+    const secondItem=stored(db)[0];
+    assert.equal(second.sourceLine,first.sourceLine+1);
+    assert.notEqual(secondItem.id,firstItem.id);
+    assert.equal(secondItem.source_line,second.sourceLine);
+    assert.equal(second.replayed,false);
+    assert.equal(getCouponBalance(db,1),2);
+    assert.deepEqual(redeem(db,"coupon_identity_0001"),oldReplay);
+    assert.deepEqual({...db.prepare("SELECT * FROM coupon_redemptions WHERE user_id=1 AND request_id=?").get("coupon_identity_0001")},firstHistory);
+    assert.deepEqual({...db.prepare("SELECT * FROM coupon_redemptions WHERE user_id=2").get()},otherHistory);
+    assert.deepEqual({...db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2").get()},otherItem);
+    assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});
