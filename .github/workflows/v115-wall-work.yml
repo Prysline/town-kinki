@@ -1,0 +1,36 @@
+name: V115 real wall work (isolated)
+on:
+  push:
+    branches: ['validation/v115-wall-work-20261205']
+permissions:
+  contents: read
+jobs:
+  work-wall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal real elapsed work and persistence
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=79c2b4b84a233ba35c1e02461687c0de72298f0b
+          TREE=244be070c6501b13f5f40af90fdddb1dc8eabe11
+          DIR="$RUNNER_TEMP/v115-wall-work"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/jobs.mjs)" = 5a67ee51bfd6d8c41b56575b9c851ae8b20bba1b
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/engine.mjs)" = 17f76a07a2a8fede03275e536fbe92f4e814c6f0
+          test "$(git -C "$DIR" rev-parse HEAD:dat_dir/job.cgi)" = c6c09dedd1966b0be204a834b40d0ac6088020c0
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-wall-work.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-wall-work.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-wall-work.mjs
+          node --test scripts/v115-wall-work.mjs
