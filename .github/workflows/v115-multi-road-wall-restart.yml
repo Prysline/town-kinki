@@ -1,0 +1,37 @@
+name: V115 multi road wall clock restart (isolated)
+on:
+  push:
+    branches: ['validation/v115-multi-road-wall-restart-20261205']
+permissions:
+  contents: read
+jobs:
+  multi-road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal multi road HTTP
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=4804e5dbfefda59c1b5918906d9708ffa2d7b5a1
+          TREE=74ff7173e126bec0708c6c822fb7b7d9003c1412
+          DIR="$RUNNER_TEMP/v115-multi-road"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/scripts/v57-road-natural-rng.mjs)" = 0fe8dcec8455b1cdd202a5d7d06467501e84c9f9
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/road-travel.test.mjs)" = 6cf714a2a32c53a35575f6f73273e6cf4e7b2661
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/road-travel.mjs)" = 49a729517261c674d47ae6d342bd627f99fc20a8
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/road-travel.mjs)" = 92012b3c8deb9ea070e58c7d102cfb2313ebca5e
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-multi-road-wall-restart.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-multi-road-wall-restart.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-multi-road-wall-restart.mjs
+          node --test scripts/v115-multi-road-wall-restart.mjs
