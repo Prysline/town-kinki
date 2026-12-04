@@ -666,6 +666,9 @@ function safeFile(res, dir, requestPath, prefix) {
   if (!type || !existsSync(target)) throw new HttpError(404, "找不到檔案");
   res.writeHead(200, {
     "Content-Type": type, "X-Content-Type-Options": "nosniff",
+    // Unversioned HTML/JS/CSS must not be reused across game updates.
+    // Legacy artwork keeps its existing serving policy.
+    ...(dir===STATIC_ROOT&&[".html",".js",".css"].includes(extname(target).toLowerCase())?{"Cache-Control":"no-store"}:{}),
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   });
   res.end(readFileSync(target));

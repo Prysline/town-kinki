@@ -2135,3 +2135,75 @@ test("Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據�
     assert.equal(await evaluate(chrome,"document.querySelector('#room-body .bank-ledger-list li').textContent"),receipt);
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
+
+
+// Controlled saved-map coverage, not the player's private deployed map.
+// Do not replace the existing B5 AP-05 bathing/reload/exit regression.
+test("Chrome AP-05：四城已保存地圖的 C8 與其他溫泉格、C 聯賽入口及新版靜態資源快取",{timeout:120000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-map-entries-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    for(const path of ["/","/static/index.html","/static/app.js","/static/town-home.js","/static/style.css","/static/modules/station-view.js"]){
+      const response=await fetch(web.url+path);
+      assert.equal(response.status,200,path);
+      assert.equal(response.headers.get("cache-control"),"no-store",path);
+      assert.ok((await response.text()).length>0,path);
+    }
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION,"建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"四城設施驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","角色主畫面");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const post=(path,data)=>evaluate(chrome,`(async()=>{const r=await fetch(${JSON.stringify("/api/"+path)},{method:"POST",headers:{"Content-Type":"application/json"},body:${JSON.stringify(JSON.stringify(data))}});return {status:r.status,body:await r.json()}})()`);
+    const observed=[];
+    for(const townId of [0,1,2,3]){
+      if(townId!==0){
+        const moved=await post("move",{townId});
+        assert.equal(moved.status,200,JSON.stringify(moved.body.error));
+        assert.equal(moved.body.character.townId,townId);
+      }
+      for(const [row,column,symbol] of [[2,7,"温泉"],[5,townId+9,"温泉"],[4,4,"キャラ"]]){
+        const placed=await post("map/tile",{row,column,symbol});
+        assert.equal(placed.status,200,JSON.stringify(placed.body.error));
+        assert.equal(placed.body.map.source,"web-edited");
+        assert.equal(placed.body.map.cells[row*16+column].raw,symbol);
+      }
+      await chrome.send("Page.reload");
+      await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","保存地圖重載");
+      if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+      await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#town-map button[aria-label^=\"C8：\"]'))","四城地圖已呈現");
+      const state=await get();
+      assert.equal(state.character.townId,townId);assert.equal(state.map.townId,townId);
+      assert.equal(state.map.configured,true);assert.equal(state.map.source,"web-edited");
+      assert.equal(state.onsen.available,true);
+      const cells=state.map.cells.filter(c=>c.key==="温泉");
+      assert.equal(cells.length,2);
+      assert.ok(cells.some(c=>c.row===2&&c.column===7));
+      const league=state.map.cells.find(c=>c.key==="キャラ");
+      assert.ok(league);
+      for(const c of cells){
+        assert.deepEqual([c.raw,c.key,c.label,c.category,c.image],["温泉","温泉","溫泉","facility","onsen.gif"]);
+      }
+      assert.deepEqual([league.raw,league.key,league.label,league.category],["キャラ","キャラ","C 聯盟","facility"]);
+      const location=c=>"ABCDEFGHIJKL"[c.row]+(c.column+1);
+      // Navigate each actually configured onsen; switch to another facility
+      // first so a stale selected tab cannot satisfy the onsen assertion.
+      for(const c of cells){
+        await click(chrome,'#town-map button[aria-label^="'+location(league)+'："]');
+        await until(chrome,"!document.querySelector('#facility-pane-battle').hidden&&document.activeElement?.id==='c-league-panel'","C 聯賽地圖入口");
+        const label=location(c)+"：";
+        await click(chrome,'#town-map button[aria-label^="'+label+'"]');
+        await until(chrome,"!document.querySelector('#facility-pane-onsen').hidden&&document.activeElement?.id==='onsen-panel'","溫泉入口 "+townId+" "+label);
+        assert.equal(await evaluate(chrome,"document.querySelectorAll('#onsen-options button').length"),8);
+        observed.push({townId,location:location(c),raw:c.raw,key:c.key,label:c.label,category:c.category,source:state.map.source});
+      }
+      const after=await get();
+      assert.equal(after.onsen.active,null);
+      assert.equal(after.cLeague.started,state.cLeague.started,"導航不自行啟動賽季");
+    }
+    console.log("AP05_CONFIGURED_MAP_ENTRY "+JSON.stringify({controlled:true,human:false,realClick:true,onsen:observed,cLeagueTowns:[0,1,2,3]}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
