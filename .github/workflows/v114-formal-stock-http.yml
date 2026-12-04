@@ -1,0 +1,38 @@
+name: V114 formal stock independent HTTP
+on:
+  push:
+    branches: [validation/v114-formal-stock-http-20261205]
+permissions:
+  contents: read
+jobs:
+  formal-stock-http:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact formal target and run independent scenario
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=6242d4864717868d6567ca264c28ae51d2395348
+          TREE=79e33a7b8a655176a21679076b71cc3b12a8b3ff
+          DIR="$RUNNER_TEMP/v114-formal-stock"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:kabu.cgi)" = 4a3e48d48c9fb3fcf1898cc652ce8c7ce23c08c6
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/stock-http.test.mjs)" = 23a97d5644e487446fc38ceb2cd79374f4e6958c
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/stock-trade-source.test.mjs)" = ea2de8782f6eba9aed773201108445b61fe66e0f
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v114-formal-stock-http.mjs
+          echo "V114_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v114-formal-stock-http.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --version
+          perl --version
+          node --check scripts/v114-formal-stock-http.mjs
+          node --test scripts/v114-formal-stock-http.mjs
