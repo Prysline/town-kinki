@@ -38,3 +38,34 @@ export function resolveDirectSaleSelection({rows,name,category,now}){
   }
   return {status:waits.length?"purchase-wait":"not-found",waits,index:null,price:null};
 }
+
+
+// Frozen basic.cgi L17–24: oyatu_kisei=no, botangata=yes, nijyu_ok=no.
+// Input must be the complete classified ordinary-row list, not a filtered
+// saleable list. Seconds (not Web milliseconds); meal deadline is explicit.
+// This projects FORM reachability only, not item_do's selected row or a sale.
+export function projectFrozenDirectSaleForms({rows,now,mealCooldownUntil}={}){
+  if(!Array.isArray(rows)||!valid(now)||!valid(mealCooldownUntil))
+    throw Error("無效原版出售表單資料");
+  for(const row of rows){
+    if(!row||typeof row.name!=="string"||!row.name||
+       typeof row.category!=="string"||!row.category||
+       ![row.purchasedAt,row.lastUsedAt,row.intervalMinutes,row.durability].every(valid)||
+       !["回","日"].includes(row.unit))throw Error("無效原版出售表單欄位");
+  }
+  const expired=row=>row.unit==="日"&&
+    row.durability-Math.trunc((now-row.purchasedAt)/86400)<=0;
+  const cooling=row=>BigInt(row.lastUsedAt)+BigInt(row.intervalMinutes)*60n>BigInt(now);
+  // The original first pass includes exhausted-but-cooling non-gift rows
+  // and does not restrict the name match to the displayed row's category.
+  const blockedNames=new Set(rows.filter(row=>row.category!=="ギフト"&&
+    !expired(row)&&cooling(row)).map(row=>row.name));
+  return rows.map(row=>{
+    if(row.category==="ギフト"||expired(row)||row.durability<=0)
+      return {useForm:false,saleForm:false};
+    const mealBlocked=["食料品","ファーストフード"].includes(row.category)&&now<mealCooldownUntil;
+    const useForm=!blockedNames.has(row.name)&&!mealBlocked;
+    const saleForm=useForm&&BigInt(now)-BigInt(row.purchasedAt)>=BigInt(DIRECT_SALE_WAIT_SECONDS);
+    return {useForm,saleForm};
+  });
+}
