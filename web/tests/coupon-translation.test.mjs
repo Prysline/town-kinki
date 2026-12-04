@@ -146,7 +146,8 @@ test("優惠券兌換、通知、商店、歷史與背包只變更顯示，序�
   const head=app.indexOf("const couponPendingMemory=new Map();");
   const tail=app.indexOf("function renderDining()",head);
   assert.ok(head>=0&&tail>head);
-  const ui=app.slice(head,tail);
+  const ui=app.slice(head,tail)+readFileSync(new URL("../public/modules/coupon-view.js",import.meta.url),"utf8");
+  assert.match(app,/renderCouponShopView\(/);
   for(const name of [
     "displayRetailItemName(reward.originalName)",
     "displayRetailItemName(result.originalName)",
