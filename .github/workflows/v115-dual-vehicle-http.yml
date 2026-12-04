@@ -1,0 +1,36 @@
+name: V115 dual vehicle public HTTP (isolated)
+on:
+  push:
+    branches: ['validation/v115-dual-vehicle-http-20261205']
+permissions:
+  contents: read
+jobs:
+  dual-vehicle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal dual vehicle HTTP and original file scan
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=4804e5dbfefda59c1b5918906d9708ffa2d7b5a1
+          TREE=74ff7173e126bec0708c6c822fb7b7d9003c1412
+          DIR="$RUNNER_TEMP/v115-dual-http"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/road-travel.mjs)" = 49a729517261c674d47ae6d342bd627f99fc20a8
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/arcade-treasure.mjs)" = 34aa003e5170ad271a09c981a7276a8cf5d2e936
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/coupon-redemption.mjs)" = 7a7138e659827bfbda5a7d834286ecb989b115ed
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-dual-vehicle-http.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-dual-vehicle-http.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-dual-vehicle-http.mjs
+          node --test scripts/v115-dual-vehicle-http.mjs
