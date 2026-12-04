@@ -1,0 +1,37 @@
+name: V115 gold box MiG zero source (isolated)
+on:
+  push:
+    branches: ['validation/v115-mig-zero-source-20261205']
+permissions:
+  contents: read
+jobs:
+  zero-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal zero vehicle source and public HTTP
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=79c2b4b84a233ba35c1e02461687c0de72298f0b
+          TREE=244be070c6501b13f5f40af90fdddb1dc8eabe11
+          DIR="$RUNNER_TEMP/v115-zero-source"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/road-travel.mjs)" = 49a729517261c674d47ae6d342bd627f99fc20a8
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/coupon-catalog.mjs)" = 28206786d37e3d5442d7ea16454687e327a0fb2a
+          test "$(git -C "$DIR" rev-parse HEAD:dat_dir/coupon.cgi)" = 3c0651beb90782718efb9dc8e1728dff74ad1e97
+          test "$(git -C "$DIR" rev-parse HEAD:dat_dir/otakara.cgi)" = 65f218d10649b5df3ebf888b47bab54e6562636f
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-mig-zero-source.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-mig-zero-source.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-mig-zero-source.mjs
+          node --test scripts/v115-mig-zero-source.mjs
