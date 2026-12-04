@@ -121,7 +121,19 @@ function rest(row,now){
   return 0;
 }
 function nextLine(db,userId){
-  const max=db.prepare("SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
+  // A removed row can still be named by a committed receipt. In particular,
+  // a gift's input line belongs to its sender, but its send result belongs
+  // to the recipient (a conversion result belongs to the converting owner).
+  // Keep these existing history identities reserved when allocating a gift.
+  const max=db.prepare(`
+    SELECT COALESCE(MAX(line),0) n FROM (
+      SELECT source_line line FROM legacy_inventory_items WHERE user_id=?
+      UNION ALL SELECT source_line FROM gift_events WHERE user_id=?
+      UNION ALL SELECT result_source_line FROM gift_events WHERE user_id=? AND action='convert'
+      UNION ALL SELECT result_source_line FROM gift_events WHERE recipient_user_id=? AND action='send'
+      UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?
+    )
+  `).get(userId,userId,userId,userId,userId).n;
   const next=Math.max(3000000,max+1);
   if(!Number.isSafeInteger(next))throw new Error("禮品物品流水號超出範圍");
   return next;

@@ -85,3 +85,6 @@
 
 ### A13.57 限定受贈食品分類持久寫回候選
 在 A13.56 的完整已知普通行序與明確呼叫限制內，新增 `persistLegacyMonoGiftClassificationAndSort`：只允許真實寄送來源 `__web_gift__`、回制、f31=0、精確食品／速食標記且原分類為收到禮品的列依原版 item 分類寫回 f0 與索引，並與行序同一 SAVEPOINT。原始匯入、未知來源、清掃及其他轉換仍拒絕；舊 sort-only 入口仍拒絕分類。使用共用 item use 實作辨識已轉回食品的合法寄送列，不更動價格、效果、身份、其他原欄位、歷史或用餐冷卻。新受控測試以真實 convertToGift/sendGift 交易取得三類食品，核對分類、同類順序、容量、身份、回滾、實際食用及重送。尚非公開 item HTTP/UI 入口、物理清掃或普通出售交易；原始 GitHub Actions 尚待核證，非正式玩家驗收。
+
+### A13.58 禮品流水號及已提交回執身份切片
+實讀 gift-shop 的現有 MAX(持有物) 分配與全數寄送 DELETE，以及 gift_events 的 sender/input、convert/result、send/recipient/result 與 legacy_item_use_history。新禮品分配仍在現行 BEGIN IMMEDIATE 內，只將上述同本人已提交的歷史行號納入 MAX，不回填或改寫回執，不另設持有物權威，不改耐久、費用、原始行序。新增受控回歸以真實 convert/send/再轉贈令收件者背包清空，再收第二份，確認舊行號不重用、舊回執仍可原樣重送且不能改指新行號、寄件信寫入故障全部回滾。這是禮品分配路徑的限定修復，非全來源身份解決；其他來源與其歷史引用、既有已重用行號、刪帳後消失的跨帳歷史、未具回執的已刪列、公開 item、清掃及普通出售仍待處理。未取得新 CI 前不宣稱回歸通過。

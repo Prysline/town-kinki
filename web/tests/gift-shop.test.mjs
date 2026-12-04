@@ -456,3 +456,49 @@ test("P0：第46階段既有信箱表完整帶資料遷移，保存 ID／時間�
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
 });
+
+
+test("gift allocation does not reuse a removed owner's receipt line after a real round of regifting",()=>{
+  const db=fixture();
+  try{
+    seed(db,{sourceLine:1000001});
+    seed(db,{sourceLine:1000002});
+    const firstGift=convertToGift(db,1,{sourceLine:1000001,quantity:0,...opt("identity_convert_first")});
+    const firstArgs={sourceLine:firstGift.giftSourceLine,quantity:5,recipientName:"收件人",requestId:"identity_send_first",now};
+    const first=sendGift(db,1,firstArgs);
+    const oldLine=first.giftSourceLine;
+    const oldId=owned(db,2,oldLine).id;
+    const conversionArgs={sourceLine:oldLine,quantity:0,...opt("identity_regift_convert")};
+    convertToGift(db,2,conversionArgs);
+    const sentArgs={sourceLine:oldLine,quantity:5,recipientName:"第三人",requestId:"identity_regift_send",now};
+    const regift=sendGift(db,2,sentArgs);
+    assert.equal(owned(db,2,oldLine),undefined);
+    assert.equal(owned(db,3,regift.giftSourceLine).durability,5);
+    // The recipient now has no holdings. The old MAX(held rows) algorithm
+    // would allocate 3000000 again even though both receipts remain.
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,0);
+    assert.equal(oldLine,3000000);
+    const secondGift=convertToGift(db,1,{sourceLine:1000002,quantity:0,...opt("identity_convert_second")});
+    const secondArgs={sourceLine:secondGift.giftSourceLine,quantity:5,recipientName:"收件人",requestId:"identity_send_second",now};
+    db.exec("CREATE TRIGGER reject_new_identity BEFORE INSERT ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'identity rollback'); END");
+    assert.throws(()=>sendGift(db,1,secondArgs),/identity rollback/);
+    assert.equal(owned(db,1,secondGift.giftSourceLine).durability,5);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,0);
+    db.exec("DROP TRIGGER reject_new_identity");
+    initGiftTables(db);
+    const second=sendGift(db,1,secondArgs);
+    assert.equal(second.giftSourceLine,oldLine+1);
+    const fresh=owned(db,2,second.giftSourceLine);
+    assert.notEqual(fresh.id,oldId);
+    assert.equal(fresh.category,"ギフト商品");
+    assert.equal(sendGift(db,1,firstArgs).giftSourceLine,oldLine);
+    assert.equal(convertToGift(db,2,conversionArgs).replayed,true);
+    assert.equal(sendGift(db,2,sentArgs).replayed,true);
+    assert.throws(()=>convertToGift(db,2,{...conversionArgs,sourceLine:second.giftSourceLine}),/請求編號/);
+    assert.throws(()=>sendGift(db,2,{...sentArgs,sourceLine:second.giftSourceLine}),/請求編號/);
+    assert.deepEqual(owned(db,2,second.giftSourceLine),fresh);
+    assert.equal(owned(db,2,oldLine),undefined);
+    assert.equal(listGiftEvents(db,2).length,2);
+    assert.equal(owned(db,3,regift.giftSourceLine).durability,5);
+  }finally{db.close();}
+});
