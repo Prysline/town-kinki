@@ -1,0 +1,36 @@
+name: V116 gold box MiG zero-second (isolated)
+on:
+  push:
+    branches: ['validation/v116-treasure-mig-zero-20261205']
+permissions:
+  contents: read
+jobs:
+  treasure-mig:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal gold box MiG and coupon source boundary
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=79c2b4b84a233ba35c1e02461687c0de72298f0b
+          TREE=244be070c6501b13f5f40af90fdddb1dc8eabe11
+          DIR="$RUNNER_TEMP/v116-treasure-mig"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/road-travel.mjs)" = 49a729517261c674d47ae6d342bd627f99fc20a8
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/arcade-treasure.mjs)" = 34aa003e5170ad271a09c981a7276a8cf5d2e936
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/coupon-redemption.mjs)" = 7a7138e659827bfbda5a7d834286ecb989b115ed
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v116-treasure-mig-zero.mjs
+          echo "V116_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v116-treasure-mig-zero.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v116-treasure-mig-zero.mjs
+          node --test scripts/v116-treasure-mig-zero.mjs
