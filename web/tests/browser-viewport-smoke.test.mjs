@@ -582,6 +582,9 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
       "vehicle:s.roadTravel.choices.find(x=>x.name==='ポルシェ'),"+
       "other:s.legacyInventory.find(x=>x.name==='福引券')}})()");
     assert.equal(before.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelectorAll('#coupon-redemptions li').length"),2);
+    assert.match(await evaluate(chrome,"document.querySelector('#coupon-redemptions').textContent"),/保時捷/);
+    assert.match(await evaluate(chrome,"document.querySelector('#coupon-redemptions').textContent"),/抽獎券/);
     assert.equal(before.vehicle.origin,"coupon");
     assert.equal(before.vehicle.seconds,3);
     assert.ok(before.other);
