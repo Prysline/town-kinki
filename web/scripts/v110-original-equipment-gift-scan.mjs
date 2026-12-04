@@ -194,7 +194,10 @@ test("V110 A13.57 actual gift transaction classification and order versus full f
      assert.deepEqual(actual.map(x=>[x.original_name,x.category]),expected);
      for(const x of actual){
        const old=originals.find(o=>o.id===x.id);const f=JSON.parse(old.raw_fields_json);f[0]=x.category;
-       assert.deepEqual(x,{...old,category:x.category,raw_fields_json:JSON.stringify(f)});
+       // node:sqlite returns null-prototype records. Compare every own field
+       // with the original record and the two explicitly expected column changes.
+       assert.equal(Object.getPrototypeOf(x),Object.getPrototypeOf(old));
+       assert.deepEqual({...x},{...old,category:x.category,raw_fields_json:JSON.stringify(f)});
        assert.equal(actions(db).find(y=>y.sourceLine===x.source_line).food,true);
      }
      assert.deepEqual(persistLegacyMonoGiftClassificationAndSort(db,2,GIFT_NOW),sorted);
