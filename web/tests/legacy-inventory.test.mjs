@@ -276,3 +276,37 @@ test("mixed original import and Web holdings retain source archive without inven
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_mono_order").get().n,1);
   }finally{db.close();}
 });
+
+
+test("intermediate broad append trigger upgrade invalidates unreviewed metadata, preserves proven rows",()=>{
+  const db=dbFixture();
+  try{
+    initLegacyInventoryTables(db);
+    db.exec(`DROP TRIGGER legacy_mono_order_append;
+      CREATE TRIGGER legacy_mono_order_append AFTER INSERT ON legacy_inventory_items
+      WHEN substr(NEW.original_id,1,6)='__web_'
+      AND NOT EXISTS (
+        SELECT 1 FROM legacy_inventory_items i
+        LEFT JOIN legacy_mono_order o ON o.item_id=i.id
+        WHERE i.user_id=NEW.user_id AND i.id<>NEW.id AND o.item_id IS NULL
+      )
+      BEGIN INSERT INTO legacy_mono_order(item_id,position)
+      SELECT NEW.id,COALESCE(MAX(o.position),0)+1 FROM legacy_inventory_items i
+      JOIN legacy_mono_order o ON o.item_id=i.id WHERE i.user_id=NEW.user_id AND i.id<>NEW.id;
+      END;`);
+    const add=(origin,line)=>db.prepare(`INSERT INTO legacy_inventory_items
+      (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+      VALUES(1,?,?,'日用品','test','無',1,'回',?,0,'[]')`).run(origin,line,nowSecs).lastInsertRowid;
+    const known=add("__web_retail__",9),unknown=add("__web_unverified__",8);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[known,unknown]);
+    initLegacyInventoryTables(db);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+    assert.equal(db.prepare("SELECT position FROM legacy_mono_order WHERE item_id=?").get(known).position,1);
+    assert.equal(db.prepare("SELECT position FROM legacy_mono_order WHERE item_id=?").get(unknown),undefined);
+    const later=add("__web_retail__",7);
+    assert.equal(db.prepare("SELECT position FROM legacy_mono_order WHERE item_id=?").get(later),undefined);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,3);
+    initLegacyInventoryTables(db);
+    assert.equal(readLegacyMonoOrder(db,1),null);
+  }finally{db.close();}
+});

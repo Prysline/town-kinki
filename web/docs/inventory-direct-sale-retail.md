@@ -74,3 +74,6 @@
 
 ## A13.55.1 取得來源行序保守邊界
 - 將 append trigger 限於已讀原版 append／原位更新契約的百貨、住宅商店、回收、禮品、釣場、合成、兌換、寶箱八個來源 namespace；其他 Web 事件與隔離物品暫不主張有已知行序，先留未知，非判定原版不可取得。對所有匯入列先清除可能由保留字外形觸發的位置，僅採孤立且原檔順序完整的明示 sourceLine；不改其原33欄或既有唯讀契約。新增未知 Web 來源阻擋後續推定測試；新 CI 待證。此為 append 基礎非 item 排序寫回完成。
+
+## A13.55.2 中間候選保存相容性
+- A13.55 中間版本可能已在受控候選 SQLite 建立較寬的 prefix trigger；A13.55.1 的 CREATE IF NOT EXISTS 不會取代該既有 trigger。補上依 sqlite_master 實際舊 SQL 判定、SAVEPOINT 內刪舊 trigger 與未核 namespace 位置資料、建立收窄 trigger；不刪持有物、不回填、不改正確已知位置。新增重現舊 trigger 的受控遷移測試。正式未曾收錄 A13.55，這是候選保存相容性補件，不宣稱正式缺陷；CI 未核。
