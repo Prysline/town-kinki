@@ -1,0 +1,48 @@
+name: V92 A13.40 versus M cumulative same-SKU player store (validation only)
+on:
+  push:
+    branches: [validation/v92-a1340-m-same-sku-20261203]
+permissions:
+  contents: read
+jobs:
+  m-slice-diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          git show 5cbb3c9d52048bac29d300daa39b7b6d853bc675:web/scripts/v24-player-store-scenario.mjs > "$RUNNER_TEMP/v24-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v24-original.mjs")" = 9808105e64f672a428d2b738d9f094d485eab9a6
+          git show 5cbb3c9d52048bac29d300daa39b7b6d853bc675:web/scripts/v24-player-store-diff.mjs > "$RUNNER_TEMP/v24-player-store-diff.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v24-player-store-diff.mjs")" = b581aa69ff134de768bec0e69dda68fe15c188c9
+          git show 78faed0a9f580a1bf47664d172d198bcedf4892d:web/scripts/v88-generate-shelf-scenario.mjs > "$RUNNER_TEMP/v88-generator.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v88-generator.mjs")" = 29058acdba04649188225215b7a6158d449aa037
+          node "$RUNNER_TEMP/v88-generator.mjs" "$RUNNER_TEMP/v24-original.mjs" "$RUNNER_TEMP/v24-player-store-scenario.mjs"
+          diff -u "$RUNNER_TEMP/v24-original.mjs" "$RUNNER_TEMP/v24-player-store-scenario.mjs" || test "$?" = 1
+          node --version
+          perl -v
+          google-chrome --version
+          test "$(git rev-parse 284d090e4b72bdd75d7fec28a5ec58832e01dd5a^{tree})" = 23475b984839af7f264adf4bff46a0946d1d2cc0
+          test "$(git rev-parse 284d090e4b72bdd75d7fec28a5ec58832e01dd5a:dat_dir/syouhin.cgi)" = 0e31ee558db6b450bb11d5029585e84e05484b95
+          test "$(git rev-parse 284d090e4b72bdd75d7fec28a5ec58832e01dd5a:dat_dir/syouhin.cgi)" = "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403:dat_dir/syouhin.cgi)"
+          test "$(git rev-parse 284d090e4b72bdd75d7fec28a5ec58832e01dd5a:web/src/wholesale.mjs)" = d36d1fbd99dd147cf3d4093e32e7b6890011468d
+          git worktree add --detach "$RUNNER_TEMP/v88-before" 284d090e4b72bdd75d7fec28a5ec58832e01dd5a
+          git -C "$RUNNER_TEMP/v88-before" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v88-before" status --porcelain)"
+          test "$(git rev-parse 3686d8f7294b0ccab5fefee9229ec4238a09a2b9^{tree})" = c7152f717d54de2cae2c5579effd0f162b8083bc
+          test "$(git rev-parse 3686d8f7294b0ccab5fefee9229ec4238a09a2b9:dat_dir/syouhin.cgi)" = 0e31ee558db6b450bb11d5029585e84e05484b95
+          test "$(git rev-parse 3686d8f7294b0ccab5fefee9229ec4238a09a2b9:dat_dir/syouhin.cgi)" = "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403:dat_dir/syouhin.cgi)"
+          test "$(git rev-parse 3686d8f7294b0ccab5fefee9229ec4238a09a2b9:web/src/wholesale.mjs)" = d36d1fbd99dd147cf3d4093e32e7b6890011468d
+          git worktree add --detach "$RUNNER_TEMP/v88-after" 3686d8f7294b0ccab5fefee9229ec4238a09a2b9
+          git -C "$RUNNER_TEMP/v88-after" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v88-after" status --porcelain)"
+          node "$RUNNER_TEMP/v24-player-store-diff.mjs" "$RUNNER_TEMP/v88-before" "$RUNNER_TEMP/v88-after"

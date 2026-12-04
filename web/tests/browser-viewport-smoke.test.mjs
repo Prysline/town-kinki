@@ -277,8 +277,26 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     await click(chrome,'#solo-play-guide button[data-facility="fishing-panel"]');
     assert.equal(await evaluate(chrome,"document.activeElement?.id"),"fishing-panel");
     assert.equal(await evaluate(chrome,"document.querySelector('#facility-pane-shops')?.hidden"),false);
+    // Keep the original single real-click assertion. Record delivered input and state
+    // to distinguish a missed mouse target from a handler/render regression on CI.
+    await evaluate(chrome,`(()=>{
+      window.starterInventoryClickTrace=[];
+      const capture=e=>{
+        if(window.starterInventoryClickTrace.length>=20)return;
+        window.starterInventoryClickTrace.push({type:e.type,tag:e.target?.tagName,
+          id:e.target?.id,facility:e.target?.closest?.('button[data-facility]')?.dataset.facility,
+          x:e.clientX,y:e.clientY,scrollY,hidden:document.querySelector('#inventory-panel')?.hidden,
+          selected:document.querySelector('#profile-tab-inventory')?.getAttribute('aria-selected')});
+      };
+      for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,capture,true);
+      return true;
+    })()`);
     await click(chrome,'#solo-play-guide button[data-facility="inventory-panel"]');
-    assert.equal(await evaluate(chrome,"document.querySelector('#inventory-panel')?.hidden"),false);
+    const inventoryEntry=await evaluate(chrome,`({hidden:document.querySelector('#inventory-panel')?.hidden,
+      selected:document.querySelector('#profile-tab-inventory')?.getAttribute('aria-selected'),
+      active:document.activeElement?.id,scrollY,events:window.starterInventoryClickTrace})`);
+    console.log("A_STARTER_INVENTORY_CLICK",JSON.stringify(inventoryEntry));
+    assert.equal(inventoryEntry.hidden,false);
     // 切到背包會正確隱藏狀態頁的「更新狀態」；返回狀態頁後才能測原本按鈕。
     await click(chrome,"#profile-tab-status");
     assert.equal(await evaluate(chrome,"document.querySelector('#player-summary')?.hidden"),false);
