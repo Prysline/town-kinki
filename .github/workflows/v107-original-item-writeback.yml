@@ -1,0 +1,32 @@
+name: V107 frozen item writeback (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v107-original-item-writeback-20261204]
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v107-original-item"
+          git worktree add --detach "$DIR" 7c755ef4c21bb2fb78c8127d74259a2272aad494
+          test "$(git -C "$DIR" rev-parse HEAD)" = 7c755ef4c21bb2fb78c8127d74259a2272aad494
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 7e0aee243409bc31c9dd1558456b7c6d80627b7c
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object basic.cgi)" = 557446ddf45cbd903811ac2211961e27ee1a47b8
+          test "$(git -C "$DIR" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+          test "$(git -C "$DIR" hash-object web/src/engine.mjs)" = 17f76a07a2a8fede03275e536fbe92f4e814c6f0
+          cp web/scripts/v107-original-item-writeback.mjs "$DIR/web/tests/v107-original-item-writeback.mjs"
+          cd "$DIR/web"
+          node --test tests/v107-original-item-writeback.mjs
