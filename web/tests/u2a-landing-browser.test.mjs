@@ -301,6 +301,12 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
       await until(chrome,"document.querySelector('#landing .map-scroll').scrollTop>0","actual map vertical wheel");
       await entry(chrome);await capture(chrome,mode+"-entry-375",manifest);
       if(mode==="multi"){
+        await until(chrome,"document.querySelector('#auth').dataset.authTabs==='true'","auth tabs enhanced");
+        const tabState=()=>evaluate(chrome,`[...document.querySelectorAll('#auth [role=tab]')].map(t=>{const p=document.getElementById(t.getAttribute('aria-controls'));return [t.getAttribute('aria-selected'),t.tabIndex,p.hidden,p.getAttribute('role'),p.getAttribute('aria-labelledby'),p.getClientRects().length>0]})`);
+        const loginTabs=[["true",0,false,"tabpanel","landing-login-link",true],["false",-1,true,"tabpanel","landing-register-link",false]];
+        const registerTabs=[["false",-1,true,"tabpanel","landing-login-link",false],["true",0,false,"tabpanel","landing-register-link",true]];
+        assert.deepEqual(await tabState(),loginTabs);
+        assert.equal(await evaluate(chrome,"document.querySelector('.landing-auth-nav').getAttribute('role')"),"tablist");
         const forms=await evaluate(chrome,`["login-form","register-form"].map(id=>{const f=document.getElementById(id);return [f.checkValidity(),f.querySelector('[type=password]').autocomplete,f.querySelector('[name=username]').autocomplete]})`);
         assert.deepEqual(forms,[[false,"current-password","username"],[false,"new-password","username"]]);
         for(const [link,target] of [["#landing-login-link","login-form"],["#landing-register-link","register-form"]]){
@@ -308,8 +314,34 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
           await until(chrome,"document.activeElement?.id==="+JSON.stringify(target)+"&&location.hash==="+JSON.stringify("#"+target),"native auth entry "+target);
           const formBox=await evaluate(chrome,`(()=>{const r=document.getElementById(${JSON.stringify(target)}).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight}})()`);
           assert.ok(formBox.top<formBox.height&&formBox.bottom>0);
+          assert.deepEqual(await tabState(),target==="login-form"?loginTabs:registerTabs);
           await capture(chrome,"multi-"+target+"-375",manifest);
         }
+        await click(chrome,"#landing-login-link");
+        await type(chrome,'#login-form [name="username"]',"wrong-account");
+        await type(chrome,'#login-form [name="password"]',"wrong-password");
+        await click(chrome,'#login-form button[type="submit"]');
+        await until(chrome,`(()=>{const note=document.querySelector('#landing-login-panel .operation-feedback[role=alert]'),dialog=document.querySelector('#result-dialog');return Boolean(note?.textContent.includes('帳號或密碼錯誤')||(dialog.open&&document.querySelector('#result-dialog-message').textContent.includes('帳號或密碼錯誤')))})()`,"actual rejected login");
+        assert.deepEqual(await tabState(),loginTabs);
+        assert.equal(await evaluate(chrome,"(async()=>!(await(await fetch('/api/state')).json()).user)()"),true);
+        await closeResult(chrome);
+        await click(chrome,"#landing-register-link");
+        await until(chrome,"document.activeElement.id==='register-form'","native register fragment focus");
+        await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9,modifiers:8});
+        await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9,modifiers:8});
+        assert.equal(await evaluate(chrome,"document.activeElement.id"),"landing-register-link");
+        await key(chrome,"ArrowLeft","ArrowLeft",37);
+        assert.deepEqual(await tabState(),loginTabs);
+        assert.equal(await evaluate(chrome,"document.activeElement.id"),"landing-login-link");
+        assert.equal(await evaluate(chrome,"document.querySelector('#login-form [name=username]').value"),"wrong-account");
+        await key(chrome,"ArrowRight","ArrowRight",39);
+        assert.deepEqual(await tabState(),registerTabs);
+        await key(chrome,"Home","Home",36);
+        assert.deepEqual(await tabState(),loginTabs);
+        await key(chrome,"End","End",35);
+        assert.deepEqual(await tabState(),registerTabs);
+        await key(chrome,"Tab","Tab",9);
+        assert.equal(await evaluate(chrome,"document.activeElement.form?.id+' '+document.activeElement.name"),"register-form username");
         await type(chrome,'#register-form [name="username"]',"u2landing");await type(chrome,'#register-form [name="password"]',"u2-test-password");await click(chrome,'#register-form button[type="submit"]');
       }
       await until(chrome,CREATE_FORM_READY_EXPRESSION,"native create");await closeResult(chrome);
@@ -351,8 +383,17 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
         await capture(chrome,"solo-delete-cancelled-375",manifest);
         await click(chrome,"#solo-delete-details summary");await click(chrome,"#solo-continue");
       }else{
-        await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");await closeResult(chrome);await entry(chrome);
-        await type(chrome,'#login-form [name="username"]',"u2landing");await type(chrome,'#login-form [name="password"]',"u2-test-password");await click(chrome,'#login-form button[type="submit"]');
+        await until(chrome,"document.querySelector('#auth')?.hidden===false&&document.querySelector('#landing-login-link')?.getAttribute('aria-selected')==='true'&&!document.querySelector('#landing-login-panel').hidden&&document.querySelector('#landing-register-panel').hidden","multi logout resets to login");await closeResult(chrome);await entry(chrome);
+        // Select-all before retyping the previously rejected login fields.
+        for(const selector of ['#login-form [name="username"]','#login-form [name="password"]']){
+          const value=selector.includes("username")?"u2landing":"u2-test-password";
+          await click(chrome,selector);
+          await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:2});
+          await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:2});
+          await chrome.send("Input.insertText",{text:value});
+          assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").value"),value);
+        }
+        await click(chrome,'#login-form button[type="submit"]');
       }
       await until(chrome,"document.querySelector('#game')?.hidden===false","actual continue/login");await closeResult(chrome);
       const name=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.character?.name})()");
@@ -360,6 +401,6 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
       if(mode==="solo")assert.deepEqual(deletePosts,[],"取消後續玩仍不可送出刪除 POST");
       await chrome.stop();chrome=null;await web.stop();web=null;
     }
-    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,mobileVerticalWheel:true,nativeAuthNavigation:true,deleteConfirmationRetained:true,mobileFullCreateWheel:true,nativeDeleteCancel:true,noDeletePost:true,deleteKeyboardFocus:true,human:false,screenshots:manifest}));
+    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,mobileVerticalWheel:true,nativeAuthNavigation:true,deleteConfirmationRetained:true,mobileFullCreateWheel:true,nativeDeleteCancel:true,noDeletePost:true,deleteKeyboardFocus:true,authSinglePanel:true,authKeyboardTabs:true,authRejectedLogin:true,authLogoutReset:true,human:false,screenshots:manifest}));
   }finally{if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({human:false,screenshots:manifest},null,2));if(chrome)await chrome.stop();if(web)await web.stop();rmSync(root,{recursive:true,force:true});}
 });
