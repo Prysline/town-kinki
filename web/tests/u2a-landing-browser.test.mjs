@@ -258,10 +258,19 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
       assert.ok(m.sw>m.w&&m.sh>m.h);
       await chrome.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:m.x,y:m.y,deltaX:220,deltaY:0});
       await until(chrome,"document.querySelector('#landing .map-scroll').scrollLeft>0","actual map horizontal wheel");
+      await chrome.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:m.x,y:m.y,deltaX:0,deltaY:220});
+      await until(chrome,"document.querySelector('#landing .map-scroll').scrollTop>0","actual map vertical wheel");
       await entry(chrome);await capture(chrome,mode+"-entry-375",manifest);
       if(mode==="multi"){
         const forms=await evaluate(chrome,`["login-form","register-form"].map(id=>{const f=document.getElementById(id);return [f.checkValidity(),f.querySelector('[type=password]').autocomplete,f.querySelector('[name=username]').autocomplete]})`);
         assert.deepEqual(forms,[[false,"current-password","username"],[false,"new-password","username"]]);
+        for(const [link,target] of [["#landing-login-link","login-form"],["#landing-register-link","register-form"]]){
+          await click(chrome,link);
+          await until(chrome,"document.activeElement?.id==="+JSON.stringify(target)+"&&location.hash==="+JSON.stringify("#"+target),"native auth entry "+target);
+          const formBox=await evaluate(chrome,`(()=>{const r=document.getElementById(${JSON.stringify(target)}).getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:innerHeight}})()`);
+          assert.ok(formBox.top<formBox.height&&formBox.bottom>0);
+          await capture(chrome,"multi-"+target+"-375",manifest);
+        }
         await type(chrome,'#register-form [name="username"]',"u2landing");await type(chrome,'#register-form [name="password"]',"u2-test-password");await click(chrome,'#register-form button[type="submit"]');
       }
       await until(chrome,CREATE_FORM_READY_EXPRESSION,"native create");await closeResult(chrome);
@@ -279,6 +288,6 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
       const name=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.character?.name})()");
       assert.equal(name,mode==="solo"?"U2單機居民":"U2多人居民");await chrome.stop();chrome=null;await web.stop();web=null;
     }
-    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,deleteConfirmationRetained:true,human:false,screenshots:manifest}));
+    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,mobileVerticalWheel:true,nativeAuthNavigation:true,deleteConfirmationRetained:true,human:false,screenshots:manifest}));
   }finally{if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({human:false,screenshots:manifest},null,2));if(chrome)await chrome.stop();if(web)await web.stop();rmSync(root,{recursive:true,force:true});}
 });
