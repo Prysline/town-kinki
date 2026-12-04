@@ -113,15 +113,32 @@ async function openChrome(browserDataDir){
         ws.addEventListener("error",()=>{clearTimeout(timer);fail(Error("Chrome WebSocket 啟動失敗"));},{once:true});
       });
       let lastId=0;
-      const pending=new Map();
+      const pending=new Map(),eventListeners=new Map(),eventWaiters=new Map();
+      const onEvent=(method,listener)=>{
+        if(!eventListeners.has(method))eventListeners.set(method,new Set());
+        const listeners=eventListeners.get(method);listeners.add(listener);
+        return ()=>listeners.delete(listener);
+      };
+      const waitForEvent=method=>new Promise((ok,fail)=>{
+        if(ws.readyState!==WebSocket.OPEN){fail(Error("Chrome CDP 未連線："+method));return;}
+        if(eventWaiters.has(method)){fail(Error("Chrome CDP 重複等待事件："+method));return;}
+        const timer=setTimeout(()=>{eventWaiters.delete(method);fail(Error("Chrome CDP 事件逾時："+method));},15000);
+        eventWaiters.set(method,{ok,fail,timer});
+      });
       const rejectPending=message=>{
-        for(const slot of pending.values()){clearTimeout(slot.timer);slot.fail(Error(message));}
-        pending.clear();
+        for(const slot of [...pending.values(),...eventWaiters.values()]){clearTimeout(slot.timer);slot.fail(Error(message));}
+        pending.clear();eventWaiters.clear();eventListeners.clear();
       };
       ws.addEventListener("close",()=>rejectPending("Chrome CDP 連線中斷"));
       ws.addEventListener("message",event=>{
         const message=JSON.parse(event.data);
-        if(!message.id)return;
+        if(!message.id){
+          const method=message.method,params=message.params??{};
+          const waiter=eventWaiters.get(method);
+          if(waiter){eventWaiters.delete(method);clearTimeout(waiter.timer);waiter.ok(params);}
+          for(const listener of eventListeners.get(method)??[])listener(params);
+          return;
+        }
         const slot=pending.get(message.id);
         if(!slot)return;
         pending.delete(message.id);clearTimeout(slot.timer);
@@ -137,7 +154,7 @@ async function openChrome(browserDataDir){
         catch(e){pending.delete(id);clearTimeout(timer);fail(e);}
       });
       if(attempt>1)console.log("Chrome startup recovered on attempt "+attempt);
-      return {send,async stop(){rejectPending("Chrome 已關閉");ws.close();await stopChromeProcess(child);await pause(500);}};
+      return {send,onEvent,waitForEvent,async stop(){rejectPending("Chrome 已關閉");ws.close();await stopChromeProcess(child);await pause(500);}};
     }catch(e){
       if(ws&&ws.readyState!==WebSocket.CLOSED)ws.close();
       await stopChromeProcess(child);
@@ -206,6 +223,20 @@ async function type(cdp,selector,value){
   await click(cdp,selector);await cdp.send("Input.insertText",{text:value});
   assert.equal(await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").value"),value);
 }
+// Use real wheel input, not scrollIntoView, to prove a mobile form can be traversed.
+async function wheelToControl(cdp,selector,{requireMovement=false}={}){
+  const measure=()=>evaluate(cdp,`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,p=document.elementFromPoint(x,y);return {top:r.top,bottom:r.bottom,height:innerHeight,width:innerWidth,y:scrollY,hit:e===p||e.contains(p)}})()`);
+  const initial=await measure();
+  if(requireMovement)assert.ok(initial.bottom>initial.height,"應從尚未顯示的表單末端開始："+JSON.stringify(initial));
+  let current=initial;
+  for(let i=0;i<14;i++){
+    if(current.top>=0&&current.bottom<=current.height&&current.hit)break;
+    await cdp.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:current.width-12,y:Math.floor(current.height*.75),deltaX:0,deltaY:320});
+    await pause(200);current=await measure();
+  }
+  assert.ok(current.top>=0&&current.bottom<=current.height&&current.hit,"手機捲動後控制項仍不可達："+JSON.stringify(current));
+  if(requireMovement)assert.ok(current.y>initial.y,"必須有真實頁面向下捲動");
+}
 async function closeResult(cdp){if(await evaluate(cdp,"document.querySelector('#result-dialog').open"))await click(cdp,"#result-dialog-close");}
 async function top(cdp){await evaluate(cdp,"window.scrollTo(0,0);true");await pause(200);}
 async function capture(cdp,name,manifest){
@@ -241,7 +272,15 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
   try{
     for(const mode of ["solo","multi"]){
       web=await startWeb(join(root,mode),mode);chrome=await openChrome(join(root,mode+"-profile"));
-      await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+      const deletePosts=[];
+      await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+      if(mode==="solo"){
+        await chrome.send("Network.enable");
+        chrome.onEvent("Network.requestWillBeSent",({request,requestId})=>{
+          if(request?.method==="POST"&&new URL(request.url).pathname==="/api/solo/character/delete")deletePosts.push(requestId);
+        });
+      }
+      await viewport(chrome,1440,900);
       const nav=await chrome.send("Page.navigate",{url:web.url});assert.ok(!nav.errorText,nav.errorText);
       await until(chrome,"document.querySelector('#landing')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","public landing");
       await preview(chrome,web.url,0);
@@ -274,20 +313,53 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
         await type(chrome,'#register-form [name="username"]',"u2landing");await type(chrome,'#register-form [name="password"]',"u2-test-password");await click(chrome,'#register-form button[type="submit"]');
       }
       await until(chrome,CREATE_FORM_READY_EXPRESSION,"native create");await closeResult(chrome);
-      await type(chrome,'#create-form [name="name"]',mode==="solo"?"U2單機居民":"U2多人居民");await capture(chrome,mode+"-create-375",manifest);await click(chrome,"#create-submit");
+      await type(chrome,'#create-form [name="name"]',mode==="solo"?"U2單機居民":"U2多人居民");await capture(chrome,mode+"-create-375",manifest);
+      const formValues=()=>evaluate(chrome,`[...document.querySelectorAll('#create-form input,#create-form select')].map(e=>[e.name,e.value])`);
+      const beforeWheel=await formValues();
+      await wheelToControl(chrome,"#create-submit",{requireMovement:true});
+      assert.deepEqual(await formValues(),beforeWheel,"捲動不得改變名稱、性別或能力配點");
+      assert.equal(await evaluate(chrome,"document.querySelector('#create-form').checkValidity()"),true);
+      await capture(chrome,mode+"-create-end-375",manifest);await click(chrome,"#create-submit");
       await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","actual create");await closeResult(chrome);
       await top(chrome);await click(chrome,"#logout");
       if(mode==="solo"){
         await until(chrome,"document.querySelector('#solo-lobby')?.hidden===false","solo lobby");await closeResult(chrome);await entry(chrome);
-        await click(chrome,"#solo-delete-details summary");assert.equal(await evaluate(chrome,"document.querySelector('#solo-delete-form').checkValidity()"),false);await capture(chrome,"solo-delete-confirm-375",manifest);await click(chrome,"#solo-delete-details summary");await click(chrome,"#solo-continue");
+        await click(chrome,"#solo-delete-details summary");assert.equal(await evaluate(chrome,"document.querySelector('#solo-delete-form').checkValidity()"),false);await capture(chrome,"solo-delete-confirm-375",manifest);
+        const targetSize=await evaluate(chrome,`(()=>{const l=document.querySelector('.solo-delete-confirm').getBoundingClientRect(),c=document.querySelector('#solo-delete-ack').getBoundingClientRect();return {labelHeight:l.height,checkboxWidth:c.width,checkboxHeight:c.height}})()`);
+        assert.ok(targetSize.labelHeight>=44&&targetSize.checkboxWidth>=20&&targetSize.checkboxHeight>=20,JSON.stringify(targetSize));
+        await type(chrome,"#solo-delete-name","U2單機居民");
+        await key(chrome,"Tab","Tab",9);
+        assert.equal(await evaluate(chrome,"document.activeElement.id"),"solo-delete-ack");
+        await key(chrome," ","Space",32);
+        assert.equal(await evaluate(chrome,"document.querySelector('#solo-delete-ack').checked"),true);
+        assert.equal(await evaluate(chrome,"document.querySelector('#solo-delete-form').checkValidity()"),true);
+        await wheelToControl(chrome,"#solo-delete-submit");
+        await capture(chrome,"solo-delete-valid-end-375",manifest);
+        // Native dialog can suspend the mouse-release command: listen before clicking,
+        // cancel the actual browser confirmation, then await the original click.
+        const opening=chrome.waitForEvent("Page.javascriptDialogOpening");
+        const submitted=click(chrome,"#solo-delete-submit");
+        const dialog=await Promise.race([opening,submitted.then(()=>opening)]);
+        const closing=chrome.waitForEvent("Page.javascriptDialogClosed");
+        const [,closed]=await Promise.all([chrome.send("Page.handleJavaScriptDialog",{accept:false}),closing]);
+        await submitted;
+        assert.equal(dialog.type,"confirm");assert.match(dialog.message,/確定永久刪除「U2單機居民」/);
+        assert.equal(closed.result,false);
+        assert.deepEqual(deletePosts,[],"取消確認不可送出刪除 POST");
+        assert.equal(await evaluate(chrome,"document.querySelector('#solo-lobby').hidden"),false);
+        assert.equal(await evaluate(chrome,"document.querySelector('#solo-character-name').textContent"),"U2單機居民");
+        await capture(chrome,"solo-delete-cancelled-375",manifest);
+        await click(chrome,"#solo-delete-details summary");await click(chrome,"#solo-continue");
       }else{
         await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");await closeResult(chrome);await entry(chrome);
         await type(chrome,'#login-form [name="username"]',"u2landing");await type(chrome,'#login-form [name="password"]',"u2-test-password");await click(chrome,'#login-form button[type="submit"]');
       }
       await until(chrome,"document.querySelector('#game')?.hidden===false","actual continue/login");await closeResult(chrome);
       const name=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.character?.name})()");
-      assert.equal(name,mode==="solo"?"U2單機居民":"U2多人居民");await chrome.stop();chrome=null;await web.stop();web=null;
+      assert.equal(name,mode==="solo"?"U2單機居民":"U2多人居民");
+      if(mode==="solo")assert.deepEqual(deletePosts,[],"取消後續玩仍不可送出刪除 POST");
+      await chrome.stop();chrome=null;await web.stop();web=null;
     }
-    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,mobileVerticalWheel:true,nativeAuthNavigation:true,deleteConfirmationRetained:true,human:false,screenshots:manifest}));
+    console.log("U2A_LANDING "+JSON.stringify({towns:4,cells:192,axes:29,widths:[1440,768,375],actualCreate:true,actualMultiLogin:true,actualSoloContinue:true,mobileScroll:true,mobileVerticalWheel:true,nativeAuthNavigation:true,deleteConfirmationRetained:true,mobileFullCreateWheel:true,nativeDeleteCancel:true,noDeletePost:true,deleteKeyboardFocus:true,human:false,screenshots:manifest}));
   }finally{if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({human:false,screenshots:manifest},null,2));if(chrome)await chrome.stop();if(web)await web.stop();rmSync(root,{recursive:true,force:true});}
 });

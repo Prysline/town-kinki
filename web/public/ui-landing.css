@@ -53,3 +53,15 @@
 }
 #landing :is(#login-form,#register-form) { scroll-margin-top: 1rem; }
 #landing :is(#login-form,#register-form):target { border-color: var(--town-action-bg); }
+
+/* U2c: native deletion consent remains a label/checkbox, with a larger touch target. */
+#landing #solo-lobby .solo-delete-confirm {
+  min-height: 44px; padding: .45rem .25rem; align-items: center; border-radius: 6px;
+  cursor: pointer;
+}
+#landing #solo-lobby .solo-delete-confirm input {
+  width: 20px; height: 20px; margin: 0; flex: 0 0 auto;
+}
+#landing #solo-lobby .solo-delete-confirm:focus-within {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
