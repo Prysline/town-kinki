@@ -1,0 +1,42 @@
+/* U1a: presentation only. Imported before legacy rules; scoped selectors
+   intentionally outrank the old generic rules without changing theme tokens.
+   No map, compact-status, facility, energy, danger, hidden or business rules. */
+:root .header {
+  min-height: 68px;
+}
+:root .header .identity {
+  min-width: 0;
+}
+:root .header .identity h1 {
+  line-height: 1.3;
+}
+:root .header .identity p {
+  color: #e1eee5;
+}
+:root .header #logout {
+  border-radius: 7px;
+}
+:root .header #logout:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+:root .landing-layout .card {
+  border-radius: 12px;
+}
+:root .landing-actions .field-box {
+  border-radius: 7px;
+}
+:root .landing-actions :is(#login-form, #register-form) input,
+:root .landing-actions :is(#login-form, #register-form) button[type="submit"] {
+  min-height: 44px;
+  border-radius: 7px;
+}
+:root .landing-actions :is(#login-form, #register-form) :is(input, button):focus-visible {
+  outline: 3px solid #295c45;
+  outline-offset: 2px;
+}
+@media (max-width: 780px) {
+  :root .header {
+    min-height: 60px;
+  }
+}

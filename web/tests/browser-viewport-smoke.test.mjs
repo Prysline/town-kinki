@@ -315,13 +315,16 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     await fill(chrome,'#bank-form [name="amount"]',"100");
     const before=await evaluate(chrome,"(async()=>{const j=await(await fetch('/api/state')).json();return {money:j.character.money,bank:j.character.bank}})()");
     await click(chrome,'#bank-form button[value="deposit"]');
-    await until(chrome,"(document.querySelector('#bank')?.textContent?.length||0)>0","銀行資料刷新");
+    await until(chrome,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('存款完成')","銀行與城鎮返回完整完成");
+    await dismiss(chrome); // Existing click helper already uses this result-confirmation path.
+    await until(chrome,"!document.querySelector('#result-dialog')?.open","銀行結果確認關閉");
     const after=await evaluate(chrome,"(async()=>{const j=await(await fetch('/api/state')).json();return {money:j.character.money,bank:j.character.bank}})()");
     assert.equal(after.money,before.money-100,"Chrome 存款應真實扣現金");
     assert.equal(after.bank,before.bank+100,"Chrome 存款應真實增加銀行資產");
     // 僅在隔離 Chrome 測試存檔加入兩週稅務紀錄，驗證 UI 不隱藏較早欠稅。
     const historyDb=new DatabaseSync(join(workspace,"sqlite","solo.sqlite"));
     try{
+      historyDb.exec("PRAGMA busy_timeout=5000");
       const add=historyDb.prepare(
         "INSERT INTO bank_tax_assessments(user_id,tax_day,assessment_base,kpoint,rate_percent,gross,discount,due,paid,unpaid,created_at) VALUES(1,?,?,0,1,?,0,?,?,?,?)"
       );
@@ -394,6 +397,27 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
     assert.equal(continued.name,"Chrome測試居民");
     assert.ok(continued.bank>=after.bank);
     assert.ok(continued.purchases>=1);
+    // Station view uses the real DOM and click-to-HTTP path, not a direct move POST.
+    const stationBefore=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();
+      return {townId:s.character.townId,money:s.character.money,towns:s.towns,routes:s.trainDestinations};})()`);
+    const destination=stationBefore.towns.find(t=>t.id!==stationBefore.townId&&stationBefore.routes.some(r=>r.townId===t.id&&r.fare>0&&r.fare<=stationBefore.money));
+    assert.ok(destination,"車站需有合法可負擔的電車目的地");
+    const fare=stationBefore.routes.find(r=>r.townId===destination.id).fare;
+    const selector='#towns button:nth-child('+(stationBefore.towns.indexOf(destination)+1)+')';
+    const fareText=new Intl.NumberFormat("zh-TW").format(fare)+" 元";
+    for(const width of [1440,768,375]){
+      await viewport(chrome,width,width===375?812:900);
+      assert.equal(await evaluate(chrome,"document.querySelectorAll('#towns button').length"),stationBefore.towns.length);
+      assert.equal(await evaluate(chrome,"document.querySelector('#towns button.active').disabled"),true);
+      assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").disabled"),false);
+      assert.match(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+"+' small').textContent"),new RegExp(fareText));
+    }
+    await click(chrome,selector);
+    await until(chrome,"document.querySelector('#towns button.active span')?.textContent==="+JSON.stringify(destination.name),"真正電車到站及更新當前城鎮");
+    const stationAfter=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return {townId:s.character.townId,money:s.character.money};})()`);
+    assert.deepEqual(stationAfter,{townId:destination.id,money:stationBefore.money-fare});
+    console.log("M1_STATION_CHROME "+JSON.stringify({widths:[1440,768,375],from:stationBefore.townId,to:destination.id,fare,realClick:true}));
+
   }finally{
     await chrome?.stop();
     await web?.stop();
@@ -997,7 +1021,7 @@ test("Chrome 多人街頭格鬥：真實按鈕送出戰鬥、展開戰報、手�
     assert.deepEqual(seeded,[200,200,200,200]);
     const setCash=amount=>{
       const db=new DatabaseSync(join(workspace,"sqlite","multi.sqlite"));
-      try{db.prepare("UPDATE characters SET money=?,bank=1000000 WHERE name=?").run(amount,"格鬥居民乙");}
+      try{db.exec("PRAGMA busy_timeout=5000");assert.equal(db.prepare("UPDATE characters SET money=?,bank=1000000 WHERE name=?").run(amount,"格鬥居民乙").changes,1);}
       finally{db.close();}
     };
     setCash(14999);
@@ -1538,6 +1562,67 @@ test("Chrome AP-05：地圖溫泉、八種浴池、入浴重載及跨視埠出�
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
 
+test("BK-05 Chrome actual stock map, buy/sell, clear, town returns and read-only refresh",{timeout:90000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-stock-chrome-"));
+  let web=null,chrome=null;
+  try{
+    const dataDir=join(workspace,"sqlite");
+    web=await startWeb(dataDir);chrome=await openChrome(join(workspace,"chrome"));
+    const dbPath=join(dataDir,"solo.sqlite");
+    const withDb=fn=>{const d=new DatabaseSync(dbPath);try{d.exec("PRAGMA busy_timeout=5000");return fn(d);}finally{d.close();}};
+    const returns=()=>withDb(d=>d.prepare("SELECT COUNT(*) n FROM stock_receipts WHERE args_json=?").get('["town-return"]').n);
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    // Capture the actual registered 30-second callback, leaving real interval intact.
+    // Invoke it under controlled test timing rather than waiting through a full interval.
+    await chrome.send("Page.addScriptToEvaluateOnNewDocument",{source:`(()=>{const original=window.setInterval;window.setInterval=function(fn,ms,...args){if(ms===30000)window.stockPollTest=fn;return original.call(this,fn,ms,...args);};})()`});
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION,"建角");
+    await fill(chrome,'#create-form [name="name"]',"股票瀏覽器居民");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","建角完成");
+    assert.equal(returns(),1);
+    withDb(d=>d.exec("UPDATE characters SET money=1000000,bank=1000000"));
+    await click(chrome,"#refresh");await until(chrome,"document.querySelector('#money').textContent.includes('1,000,000')","受控資金");
+    assert.equal(returns(),1);
+    await click(chrome,"#map-edit-toggle");
+    await evaluate(chrome,"(()=>{const p=document.querySelector('#map-palette');p.value='株';p.dispatchEvent(new Event('change',{bubbles:true}));return p.value})()");
+    await click(chrome,'#town-map button[aria-label^="A1："]');
+    await until(chrome,"document.querySelector('#town-map button[aria-label^=\"A1：股票交易所\"]')!==null","實際配置股票設施");
+    await click(chrome,"#map-edit-toggle");await click(chrome,'#town-map button[aria-label^="A1：股票交易所"]');
+    await until(chrome,"!document.querySelector('#stock-controls').hidden&&!document.querySelector('#stock-buy').disabled","地圖開啟股票交易");
+    assert.equal(returns(),1);
+    const state=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const before=await state();const price=before.stock.market.prices[0];
+    await fill(chrome,"#stock-quantity","2");await click(chrome,"#stock-buy");
+    await until(chrome,"document.querySelector('#stock-notice').textContent.includes('交易完成')&&!document.querySelector('#stock-buy').disabled","買入完成");
+    let after=await state();assert.equal(after.character.money,before.character.money-price*2);assert.equal(after.character.bank,before.character.bank);
+    assert.equal(after.stock.holdings[0].shares,2);
+    await viewport(chrome,375,812);
+    await fill(chrome,"#stock-quantity","1");await click(chrome,"#stock-sell");
+    await until(chrome,"document.querySelector('#stock-holdings tr:first-child td:nth-child(3)').textContent==='1'&&!document.querySelector('#stock-sell').disabled","賣出完成");
+    after=await state();assert.equal(after.character.money,before.character.money-price);
+    await evaluate(chrome,"window.confirm=()=>true");await click(chrome,"#stock-clear");
+    await until(chrome,"document.querySelector('#stock-notice').textContent.includes('已清算')&&!document.querySelector('#stock-clear').disabled","清算完成");
+    after=await state();assert.equal(after.character.money,before.character.money);assert.equal(after.stock.history.length,1);assert.equal(returns(),1);
+    await click(chrome,"#town-return");await until(chrome,"!document.querySelector('#town-return').disabled&&document.querySelector('#stock-controls').hidden","主動返回");
+    assert.equal(returns(),2);
+    await click(chrome,"#logout");await until(chrome,"!document.querySelector('#solo-lobby').hidden","單機首頁");
+    await click(chrome,"#solo-continue");await until(chrome,"!document.querySelector('#game').hidden","繼續遊戲");
+    assert.equal(returns(),3);
+    await click(chrome,"#refresh");await pause(250);assert.equal(returns(),3);
+    assert.equal(await evaluate(chrome,"typeof window.stockPollTest"),"function");
+    await evaluate(chrome,"(async()=>{await window.stockPollTest();await window.stockPollTest();return true})()");
+    assert.equal(returns(),3);
+    // A normal bank action uses the real UI/HTTP and original default return semantics.
+    await click(chrome,"#facility-tab-bank");
+    const beforeDeposit=await state();
+    await fill(chrome,'#bank-form [name="amount"]',"100");await click(chrome,'#bank-form button[value="deposit"]');
+    await until(chrome,"document.querySelector('#result-dialog-message')?.textContent?.includes('存款完成')","銀行完成並返回");
+    const deposited=await state();assert.equal(deposited.character.money,beforeDeposit.character.money-100);
+    assert.equal(deposited.character.bank,beforeDeposit.character.bank+100);
+    assert.equal(returns(),4);
+    console.log("UI_STOCK "+JSON.stringify({widths:[1440,375],buy:true,sell:true,clear:true,townReturns:returns(),bankReturn:true,pollReadOnly:true,controlledPollCallback:true}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
 test("Chrome M1：自販機真實地圖入口、原價結帳、獨立收據及移除建築",{
   timeout:90000
 },async()=>{
@@ -2048,5 +2133,77 @@ test("Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據�
     }
     await visit();
     assert.equal(await evaluate(chrome,"document.querySelector('#room-body .bank-ledger-list li').textContent"),receipt);
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+
+// Controlled saved-map coverage, not the player's private deployed map.
+// Do not replace the existing B5 AP-05 bathing/reload/exit regression.
+test("Chrome AP-05：四城已保存地圖的 C8 與其他溫泉格、C 聯賽入口及新版靜態資源快取",{timeout:120000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-map-entries-"));
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(join(workspace,"sqlite"));
+    for(const path of ["/","/static/index.html","/static/app.js","/static/town-home.js","/static/style.css","/static/modules/station-view.js"]){
+      const response=await fetch(web.url+path);
+      assert.equal(response.status,200,path);
+      assert.equal(response.headers.get("cache-control"),"no-store",path);
+      assert.ok((await response.text()).length>0,path);
+    }
+    chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,CREATE_FORM_READY_EXPRESSION,"建角");
+    await evaluate(chrome,"window.confirm=()=>true");
+    await fill(chrome,'#create-form [name="name"]',"四城設施驗收");await click(chrome,"#create-submit");
+    await until(chrome,"!document.querySelector('#game')?.hidden","角色主畫面");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const post=(path,data)=>evaluate(chrome,`(async()=>{const r=await fetch(${JSON.stringify("/api/"+path)},{method:"POST",headers:{"Content-Type":"application/json"},body:${JSON.stringify(JSON.stringify(data))}});return {status:r.status,body:await r.json()}})()`);
+    const observed=[];
+    for(const townId of [0,1,2,3]){
+      if(townId!==0){
+        const moved=await post("move",{townId});
+        assert.equal(moved.status,200,JSON.stringify(moved.body.error));
+        assert.equal(moved.body.character.townId,townId);
+      }
+      for(const [row,column,symbol] of [[2,7,"温泉"],[5,townId+9,"温泉"],[4,4,"キャラ"]]){
+        const placed=await post("map/tile",{row,column,symbol});
+        assert.equal(placed.status,200,JSON.stringify(placed.body.error));
+        assert.equal(placed.body.map.source,"web-edited");
+        assert.equal(placed.body.map.cells[row*16+column].raw,symbol);
+      }
+      await chrome.send("Page.reload");
+      await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","保存地圖重載");
+      if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
+      await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#town-map button[aria-label^=\"C8：\"]'))","四城地圖已呈現");
+      const state=await get();
+      assert.equal(state.character.townId,townId);assert.equal(state.map.townId,townId);
+      assert.equal(state.map.configured,true);assert.equal(state.map.source,"web-edited");
+      assert.equal(state.onsen.available,true);
+      const cells=state.map.cells.filter(c=>c.key==="温泉");
+      assert.equal(cells.length,2);
+      assert.ok(cells.some(c=>c.row===2&&c.column===7));
+      const league=state.map.cells.find(c=>c.key==="キャラ");
+      assert.ok(league);
+      for(const c of cells){
+        assert.deepEqual([c.raw,c.key,c.label,c.category,c.image],["温泉","温泉","溫泉","facility","onsen.gif"]);
+      }
+      assert.deepEqual([league.raw,league.key,league.label,league.category],["キャラ","キャラ","C 聯盟","facility"]);
+      const location=c=>"ABCDEFGHIJKL"[c.row]+(c.column+1);
+      // Navigate each actually configured onsen; switch to another facility
+      // first so a stale selected tab cannot satisfy the onsen assertion.
+      for(const c of cells){
+        await click(chrome,'#town-map button[aria-label^="'+location(league)+'："]');
+        await until(chrome,"!document.querySelector('#facility-pane-battle').hidden&&document.activeElement?.id==='c-league-panel'","C 聯賽地圖入口");
+        const label=location(c)+"：";
+        await click(chrome,'#town-map button[aria-label^="'+label+'"]');
+        await until(chrome,"!document.querySelector('#facility-pane-onsen').hidden&&document.activeElement?.id==='onsen-panel'","溫泉入口 "+townId+" "+label);
+        assert.equal(await evaluate(chrome,"document.querySelectorAll('#onsen-options button').length"),8);
+        observed.push({townId,location:location(c),raw:c.raw,key:c.key,label:c.label,category:c.category,source:state.map.source});
+      }
+      const after=await get();
+      assert.equal(after.onsen.active,null);
+      assert.equal(after.cLeague.started,state.cLeague.started,"導航不自行啟動賽季");
+    }
+    console.log("AP05_CONFIGURED_MAP_ENTRY "+JSON.stringify({controlled:true,human:false,realClick:true,onsen:observed,cLeagueTowns:[0,1,2,3]}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
