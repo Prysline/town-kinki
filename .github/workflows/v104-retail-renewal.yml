@@ -1,0 +1,44 @@
+name: V104 actual renewal persistence (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v104-retail-renewal-persistence-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [V-independent-actual-retail, A-authored-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v104-renewal"
+          git worktree add --detach "$DIR" 6db4dadf61ad8ee3fdc96c27618ed7a222a7a1b6
+          test "$(git -C "$DIR" rev-parse HEAD)" = 6db4dadf61ad8ee3fdc96c27618ed7a222a7a1b6
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 6e2f0bad584d634d4fcee3175a462538d3734652
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object command.pl)" = 56ab47085701368c2812f8a676a7fe3910406570
+          test "$(git -C "$DIR" hash-object web/src/retail.mjs)" = 435e96636e3c22067c4e57a231009d5f42ea2c48
+          if [ "$KIND" = V-independent-actual-retail ]; then
+            cp web/scripts/v104-retail-renewal.mjs "$DIR/web/tests/v104-retail-renewal.mjs"
+            cd "$DIR/web"
+            node --test tests/v104-retail-renewal.mjs
+          else
+            cd "$DIR/web"
+            echo "V104_A_AUTHORED original candidate tests; not V oracle"
+            node --test tests/inventory-direct-sale-source.test.mjs tests/inventory-direct-sale-retail.test.mjs tests/player-store.test.mjs tests/recycle.test.mjs
+          fi
