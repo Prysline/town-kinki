@@ -70,7 +70,7 @@ const defaultStats = () => Object.fromEntries(["kokugo","suugaku","rika","syakai
 
 
 const original=readFileSync(resolve(root,"../event.pl"),"utf8");
-assert.match(original,/if \(\$event_rand == 30\)\s*\{\s*\$my_rand = int\(rand\(5\)\+1;\s*&coupon_get\(\$my_rand\);/);
+assert.match(original,/if \(\$event_rand == 30\)\s*\{\s*\$my_rand = int\(rand\(5\)\)\+1;\s*&coupon_get\(\$my_rand\);/);
 const t0=Date.UTC(2026,11,1,4),day=86400000;
 function inspect(srv){
  const db=new DatabaseSync(join(srv.directory,"multi.sqlite"),{readOnly:true});try{
