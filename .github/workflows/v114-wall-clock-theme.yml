@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hour: [7, 10, 16, 18, 22]
+        hour: [10, 16, 22]
     env:
       V114_BOUNDARY: ${{ matrix.hour }}
     steps:

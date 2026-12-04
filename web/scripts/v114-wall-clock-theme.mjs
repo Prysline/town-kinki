@@ -196,13 +196,16 @@ async function click(cdp,selector){
   await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:info.x,y:info.y,button:"left",clickCount:1});
   await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:info.x,y:info.y,button:"left",clickCount:1});
 }
-async function viewport(cdp,width,height){
+async function setViewport(cdp,width,height){
   await cdp.send("Emulation.setDeviceMetricsOverride",{
     width,height,deviceScaleFactor:1,mobile:width<=768,
     screenWidth:width,screenHeight:height
   });
   await pause(150);
+}
+async function assertViewport(cdp,width){
   const actual=await evaluate(cdp,"({width:innerWidth,client:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");
+  console.log("V115_VIEWPORT_ACTUAL "+JSON.stringify({expected:width,...actual}));
   assert.equal(actual.width,width,"Chrome 視埠寬度不符");
   assert.ok(actual.scroll<=actual.client+8,
     width+"px 文件寬度溢出："+JSON.stringify(actual));
@@ -337,7 +340,8 @@ test("V114 same-document real-wall-clock transition "+hour+":00",{timeout:120000
   chrome=await openChrome(join(root,"profile"));
   await chrome.send("Page.enable");await chrome.send("Runtime.enable");
   await chrome.send("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
-  await viewport(chrome,...widths[hour]);
+  // Apply metrics before navigation; about:blank lacks the product viewport meta tag.
+  await setViewport(chrome,...widths[hour]);
   const tomorrow=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000+86400000;
   const boundary=tomorrow+hour*3600000;
   // Exactly one initial offset fixture before first game document; from now on the real wall clock alone advances time.
@@ -345,6 +349,7 @@ test("V114 same-document real-wall-clock transition "+hour+":00",{timeout:120000
   const fixed=offset();
   await navigate(chrome,web.url);
   await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","initial game/map");
+  await assertViewport(chrome,widths[hour][0]);
   await assertTheme(chrome,pair[0],"#town-map");
   const s0=await state(chrome), initial=await read();
   assert.equal(s0.zone,"Asia/Taipei");assert.equal(s0.mode,"solo");assert.equal(s0.name,"V114時鐘居民");
