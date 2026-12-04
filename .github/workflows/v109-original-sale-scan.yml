@@ -21,13 +21,14 @@ jobs:
           node --version
           perl -v
           DIR="$RUNNER_TEMP/v109-original-sale"
-          git worktree add --detach "$DIR" e75e773daa73fcd5cddf1ef305a589247ef3d731
-          test "$(git -C "$DIR" rev-parse HEAD)" = e75e773daa73fcd5cddf1ef305a589247ef3d731
-          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 97f9ec96fdedfede4adb526e1dc229052dbc0df2
+          git worktree add --detach "$DIR" 215d1f1bccf7367165773068e7565dec653dd8d6
+          test "$(git -C "$DIR" rev-parse HEAD)" = 215d1f1bccf7367165773068e7565dec653dd8d6
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = b884cc3785ff3d6fa596ab06cfeedfbb99455193
           git -C "$DIR" rev-parse HEAD HEAD^{tree}
           test "$(git -C "$DIR" hash-object basic.cgi)" = 557446ddf45cbd903811ac2211961e27ee1a47b8
           test "$(git -C "$DIR" hash-object town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
-          test "$(git -C "$DIR" hash-object web/src/legacy-mono-order.mjs)" = d3b9086e02bb3959b6f38899a3d8932dce8869b3
+          test "$(git -C "$DIR" hash-object web/src/legacy-mono-order.mjs)" = 008811aa568c93e830a9ee3b24e39d1ba8e09dfd
+          test "$(git -C "$DIR" hash-object web/src/inventory-direct-sale-source.mjs)" = 549c69ba15cc06bd741364c79330917e2ea2ae86
           git -C "$DIR" hash-object web/src/inventory-direct-sale-source.mjs
           cp web/scripts/v109-original-sale-scan.mjs "$DIR/web/tests/v109-original-sale-scan.mjs"
           cd "$DIR/web"

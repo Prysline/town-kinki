@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {planLegacyMonoItemWriteback} from "../src/legacy-mono-order.mjs";
-import {resolveDirectSaleSelection} from "../src/inventory-direct-sale-source.mjs";
+import {resolveDirectSaleSelection,projectFrozenDirectSaleForms} from "../src/inventory-direct-sale-source.mjs";
 const read=p=>new TextDecoder("utf-8",{fatal:true}).decode(readFileSync(new URL("../../"+p,import.meta.url)));
 const basic=read("basic.cgi"),lib=read("town_lib.pl");
 const itemBegin=basic.indexOf("sub item {"),doBegin=basic.indexOf("sub item_do {",itemBegin),doEnd=basic.indexOf("sub job_change {",doBegin);
@@ -132,5 +132,39 @@ test("V109 original public item form gate differs from raw name/category POST ac
   const raw=invoke(dir,file,{category:"B"});success(raw,36,["cooling"]);
   assert.equal(projection(rows,"B").price,36);
   console.log("V109_UI_GATE "+JSON.stringify({nijyuOk:"no",sameNameDifferentCategory:true,originalFormReachable:false,rawPostSold:true,syntaxAdaptedItemDo:true,rawDelta:36,webPublicSaleTested:false,human:false}));
+ });
+});
+
+test("V113 original per-row duplicate forms and actual ordered POST after full item writeback",()=>{
+ const cases=[
+  {key:"two-positive",rows:[row("A","same","marker-early",{price:11}),row("A","same","marker-later",{price:99})],forms:[[true,true],[true,true]],sold:"marker-early",delta:33,remaining:["marker-later"]},
+  {key:"purchase-wait",rows:[row("A","same","marker-fresh",{bought:NOW-59}),row("A","same","marker-ready",{bought:NOW-60,price:12})],forms:[[true,false],[true,true]],sold:"marker-ready",delta:36,remaining:["marker-fresh"]},
+  {key:"hidden-zero-exact-boundary",rows:[row("A","same","marker-zero",{dur:0,last:NOW-60}),row("A","same","marker-visible",{price:11})],forms:[[false,false],[true,true]],sold:"marker-zero",delta:0,remaining:["marker-visible"]},
+  {key:"past-boundary-cleanup",rows:[row("A","same","marker-exhausted",{dur:0,last:NOW-61}),row("A","same","marker-survivor",{price:11})],forms:[[true,true]],sold:"marker-survivor",delta:33,remaining:[]}
+ ];
+ for(const c of cases)withFile(c.rows,(dir,file)=>{
+   const view=invoke(dir,file,{op:"item"});assert.equal(view.code,0,view.error);
+   const visibleRows=view.html.split('<tr bgcolor=#ccff99 align=center><td nowrap align=left').slice(1);
+   // The original includes a row's unique comment in its following detail
+   // row. Match that detail, not a duplicated name/category form value.
+   const forms=view.rows.map(f=>{
+     const parts=visibleRows.filter(p=>p.includes("【 備考 】 "+f[29]));
+     assert.equal(parts.length,Number(f[21])>0?1:0,f[29]);
+     if(!parts.length)return [false,false];
+     const body=parts[0].split("</td>")[0];
+     const use=body.includes('value="'+f[1]+"\t"+f[0]+'" name="syo_hinmoku"');
+     return [use,use&&body.includes('value="baikyaku" name="command"')];
+   });
+   assert.deepEqual(forms,c.forms,c.key);
+   const quoteRows=view.rows.map(f=>({name:f[1],category:f[0],durability:Number(f[21]),unit:f[22],intervalMinutes:Number(f[23]),lastUsedAt:Number(f[26]),purchasedAt:Number(f[30]),unitPrice:Number(f[31])}));
+   const projected=projectFrozenDirectSaleForms({rows:quoteRows,now:NOW,mealCooldownUntil:NOW}).map(f=>[f.useForm,f.saleForm]);
+   assert.deepEqual(projected,forms,c.key);
+   assert.ok(forms.some(f=>f[1]),"at least one legitimate original sale form");
+   const selection=projection(view.rows);
+   assert.equal(selection.status,"sold");assert.equal(view.rows[selection.index][29],c.sold);
+   assert.equal(selection.price,c.delta);
+   const raw=invoke(dir,file,{category:"A",name:"same"});
+   success(raw,c.delta,c.remaining);
+   console.log("V113_DUPLICATE_FORM_POST "+JSON.stringify({case:c.key,before:markers(view),forms,postedName:"same",postedCategory:"A",selected:c.sold,delta:c.delta,remaining:markers(raw),selectedFormVisible:forms[selection.index][1],identicalNameCategoryPost:true,completeOriginalItem:true,syntaxAdaptedItemDo:true,webPublicSale:false,human:false}));
  });
 });
