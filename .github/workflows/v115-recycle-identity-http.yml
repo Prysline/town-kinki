@@ -1,0 +1,49 @@
+name: V115 recycle legal HTTP identity (isolated)
+on:
+  push:
+    branches: ['validation/v115-recycle-identity-http-20261205']
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal
+            target: 79c2b4b84a233ba35c1e02461687c0de72298f0b
+            tree: 244be070c6501b13f5f40af90fdddb1dc8eabe11
+            recycle: a4d3d98e8a0cb8cc55a3db037789c9d398c528b6
+          - subject: candidate-a279
+            target: efb59739a1e40909f777b748238da453c1549921
+            tree: 6ee4cc4e036aa594f60dda048f0c125c87eaa9cb
+            recycle: 11dd68e56f42759e5a0425774c7b8269de513b21
+    name: ${{ matrix.subject }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          TARGET: ${{ matrix.target }}
+          TREE: ${{ matrix.tree }}
+          RECYCLE: ${{ matrix.recycle }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          DIR="$RUNNER_TEMP/v115-recycle"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/recycle.mjs)" = "$RECYCLE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/recycle.mjs)" = d913cbd29673dc5d009b202f1c1343a3801ca94e
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v115-recycle-identity-http.mjs
+          echo "V115_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v115-recycle-identity-http.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v115-recycle-identity-http.mjs
+          node --test scripts/v115-recycle-identity-http.mjs
