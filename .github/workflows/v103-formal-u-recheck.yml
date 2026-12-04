@@ -1,4 +1,4 @@
-name: V103 formal and U exact recheck (DO NOT MERGE)
+name: V113 formal post-U merge exact recheck (DO NOT MERGE)
 on:
   push:
     branches: [validation/v103-formal-u-recheck-20261204]
@@ -13,42 +13,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - subject: formal-231-v03
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+          - subject: formal-post280-v03-original
+            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
+            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
             kind: v03
-          - subject: formal-231-v48
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+          - subject: formal-post280-v48-original
+            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
+            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
             kind: v48
-          - subject: formal-231-v51-original
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+          - subject: formal-post280-v51-original
+            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
+            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
             kind: v51
-          - subject: formal-231-v56-original
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+          - subject: formal-post280-v56-original
+            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
+            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
             kind: v56
-          - subject: formal-231-time-V
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
+          - subject: formal-post280-v-time-original
+            sha: 4661bfd39348aae0a843ea1145ea02cd9c4fe98b
+            tree: fc1d8a9c4e47c63a4ec6ec166a9b978442c94335
             kind: v-time
-          - subject: U1b.6-time-V
-            sha: 3a94b507ce0ebaa8f731f11cda3a0adca15ea7b1
-            tree: f2f508cde98cad51a0429e2732d8edac4b9ee618
-            kind: v-time
-          - subject: U1b.6-U-authored-original
-            sha: 3a94b507ce0ebaa8f731f11cda3a0adca15ea7b1
-            tree: f2f508cde98cad51a0429e2732d8edac4b9ee618
-            kind: u-time
-          - subject: 282-red-pin-browser-repeat
-            sha: 047fec8c4f2e8cc7f16fd102e88200fd7b0be93c
-            tree: ea038ed38d13dd69e4e9d1492b77eaa0297dc377
-            kind: smoke
-          - subject: formal-231-browser-repeat
-            sha: f54a613d0146bb8a14dbc2f20655f6175f0719c8
-            tree: 32f3485f51449c6495f34ae3a32120277165d36a
-            kind: smoke
     steps:
       - uses: actions/checkout@v4
         with:
