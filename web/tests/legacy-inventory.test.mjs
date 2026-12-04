@@ -252,6 +252,12 @@ test("persistent mono order: migration keeps old rows unknown, append is owner-s
     assert.deepEqual(readLegacyMonoOrder(db,2),[second,third]);
     assert.equal(db.prepare("SELECT 1 FROM legacy_mono_order WHERE item_id=?").get(first),undefined);
     assert.equal(db.prepare("SELECT 1 FROM legacy_mono_order WHERE item_id=?").get(historical),undefined);
+    db.prepare(`INSERT INTO legacy_inventory_items
+      (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+      VALUES(2,'__web_unverified__',88,'日用品','test','無',1,'回',?,0,'[]')`).run(nowSecs);
+    assert.equal(readLegacyMonoOrder(db,2),null);
+    insert(2,89);
+    assert.equal(readLegacyMonoOrder(db,2),null);
   }finally{db.close();rmSync(workspace,{recursive:true,force:true});}
 });
 

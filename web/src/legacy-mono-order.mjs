@@ -9,7 +9,12 @@ export function initLegacyMonoOrder(db){
     );
     CREATE TRIGGER IF NOT EXISTS legacy_mono_order_append
     AFTER INSERT ON legacy_inventory_items
-    WHEN substr(NEW.original_id,1,6)='__web_'
+    -- Only source paths with a verified original append / in-place contract.
+    -- An unreviewed Web origin makes the complete order unknown instead.
+    WHEN NEW.original_id IN (
+      '__web_retail__','__web_store__','__web_recycle__','__web_gift__',
+      '__web_fishing__','__web_crafting__','__web_coupon__','__web_treasure__'
+    )
       AND NOT EXISTS (
         SELECT 1 FROM legacy_inventory_items i
         LEFT JOIN legacy_mono_order o ON o.item_id=i.id

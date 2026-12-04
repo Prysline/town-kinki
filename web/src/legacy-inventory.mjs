@@ -165,6 +165,9 @@ export function importLegacyInventory(db,parsed,{originalId,sourceFile,now=Date.
       const inserted=stmt.run(userId,originalId,item.sourceLine,item.category,item.name,item.effect,
         item.durability,item.durabilityUnit,item.purchasedAt,item.lastUsedAt,
         JSON.stringify(item.rawFields));
+      // The import itself, not any reserved-looking source ID, establishes
+      // file order. Do not leave inferred append metadata on mixed imports.
+      db.prepare("DELETE FROM legacy_mono_order WHERE item_id=?").run(inserted.lastInsertRowid);
       if(order)order.run(inserted.lastInsertRowid,item.sourceLine);
     }
     if(insurance) {
