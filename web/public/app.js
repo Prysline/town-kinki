@@ -203,6 +203,20 @@ function updateTownTheme() {
   const phase=townTimePhase(browserGameNow(),state.gameTimeZone||"Asia/Taipei");
   if(document.documentElement.dataset.townTime!==phase)
     document.documentElement.dataset.townTime=phase;
+  // U3a: the heading is a projection of this existing synchronized clock.
+  // No additional clock, request, timer, or gameplay authority.
+  if(state.character){
+    const name=state.towns.find(t=>t.id===state.character.townId)?.name||"未知";
+    const title=el("town-page-name"),clock=el("town-page-time");
+    if(title.textContent!==name)title.textContent=name;
+    const instant=new Date(browserGameNow());
+    const formatted=new Intl.DateTimeFormat("zh-TW",{
+      timeZone:state.gameTimeZone||"Asia/Taipei",year:"numeric",month:"2-digit",
+      day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"
+    }).format(instant);
+    if(clock.textContent!==formatted)clock.textContent=formatted;
+    clock.dateTime=instant.toISOString();
+  }
 }
 let timeAdvanceBusy=false;
 function renderSoloTime() {
