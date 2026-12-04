@@ -6,6 +6,7 @@ import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
 import {getRoomSlots,roomCapacity} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
 import {ordinaryReplenishedDurability,ordinaryReplenishmentAllowed} from "./purchase-replenishment.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
 export const PLAYER_STORE_ORIGIN="__web_store__";
 export const PLAYER_STORE_MAX_QUANTITY=5;
@@ -60,11 +61,17 @@ function activeRows(db,userId,now){
     .filter(x=>x.remaining>0);
 }
 function nextSourceLine(db,userId){
+  // Preserve buyer-owned receipt references and the forward watermark even
+  // when a seller account deletion cascades its historical sale receipts.
   const existing=db.prepare([
-    "SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items",
-    "WHERE user_id=?"
-  ].join(" ")).get(userId).n;
-  const n=Math.max(5000000,existing+1);
+    "SELECT COALESCE(MAX(source_line),0) AS n FROM (",
+    "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM player_shop_sales WHERE buyer_user_id=?",
+    "UNION ALL SELECT card_source_line FROM player_shop_sales WHERE buyer_user_id=? AND payment='bank'",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId,userId).n;
+  const n=Math.max(5000000,Math.max(existing,legacyInventorySeenLine(db,userId))+1);
   if(!Number.isSafeInteger(n))throw new Error("個人持有物來源行號超出範圍");
   return n;
 }

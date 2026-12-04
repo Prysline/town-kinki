@@ -16,6 +16,8 @@ import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,buyPlayerStore
 import {listPurchasedDirectSaleProjections,projectRetailDirectSale,projectPurchasedDirectSale,resolvePurchasedDirectSaleCandidate} from "../src/inventory-direct-sale-retail.mjs";
 import {heldInventoryRows} from "../src/inventory-life.mjs";
 import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
+import {initRecycleTables,sellToRecycle,RECYCLE_WAIT_MS} from "../src/recycle.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 
 const originalHouse=decodeLegacyText(readFileSync(new URL("../../original_house.cgi",import.meta.url)));
@@ -359,5 +361,66 @@ test("ordinary player-store day renewal may exceed five resulting sets but then 
     assert.throws(()=>buyPlayerStore(db,2,{...opts,quantity:1,requestId:"store_day_cap_reject"}),/五份/);
     assert.deepEqual(getItem(db),actual);assert.deepEqual(assets(),before);assert.deepEqual(stock(),beforeStock);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM player_shop_sales").get().n,2);
+  }finally{db.close();}
+});
+
+test("住宅店購入身份保留本人回執與跨來源刪列，店主刪帳後仍不重用曾見身份",()=>{
+  const db=fixture();try{
+    initRecycleTables(db);
+    const firstArgs=params("store_identity_first");
+    const first=buyPlayerStore(db,2,firstArgs);
+    const firstRow=getItem(db);
+    const sellAt=now+RECYCLE_WAIT_MS;
+    const sell=(line,requestId,at)=>sellToRecycle(db,2,{sourceLine:line,requestId,now:at,hasBuilding:()=>true});
+    sell(first.sourceLine,"store_identity_recycle1",sellAt);
+    assert.equal(getItem(db),undefined);
+    const assets=()=>db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all();
+    const saved=assets();
+    const replay=buyPlayerStore(db,2,firstArgs);
+    assert.equal(replay.replayed,true);assert.equal(replay.sourceLine,first.sourceLine);
+    assert.deepEqual(assets(),saved);assert.equal(getItem(db),undefined);
+    // Historical receipts from before watermark support are controlled fixtures.
+    // Both output and credit-card identity belong to the buyer, not the seller.
+    const historical=first.sourceLine+1000;
+    const history=db.prepare(`INSERT INTO player_shop_sales(buyer_user_id,seller_user_id,house_id,sku,name,
+      quantity,paid,payment,card_source_line,source_line,cashback,request_id,created_at)
+      VALUES(?,1,1,?,?,1,100,'bank',?,?,0,?,?)`);
+    history.run(2,soap.sku,soap.name,historical+1,historical,"store_identity_old",now);
+    history.run(3,soap.sku,soap.name,historical+3000,historical+2000,"store_identity_other",now);
+    const use=db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(?,?,?,?,?,?)");
+    use.run(2,historical+2,"store_identity_use",soap.name,"{}",now);
+    use.run(3,historical+4000,"store_identity_other_use",soap.name,"{}",now);
+    const second=buyPlayerStore(db,2,params("store_identity_second",{now:sellAt}));
+    assert.equal(second.sourceLine,historical+3);
+    assert.notEqual(getItem(db).id,firstRow.id);
+    const nextAt=sellAt+RECYCLE_WAIT_MS;
+    sell(second.sourceLine,"store_identity_recycle2",nextAt);
+    assert.equal(getItem(db),undefined);
+    assert.equal(legacyInventorySeenLine(db,2),second.sourceLine);
+    // This fixture's character FK has no cascade; remove that row first.
+    // Actual seller FK cascades both sale receipts, not the buyer's watermark.
+    db.exec("DELETE FROM characters WHERE user_id=1; DELETE FROM users WHERE id=1;");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM player_shop_sales WHERE buyer_user_id=2").get().n,0);
+    assert.equal(legacyInventorySeenLine(db,2),second.sourceLine);
+    db.exec(`INSERT INTO houses(id,owner_user_id,town_id,row_num,column_num,name,image,
+      interior_rank,purchase_price,original_plot,created_at)
+      VALUES(1,3,3,0,0,'新店','house/kamakura.gif',3,6500000,'空地',1)`);
+    setRoomSlots(db,3,1,[{type:"1",title:"對外商店",url:""}],nextAt);
+    db.prepare("INSERT INTO player_shops(house_id,owner_user_id,category,title,created_at) VALUES(1,3,'美容','新店',?)").run(nextAt);
+    seedStock(db,soap,12);
+    const before=assets(),stock=()=>db.prepare("SELECT * FROM player_shop_stock WHERE house_id=1 AND sku=?").get(soap.sku);
+    const oldStock=stock(),ledger=db.prepare("SELECT COUNT(*) n FROM bank_ledger").get().n;
+    const thirdArgs=params("store_identity_third",{now:nextAt});
+    db.exec("CREATE TRIGGER reject_store_identity BEFORE INSERT ON player_shop_sales BEGIN SELECT RAISE(ABORT,'identity blocked'); END;");
+    assert.throws(()=>buyPlayerStore(db,2,thirdArgs),/identity blocked/);
+    assert.deepEqual(assets(),before);assert.deepEqual(stock(),oldStock);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM bank_ledger").get().n,ledger);
+    assert.equal(getItem(db),undefined);assert.equal(legacyInventorySeenLine(db,2),second.sourceLine);
+    db.exec("DROP TRIGGER reject_store_identity");
+    const third=buyPlayerStore(db,2,thirdArgs);
+    assert.equal(third.sourceLine,second.sourceLine+1);
+    assert.equal(legacyInventorySeenLine(db,2),third.sourceLine);
+    assert.equal(getItem(db).source_line,third.sourceLine);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
 });

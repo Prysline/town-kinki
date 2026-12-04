@@ -118,3 +118,8 @@
 - 固定 efb59739/tree6ee4cc4e：完整 84 個 web/src/**/*.mjs 字面掃描。現有物品權威仍為 legacy_inventory_items；legacy_item_usage 是現有耐久 overlay；legacy_mono_order 是已證明原版行序 metadata。新增 legacy_inventory_identity 只保留每帳號曾見合法正安全整數行號上界，不含名稱、類別、耐久、價格、行序或第二物品資料。
 - 初始化只依現存列保留已知值；INSERT、身份欄 UPDATE 同一原交易更新上界，DELETE 不降低，整體回滾及帳號生命週期沿原 FK。此階段**不改任何來源分配器**，未從已提交回執補齊歷史、不能恢復已消失的舊身份，也不保證所有來源已無重用。保留未核來源 order=null；不得以 max_seen_line 替代原版排序。新受控測試核舊 DB 現存列遷移、未知來源仍無行序、刪列、跨帳、回滾、重啟、刪帳 FK；不開放物理清掃或現金交易。
 - 剩餘引用：住宅店 buyer 的 output/card 與 seller cascade；百貨/自販機 purchaseId namespace 與 card；B league/Osaka result_json.reward.sourceLine、Osaka 隔離原位遷移；event38/40 character_events.effects_json 內 items[].sourceLine；gift_events 交叉帳、recycle、fishing、crafting、coupon、treasure、road_travel、usage history；另核 #165 resale/physical_coupon_sales/family gift/food 的新 writers。須以實際歷史結構及來源契約補核，不能宣稱字面掃描已完整語義審查或資料已恢復。
+
+### A13.64.2 住宅商店買入身份接線（新 CI 待核）
+
+- 原玩家商店交易內新列分配保留本人現存、本人為買方的 output/card 歷史、本人使用歷史及已見身份 metadata；seller 不作買方身份歸屬。只調整新列身份，不改合併、價格、折扣、稅基、銀行、原版行序。
+- 回歸使用真住宅商店買入→合法回收出售刪列，舊購買重送、歷史買方 output/card/usage 高值 fixture、他人隔離、店主刪帳觸發真 sale FK cascade（測試 character FK 先手動移除）、另一店主新店買入、交易故障回滾及 FK。未恢復已消失舊回執，也不宣稱全部跨來源歷史或普通清掃已安全。
