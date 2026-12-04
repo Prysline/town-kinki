@@ -1,0 +1,45 @@
+name: V106 original append order independent (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v106-mono-order-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [V-independent-order, A-authored-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          DIR="$RUNNER_TEMP/v106-order"
+          git worktree add --detach "$DIR" 7c755ef4c21bb2fb78c8127d74259a2272aad494
+          test "$(git -C "$DIR" rev-parse HEAD)" = 7c755ef4c21bb2fb78c8127d74259a2272aad494
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 7e0aee243409bc31c9dd1558456b7c6d80627b7c
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object web/src/legacy-mono-order.mjs)" = c0575024e9118516b9e5b7f206a854ebac20070e
+          test "$(git -C "$DIR" hash-object web/src/legacy-inventory.mjs)" = 9c9f594a895efbc77e8ac79c859910aa54691523
+          test "$(git -C "$DIR" hash-object otakara.cgi)" = 7197bad444c9f5108bf85bc0a3e39a3e691a265d
+          test "$(git -C "$DIR" hash-object coupon.cgi)" = e8f0a1d21f8b75a52843039fbd21e64275ad997e
+          if [ "$KIND" = V-independent-order ]; then
+            cp web/scripts/v106-mono-order.mjs "$DIR/web/tests/v106-mono-order.mjs"
+            cd "$DIR/web"
+            node --test tests/v106-mono-order.mjs
+          else
+            cd "$DIR/web"
+            test "$(git hash-object tests/legacy-inventory.test.mjs)" = 7e637a3a39948f077be802bea13b4bb54e945aba
+            node --test tests/legacy-inventory.test.mjs
+          fi
