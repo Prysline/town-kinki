@@ -1,3 +1,4 @@
+import {createRoadRoutes} from "../src/routes/road-travel.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -914,5 +915,33 @@ test("第66階段：ギフト原始類別及百貨收據不可偽造，耐久零
     db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,0)")
       .run(1,bought.sourceLine);
     assert.equal(roadOverview(db,1,rules,NOW).choices.length,0);
+  }finally{db.close();}
+});
+
+// Controlled time, real SQLite, response/snapshot adapters (not live HTTP).
+test("M2 road handlers keep bus fare, rejection, replay and arrival ordering",()=>{
+  const db=setup();
+  try{
+    let clock=NOW;let snapshots=0;
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const {handleRoadStart,handleRoadArrive}=createRoadRoutes({db,roadSource:rules,gameNow:()=>clock,
+      snapshot:user=>{assert.equal(user.id,1);snapshots++;return {character:db.prepare("SELECT town_id,money FROM characters WHERE user_id=1").get()};},
+      sendJson:(res,status,value)=>({status,value}),HttpError});
+    const data={toTownId:1,byBus:true,requestId:"m2_road_bus_0001"};
+    const started=handleRoadStart(null,{id:1},data);
+    assert.equal(started.status,200);assert.equal(started.value.character.money,99500);
+    assert.equal(started.value.character.town_id,0);
+    const trip=started.value.roadStartResult;assert.equal(trip.byBus,true);
+    assert.equal(handleRoadStart(null,{id:1},data).value.roadStartResult.replayed,true);
+    const arrive={tripId:trip.id};
+    assert.throws(()=>handleRoadArrive(null,{id:1},arrive),e=>e.status===400);
+    assert.throws(()=>handleRoadArrive(null,{id:2},arrive),e=>e.status===400);
+    assert.equal(snapshots,2);
+    clock+=5000;
+    const done=handleRoadArrive(null,{id:1},arrive);
+    assert.equal(done.status,200);assert.equal(done.value.character.town_id,1);
+    assert.equal(done.value.character.money,99500);assert.equal(done.value.roadArrivalResult.farePaid,500);
+    assert.equal(handleRoadArrive(null,{id:1},arrive).value.roadArrivalResult.replayed,true);
+    assert.equal(snapshots,4);
   }finally{db.close();}
 });
