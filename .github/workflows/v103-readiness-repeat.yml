@@ -1,0 +1,87 @@
+name: V103 readiness and original browser repeat (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v103-readiness-and-repeat-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: formal-208-time-readiness-only
+            sha: 4ad0e004256c073417643c767f4c197677835012
+            tree: d8d2441327c4bb371345e91d8edbd2eef3dccd15
+            kind: v-time-adapted
+          - subject: U-231-V-original
+            sha: 090b55c60fb79134cbc1c28e2bc06102f8504ca0
+            tree: e16e4fc364bc6a8ff8abafc2b894d9fd7843aba3
+            kind: v-time-original
+          - subject: U-231-U-authored
+            sha: 090b55c60fb79134cbc1c28e2bc06102f8504ca0
+            tree: e16e4fc364bc6a8ff8abafc2b894d9fd7843aba3
+            kind: u-time
+          - subject: 282-old-head-same-tree-repeat
+            sha: bd84e215843047a554fc19177005f79a80e4bb8f
+            tree: ea038ed38d13dd69e4e9d1492b77eaa0297dc377
+            kind: smoke
+          - subject: 221-exact-candidate-repeat
+            sha: 4b64b945cef59d570b7c3009bc2dc7c603569754
+            tree: 8b32b64f3add7e930018a093e9384b0c77d0e1a6
+            kind: smoke
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          TZ: UTC
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          DIR="$RUNNER_TEMP/v103-readiness"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          echo "V103_EXACT kind=$KIND target=$TARGET tree=$TREE human=false"
+          case "$KIND" in
+            v-time-*)
+              test "$(git -C "$DIR" hash-object top.pl)" = 2a58e42082cd47fa7df44a58bea2a9b13f0b7606
+              DEST="$DIR/web/tests/v100-time-oracle.mjs"
+              git show 040de559b02d94c1603d93665952bf440d31ba32:web/scripts/v100-time-oracle.mjs > "$DEST"
+              test "$(git hash-object "$DEST")" = 74de8a59acc3ab309bdbe458e551ef273979e2a7
+              if [ "$KIND" = v-time-adapted ]; then
+                node web/scripts/v103-readiness-only.mjs "$DEST"
+              fi
+              cd "$DIR/web"
+              node --test tests/v100-time-oracle.mjs
+              ;;
+            u-time)
+              cd "$DIR/web"
+              test "$(git hash-object tests/u1-time-theme-browser.test.mjs)" = a2036c88dca94554796d2f47eecee94110724ad7
+              echo "V103_U_AUTHORED independent execution only"
+              node --test tests/u1-time-theme-browser.test.mjs
+              ;;
+            smoke)
+              cd "$DIR/web"
+              git hash-object tests/browser-viewport-smoke.test.mjs
+              rc=0
+              for i in 1 2 3; do
+                echo "V103_SMOKE_ATTEMPT $i original entire browser file"
+                node --test tests/browser-viewport-smoke.test.mjs || rc=1
+              done
+              exit "$rc"
+              ;;
+            *) exit 1 ;;
+          esac
