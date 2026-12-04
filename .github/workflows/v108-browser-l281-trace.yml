@@ -1,0 +1,56 @@
+name: V108 L281 event diagnostics (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v108-browser-l281-trace-20261204]
+permissions:
+  contents: read
+jobs:
+  trace:
+    name: ${{ matrix.subject }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - subject: V-285-red
+            sha: 1f97f63148e2f30e105d264343f1c15520411a48
+            tree: 215aeb9e9ecbe2818a969f00e81ddb76d9150b00
+            blob: 02e0aede7b570f8c6ed3835637487b29fc272428
+          - subject: U-280-red
+            sha: 6c96222cdfc96397e5a34d2f337477e750ac9178
+            tree: 0fea576da75513b7c5fd358e4b103dcf97da3be9
+            blob: 02e0aede7b570f8c6ed3835637487b29fc272428
+          - subject: M-221-repeat-pin
+            sha: 8ddde0124b460222605cc1f68b213554cdc88e15
+            tree: c0bb162446fdd1e65cccee862b370ea7892cb02e
+            blob: 0e2f983fe6467f9308eadd123669d68dcaf953cc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          TARGET: ${{ matrix.sha }}
+          TREE: ${{ matrix.tree }}
+          BLOB: ${{ matrix.blob }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          DIR="$RUNNER_TEMP/v108-trace"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          cd "$DIR/web"
+          test "$(git hash-object tests/browser-viewport-smoke.test.mjs)" = "$BLOB"
+          node "$GITHUB_WORKSPACE/web/scripts/v108-browser-l281-trace.mjs" tests/browser-viewport-smoke.test.mjs
+          git hash-object tests/browser-viewport-smoke.test.mjs
+          git diff --stat
+          node --check tests/browser-viewport-smoke.test.mjs
+          echo "V108_DIAGNOSTIC full npm test, instrumented test only, human=false, not acceptance"
+          npm test
