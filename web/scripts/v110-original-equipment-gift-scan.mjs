@@ -14,7 +14,9 @@ assert.ok(itemBegin>=0&&doBegin>itemBegin&&doEnd>doBegin);
 const codecBegin=lib.indexOf("sub syouhin_sprit{"),serBegin=lib.indexOf("sub syouhin_temp{",codecBegin),codecEnd=lib.indexOf("\n}",serBegin);
 assert.ok(codecBegin>=0&&serBegin>codecBegin&&codecEnd>serBegin);
 const codec=lib.slice(codecBegin,codecEnd+2);
-const source=basic.slice(itemBegin,doEnd);
+// V112: this oracle exercises complete item only, never item_do.
+// V109/V111 separately preserve the frozen item_do compile failure.
+const source=basic.slice(itemBegin,doBegin);
 const configs=["uritobasi_kisei","uritobasi_jyougen","oyatu_kisei","botangata","nijyu_ok"].map(key=>{
  const m=basic.match(new RegExp("^\\$"+key+"\\s*=\\s*[^;]+;","m"));
  assert.ok(m,key);return m[0];
@@ -30,11 +32,12 @@ function withFile(rows,fn){
  try{mkdirSync(folder,{recursive:true});writeFileSync(file,rows.map(f=>f.join("<>")+"<>\n").join(""));return fn(dir,file);}
  finally{rmSync(dir,{recursive:true,force:true});}
 }
-function invoke(dir,file,{op="item_do",category="A",name="same",at=NOW}={}){
+function invoke(dir,file,{op="item",category="A",name="same",at=NOW}={}){
+ assert.equal(op,"item","equipment/gift oracle is item-only");
  const runner=join(dir,"runner.pl");
  const q=s=>"'"+s.replaceAll("\\","\\\\").replaceAll("'","\\'")+"'";
  const before=readFileSync(file,"utf8");
- // Full frozen item/item_do bodies and codec; only surrounding UI, account-save/log,
+ // Full frozen item body and codec; only surrounding UI, account-save/log,
  // BMI and lock hooks stubbed. Real file open/write and original money arithmetic.
  writeFileSync(runner,"BEGIN { *CORE::GLOBAL::time = sub () { "+at+" }; }\n"+
   configs+"\n"+'$k_id="v109"; $money=1000; $taijuu=60; $sintyou=170; $syokuzi_kankaku=0; $last_syokuzi=0; $now_time='+at+';'+
@@ -120,7 +123,7 @@ function seed(db,name,sourceLine,{category}={}){
     Number(fields[21]),fields[22],Number(fields[30]),0,JSON.stringify(fields));
   return fields;
 }
-function row(db,userId,line){
+function dbRow(db,userId,line){
   return db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?")
     .get(userId,line);
 }
@@ -136,7 +139,7 @@ function convertedAndSent(db,sourceLine,tag){
     sourceLine,quantity:0,requestId:"convert_food_"+tag,
     now:GIFT_NOW,hasBuilding:()=>true
   });
-  assert.equal(row(db,1,gift.giftSourceLine).category,"ギフト");
+  assert.equal(dbRow(db,1,gift.giftSourceLine).category,"ギフト");
   const sent=sendGift(db,1,{
     sourceLine:gift.giftSourceLine,quantity:gift.moved,
     recipientName:"乙",requestId:"send_food_"+tag,now:GIFT_NOW
@@ -169,7 +172,7 @@ test("V110 A13.57 actual gift transaction classification and order versus full f
  try{
    seed(db,"牛丼弁当",1000001);seed(db,"チヂミ",1000002);seed(db,"特級幻バーガー",1000003);
    const lines=[convertedAndSent(db,1000001,"v110_bento"),convertedAndSent(db,1000002,"v110_chijimi"),convertedAndSent(db,1000003,"v110_burger")];
-   const originals=lines.map(line=>row(db,2,line));const ids=originals.map(x=>x.id);
+   const originals=lines.map(line=>dbRow(db,2,line));const ids=originals.map(x=>x.id);
    const raw=originals.map(x=>JSON.parse(x.raw_fields_json));
    assert.ok(raw.every(f=>f.length===33&&f[0]==="ギフト商品"));
    assert.deepEqual(readLegacyMonoOrder(db,2),ids);
@@ -184,7 +187,7 @@ test("V110 A13.57 actual gift transaction classification and order versus full f
      db.exec("BEGIN IMMEDIATE");
      assert.deepEqual(persistLegacyMonoGiftClassificationAndSort(db,2,GIFT_NOW),[ids[2],ids[0],ids[1]]);
      db.exec("ROLLBACK");
-     assert.deepEqual(lines.map(line=>row(db,2,line)),originals);
+     assert.deepEqual(lines.map(line=>dbRow(db,2,line)),originals);
      assert.deepEqual(readLegacyMonoOrder(db,2),ids);
      const sorted=persistLegacyMonoGiftClassificationAndSort(db,2,GIFT_NOW);
      const actual=sorted.map(id=>db.prepare("SELECT * FROM legacy_inventory_items WHERE id=? AND user_id=2").get(id));
