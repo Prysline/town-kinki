@@ -280,3 +280,45 @@ test("原版十二種合成成品沒有正額 f31；真合成不能把 f17 或�
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,cash);
   }finally{db.close();}
 });
+
+test("crafting output identity is not recycled after controlled removal; own receipts and usage history remain distinct",()=>{
+  const db=setup();
+  try{
+    const fridge=seed(db,"冷蔵庫",4),coffee=seed(db,"コーヒー",4);
+    const first=make(db,"アイスコーヒー",1,"craft_identity_first");
+    const firstRow=crafted(db,"アイスコーヒー");
+    const firstReceipt=db.prepare("SELECT * FROM crafting_transactions WHERE user_id=1 AND request_id=?").get("craft_identity_first");
+    // Controlled deletion models a future cleanup; not a public item operation.
+    db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=1 AND id=?").run(firstRow.id);
+    assert.deepEqual(make(db,"アイスコーヒー",1,"craft_identity_first"),{...first,replayed:true});
+    assert.equal(crafted(db,"アイスコーヒー"),undefined);
+    assert.equal(remaining(db,fridge),3);
+    const second=make(db,"アイスコーヒー",1,"craft_identity_second");
+    const secondRow=crafted(db,"アイスコーヒー");
+    assert.equal(second.sourceLine,first.sourceLine+1);
+    assert.notEqual(secondRow.id,firstRow.id);
+    db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=1 AND id=?").run(secondRow.id);
+    // Explicit historical-use fixtures, not a claim of a real item-use execution.
+    const insertHistory=db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(?,?,?,?,?,?)");
+    const ownHistoryLine=second.sourceLine+7;
+    insertHistory.run(1,ownHistoryLine,"craft_fixture_use_1","過去の品","[]",now);
+    insertHistory.run(2,ownHistoryLine+500,"craft_fixture_use_2","別の品","[]",now);
+    seed(db,"冷蔵庫",1,2);seed(db,"コーヒー",1,2);
+    const other=make(db,"アイスコーヒー",1,"craft_identity_other",2);
+    assert.equal(other.sourceLine,ownHistoryLine+501);
+    const otherRow=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2 AND source_line=?").get(other.sourceLine);
+    db.exec("CREATE TRIGGER identity_stop_craft BEFORE INSERT ON crafting_transactions WHEN NEW.user_id=1 BEGIN SELECT RAISE(ABORT,'identity history rejected'); END;");
+    assert.throws(()=>make(db,"アイスコーヒー",1,"craft_identity_third"),/identity history rejected/);
+    assert.equal(remaining(db,fridge),2);
+    assert.equal(remaining(db,coffee),2);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1 AND original_id=?").get(CRAFTING_ITEM_ORIGIN).n,0);
+    db.exec("DROP TRIGGER identity_stop_craft");
+    const third=make(db,"アイスコーヒー",1,"craft_identity_third");
+    assert.equal(third.sourceLine,ownHistoryLine+1);
+    assert.equal(remaining(db,fridge),1);
+    assert.equal(remaining(db,coffee),1);
+    assert.deepEqual(db.prepare("SELECT * FROM crafting_transactions WHERE user_id=1 AND request_id=?").get("craft_identity_first"),firstReceipt);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2 AND source_line=?").get(other.sourceLine),otherRow);
+    assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});

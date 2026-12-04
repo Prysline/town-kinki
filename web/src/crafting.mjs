@@ -116,7 +116,14 @@ function currentTownHasCrafting(db,townId){
   return map.configured&&map.tiles.includes(CRAFTING_SYMBOL);
 }
 function nextLine(db,userId){
-  const max=db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
+  // A removed output must not be confused with an earlier crafting/use receipt.
+  // The existing receipt identities are not the original mono order.
+  const max=db.prepare([
+    "SELECT COALESCE(MAX(source_line),0) n FROM (",
+    "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM crafting_transactions WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?)"
+  ].join(" ")).get(userId,userId,userId).n;
   const value=Math.max(CRAFTING_LINE_START,max+1);
   if(!Number.isSafeInteger(value))throw new Error("合成物品流水號超出安全範圍");
   return value;
