@@ -1,0 +1,45 @@
+name: V105 actual player store cashback persistence (DO NOT MERGE)
+on:
+  push:
+    branches: [validation/v105-player-store-cashback-persistence-20261204]
+permissions:
+  contents: read
+jobs:
+  exact:
+    name: ${{ matrix.kind }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [V-independent-actual-player-store, A-authored-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          DIR="$RUNNER_TEMP/v105-store"
+          git worktree add --detach "$DIR" e2ae2f4d1d3e2558de3e52af053a355e78917c2d
+          test "$(git -C "$DIR" rev-parse HEAD)" = e2ae2f4d1d3e2558de3e52af053a355e78917c2d
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = 5bd97d2bd4bd54307473d65395a3cc4523f038bc
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          test "$(git -C "$DIR" hash-object command.pl)" = 56ab47085701368c2812f8a676a7fe3910406570
+          test "$(git -C "$DIR" hash-object web/src/player-store.mjs)" = d6b7a748bbc46b110cfdb9c8ab2d5643ada38baa
+          test "$(git -C "$DIR" hash-object web/tests/player-store.test.mjs)" = 07a033b1fbe783ed00537b5045ae670834f705d6
+          if [ "$KIND" = V-independent-actual-player-store ]; then
+            cp web/scripts/v105-player-store-cashback.mjs "$DIR/web/tests/v105-player-store-cashback.mjs"
+            cd "$DIR/web"
+            node --test tests/v105-player-store-cashback.mjs
+          else
+            cd "$DIR/web"
+            echo "V105_A_AUTHORED original candidate tests; not V oracle"
+            node --test tests/player-store.test.mjs tests/inventory-direct-sale-source.test.mjs tests/inventory-direct-sale-retail.test.mjs tests/recycle.test.mjs
+          fi
