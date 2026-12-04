@@ -14,6 +14,7 @@ export const FACILITY_PANELS=Object.freeze({
   "自販機":"vending-panel",
   "装備屋":"equipment-panel",
   "Ｂリーグ":"b-league-panel",
+  "キャラ":"c-league-panel",
   "ギフト屋":"gift-panel",
   "リサイ":"recycle-panel",
   "クーポン":"event-panel",
