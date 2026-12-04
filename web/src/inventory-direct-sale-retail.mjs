@@ -8,7 +8,10 @@ const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 // Only origins whose real purchase path writes the numeric held-row f31.
 // Keep this allowlist narrow: no assumption that a blank acquisition price is zero.
 export function projectPurchasedDirectSale(row,now){
-  if(!row||!["__web_retail__","__web_store__","__web_recycle__"].includes(row.original_id)||
+  if(!row||!["__web_retail__","__web_store__","__web_recycle__","__web_treasure__"].includes(row.original_id)||
+     // Frozen treasure pool only grants ordinary count-unit inventory; the sole
+     // day-unit prize is the excluded final entry and has an immediate effect.
+     (row.original_id==="__web_treasure__"&&(row.durability_unit!=="回"||row.effect!=="無"))||
      row.category==="ギフト"||row.original_name==="健康保険"||row.original_name==="クーポン"||
      row.original_name==="クレジットカード"||row.effect==="クレジット"||
      !integer(now)||!integer(row.id)||row.id===0||
