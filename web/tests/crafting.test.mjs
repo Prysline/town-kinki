@@ -2,6 +2,7 @@ import {createCraftingRoutes} from "../src/routes/crafting.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initTownMapTable,storeTownMap} from "../src/town-storage.mjs";
@@ -260,5 +261,22 @@ test("M2 crafting handler preserves debit, replay, rejection and snapshot order"
     assert.equal(db.prepare("SELECT COUNT(*) n FROM crafting_transactions").get().n,1);
     assert.equal(remaining(db,coffee),1);
     assert.equal(remaining(db,fridge),1);
+  }finally{db.close();}
+});
+
+ 
+test("原版十二種合成成品沒有正額 f31；真合成不能把 f17 或材料費當普通出售價格",()=>{
+  assert.equal(recipes.length,12);
+  assert.ok(recipes.every(r=>r.rawFields[31]===""||r.rawFields[31]==="0"));
+  const db=setup();
+  try{
+    seed(db,"冷蔵庫",1);seed(db,"コーヒー",1);
+    const cash=db.prepare("SELECT money FROM characters WHERE user_id=1").get().money;
+    make(db,"アイスコーヒー",1,"direct_craft_zero");
+    const row=crafted(db,"アイスコーヒー"),raw=JSON.parse(row.raw_fields_json);
+    assert.equal(raw[17],"200");
+    assert.equal(raw[31],"0");
+    assert.equal(projectPurchasedDirectSale(row,now+60000),null);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,cash);
   }finally{db.close();}
 });

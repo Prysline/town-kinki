@@ -2,6 +2,7 @@ import {createCouponRoutes} from "../src/routes/coupon.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyCouponCatalog} from "../src/coupon-catalog.mjs";
@@ -249,5 +250,21 @@ test("優惠券 HTTP handler 沿用 SQLite 交易、重送及錯誤邊界（受�
     assert.equal(stored(db).length,1);
     assert.equal(listCouponRedemptions(db,1).length,1);
     assert.equal(getCouponBalance(db,1),3);
+  }finally{db.close();}
+});
+
+ 
+test("原版三十種優惠券獎品無正額 f31；真兌換標價不等於普通出售價",()=>{
+  assert.equal(catalog.length,30);
+  assert.ok(catalog.every(r=>r.rawFields[31]===""||r.rawFields[31]==="0"));
+  const db=fixture({balance:150});
+  try{
+    redeem(db,"direct_coupon_zero",{sourceIndex:1,originalName:"４次元福袋"});
+    const row=stored(db)[0],raw=JSON.parse(row.raw_fields_json);
+    assert.equal(raw[17],"10000");
+    assert.equal(raw[31],"");
+    assert.equal(projectPurchasedDirectSale(row,now+60000),null);
+    assert.equal(getCouponBalance(db,1),0);
+    assert.equal(getCouponBalance(db,2),0);
   }finally{db.close();}
 });
