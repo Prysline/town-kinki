@@ -2462,7 +2462,12 @@ test("Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據�
     }
     await create("m1storeowner","模組商店屋主");
     const db=new DatabaseSync(join(directory,"multi.sqlite"));
-    try{db.prepare("UPDATE characters SET bank=100000000 WHERE name=?").run("模組商店屋主");}
+    // The running HTTP server may hold a short SQLite write lock during fixture setup.
+    // Use the same bounded wait as the other browser fixture connections.
+    try{
+      db.exec("PRAGMA busy_timeout=5000");
+      assert.equal(db.prepare("UPDATE characters SET bank=100000000 WHERE name=?").run("模組商店屋主").changes,1);
+    }
     finally{db.close();}
     const built=await post("house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"bank"});
     assert.equal(built.status,200);const houseId=built.body.houses[0].id;
