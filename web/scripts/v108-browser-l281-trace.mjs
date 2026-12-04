@@ -1,4 +1,4 @@
-// V108 diagnostic only. Never merge. Instrument a disposable exact checkout, not the product.
+// V112 follow-up: keep mouse coordinates distinct from scrollY, capture geometry/status. V108 diagnostic only. Never merge. Instrument a disposable exact checkout, not the product.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 const path=process.argv[2];
@@ -20,8 +20,10 @@ function probe(){
     dialog:document.getElementById('result-dialog')?.open,
     tab:document.querySelector('#profile-view-tabs [aria-selected="true"]')?.id,
     compact:document.getElementById('compact-status')?.hidden});
-  const event=e=>{const x=e.clientX,y=e.clientY;add(e.type,{target:label(e.target),trusted:e.isTrusted,x,y,
-    hit:Number.isFinite(x)&&Number.isFinite(y)?label(document.elementFromPoint(x,y)):null,...snap()});};
+  const event=e=>{const x=e.clientX,y=e.clientY;add(e.type,{target:label(e.target),trusted:e.isTrusted,clientX:x,clientY:y,
+    hit:Number.isFinite(x)&&Number.isFinite(y)?label(document.elementFromPoint(x,y)):null,targetRect:e.target instanceof Element?(()=>{const r=e.target.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})():null,
+    guideInventoryRect:(()=>{const b=document.querySelector('#solo-play-guide button[data-facility="inventory-panel"]');if(!b)return null;const r=b.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};})(),
+    ...snap()});};
   for(const name of ['pointerdown','pointerup','mousedown','mouseup','click','focusin','focusout','readystatechange'])
     document.addEventListener(name,event,{capture:true,passive:true});
   let lastScroll=-Infinity;
@@ -33,7 +35,7 @@ function probe(){
   }).observe(document,{subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['hidden','aria-selected','open']});
   try{new PerformanceObserver(list=>{for(const e of list.getEntries()){
     const u=new URL(e.name,location.href);if(u.origin===location.origin&&u.pathname.startsWith('/api/'))
-      add('resource',{path:u.pathname,start:e.startTime,end:e.responseEnd,duration:e.duration,...snap()});
+      add('resource',{path:u.pathname,start:e.startTime,end:e.responseEnd,duration:e.duration,responseStatus:e.responseStatus??null,...snap()});
   }}).observe({type:'resource',buffered:true});}catch(e){add('observer-error',{message:String(e)});}
   window.addEventListener('error',e=>add('error',{message:e.message}));
   window.addEventListener('unhandledrejection',e=>add('rejection',{message:String(e.reason)}));

@@ -13,18 +13,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - subject: V-285-red
-            sha: 1f97f63148e2f30e105d264343f1c15520411a48
-            tree: 215aeb9e9ecbe2818a969f00e81ddb76d9150b00
+          - subject: M-221-actual-red
+            sha: 4b64b945cef59d570b7c3009bc2dc7c603569754
+            tree: 8b32b64f3add7e930018a093e9384b0c77d0e1a6
+            blob: 6e56dd15be7349e64a31195aa76170a9a79a3441
+          - subject: V-287-actual-red
+            sha: 894f4f44a5a5f6b59d90896984817af120e3fa0d
+            tree: ea476a12da3eab7a93083480f5a406bddae5d29c
             blob: 02e0aede7b570f8c6ed3835637487b29fc272428
-          - subject: U-280-red
-            sha: 6c96222cdfc96397e5a34d2f337477e750ac9178
-            tree: 0fea576da75513b7c5fd358e4b103dcf97da3be9
-            blob: 02e0aede7b570f8c6ed3835637487b29fc272428
-          - subject: M-221-repeat-pin
-            sha: 8ddde0124b460222605cc1f68b213554cdc88e15
-            tree: c0bb162446fdd1e65cccee862b370ea7892cb02e
-            blob: 0e2f983fe6467f9308eadd123669d68dcaf953cc
     steps:
       - uses: actions/checkout@v4
         with:
