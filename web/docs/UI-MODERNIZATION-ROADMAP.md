@@ -1,5 +1,7 @@
 # TOWN Web｜UI 漸進改版正式施工規劃（U0–U7）
 
+> **2026-12-04 最新權責校正：** [使用者決策](https://github.com/Prysline/town-kinki/pull/277#issuecomment-7413864879) 已改 G 為純管理總控、repository 內容唯讀；#277 既有整合分支唯一寫入／核證／成熟合併責任移交 V。下方 G 管理文件寫入與短時合併互斥文字為歷史，依最新制度 A/M/U/V 自主 PR-only、required tests、strict latest base、no bypass、expected HEAD，合後正式 Push/#1；不新增 G 核准或逐次互斥。方案 B、原設計 ZIP pins、手機優化、U0–U7 範圍、產品及安全契約完全保留。
+
 2026-12-04 使用者確認：方案 B（採用設計稿漸進改版）、新增 U 窗、手機版進一步優化。這是原版忠實移植專案內的呈現層工作，不是重寫前端或新增遊戲規則。本規劃延續 G/A/M/V 自主平行制度，G 管理，U 對自身成熟 UI 切片與合併後 CI 負責。
 
 ## 1. 設計依據與來源固定
