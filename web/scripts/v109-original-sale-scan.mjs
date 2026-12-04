@@ -14,7 +14,16 @@ assert.ok(itemBegin>=0&&doBegin>itemBegin&&doEnd>doBegin);
 const codecBegin=lib.indexOf("sub syouhin_sprit{"),serBegin=lib.indexOf("sub syouhin_temp{",codecBegin),codecEnd=lib.indexOf("\n}",serBegin);
 assert.ok(codecBegin>=0&&serBegin>codecBegin&&codecEnd>serBegin);
 const codec=lib.slice(codecBegin,codecEnd+2);
+const itemSource=basic.slice(itemBegin,doBegin);
 const source=basic.slice(itemBegin,doEnd);
+// Frozen UTF-8 basic.cgi L2541 has a literal backslash escaping the closing
+// quote in the unrelated item USE (not sale) effect branch. Preserve its
+// raw compile failure, then only adapt that one byte in a disposable runner.
+// No source file is changed; sale output is syntax-adapted source evidence.
+const malformed=String.raw`if ($koukahadou eq "万能\"){`;
+const corrected='if ($koukahadou eq "万能"){';
+assert.equal(source.split(malformed).length,2,"unique frozen L2541 syntax defect");
+assert.equal(itemSource.includes(malformed),false);
 const configs=["uritobasi_kisei","uritobasi_jyougen","oyatu_kisei","botangata","nijyu_ok"].map(key=>{
  const m=basic.match(new RegExp("^\\$"+key+"\\s*=\\s*[^;]+;","m"));
  assert.ok(m,key);return m[0];
@@ -41,7 +50,17 @@ function invoke(dir,file,{op="item_do",category="A",name="same",at=NOW}={}){
   "\n"+'$in{command}="baikyaku"; $in{syo_hinmoku}='+q(name+"\t"+category)+";\n"+
   'sub error { die join(" ",@_); } sub lock {} sub unlock {} sub header {} sub hooter {} sub byou_hiduke {} sub check_BMI {} sub temp_routin { $saved++; } sub log_kousin { $logged++; }'+"\n"+
   'END { print "\\nV109_RESULT|$money|".(0+$saved)."|".(0+$logged)."\\n"; }'+"\n"+
-  codec+"\n"+source+"\n&"+op+";\n");
+  codec+"\n"+(op==="item"?itemSource:source)+"\n&"+op+";\n");
+ if(op==="item_do"){
+  const original=spawnSync("perl",["-c",runner],{cwd:dir,env:{...process.env,LC_ALL:"C"},encoding:"utf8"});
+  assert.ifError(original.error);
+  assert.notEqual(original.status,0,"frozen source compile must remain red");
+  assert.match(original.stderr,/Unrecognized character.*hadou eq/);
+  const unmodified=readFileSync(runner,"utf8");
+  assert.equal(unmodified.split(malformed).length,2);
+  writeFileSync(runner,unmodified.replace(malformed,()=>corrected));
+  console.log("V111_SOURCE_SYNTAX_ADAPT "+JSON.stringify({sourceLine:2541,rawCompileStatus:original.status,rawCompileError:original.stderr,removedOneBackslash:true,scope:"disposable USE branch syntax only; sale branch unchanged",rawSourceExecution:false}));
+ }
  const run=spawnSync("perl",[runner],{cwd:dir,env:{...process.env,LC_ALL:"C"},encoding:"utf8",maxBuffer:4*1024*1024});
  assert.ifError(run.error);
  const marker=run.stdout.match(/V109_RESULT\|(-?\d+)\|(\d+)\|(\d+)/);
@@ -81,7 +100,7 @@ test("V109 full original item sort/writeback versus A ordinary-row plan and subs
   assert.equal(quote.index,0);assert.equal(quote.price,14);
   const sale=invoke(dir,file,{category:"ギフト商品"});
   success(sale,14,["gift-high","boundary","first","second","book","meal"]);
-  console.log("V109_SORT_SALE "+JSON.stringify({order:markers(item),removed:plan.removed.map(x=>rows[x.itemId-1][29]),sold:"gift-low",delta:14,after:markers(sale),completeOriginalItemAndItemDo:true,webPublicSale:false,human:false}));
+  console.log("V109_SORT_SALE "+JSON.stringify({order:markers(item),removed:plan.removed.map(x=>rows[x.itemId-1][29]),sold:"gift-low",delta:14,after:markers(sale),completeOriginalItem:true,syntaxAdaptedItemDo:true,webPublicSale:false,human:false}));
  });
 });
 test("V109 complete raw item_do soft purchase-wait scans, hard cooldown blocks, strict exhausted boundary",()=>{
@@ -94,14 +113,14 @@ test("V109 complete raw item_do soft purchase-wait scans, hard cooldown blocks, 
  for(const s of scenarios)withFile(s.rows,(dir,file)=>{
   const quote=projection(s.rows);assert.equal(quote.status,"sold");assert.equal(quote.index,s.index);assert.equal(quote.price,s.delta);assert.deepEqual(quote.waits,s.waits);
   const result=invoke(dir,file);success(result,s.delta,s.after);
-  console.log("V109_RAW_SALE "+JSON.stringify({scenario:s.name,delta:s.delta,after:markers(result),index:s.index,waits:s.waits,rawPostOnly:true,human:false}));
+  console.log("V109_RAW_SALE "+JSON.stringify({scenario:s.name,delta:s.delta,after:markers(result),index:s.index,waits:s.waits,rawPostOnly:true,syntaxAdaptedItemDo:true,human:false}));
  });
  const hard=[row("A","same","cooling",{last:NOW-59}),row("A","same","ready",{price:99})];
  withFile(hard,(dir,file)=>{
   const quote=projection(hard);assert.equal(quote.status,"item-cooldown");assert.equal(quote.index,0);
   const result=invoke(dir,file);assert.notEqual(result.code,0);assert.match(result.error,/売却は未だ出来ません/);
   assert.equal(result.money,1000);assert.equal(result.saved,0);assert.equal(result.logged,0);assert.equal(result.unchanged,true);
-  console.log("V109_RAW_SALE "+JSON.stringify({scenario:"hard",blocked:true,unchanged:true,delta:0,rawPostOnly:true,human:false}));
+  console.log("V109_RAW_SALE "+JSON.stringify({scenario:"hard",blocked:true,unchanged:true,delta:0,rawPostOnly:true,syntaxAdaptedItemDo:true,human:false}));
  });
 });
 test("V109 original public item form gate differs from raw name/category POST across same-name categories",()=>{
@@ -112,6 +131,6 @@ test("V109 original public item form gate differs from raw name/category POST ac
   assert.ok(!item.html.includes('value="same\tA" name="syo_hinmoku"'));
   const raw=invoke(dir,file,{category:"B"});success(raw,36,["cooling"]);
   assert.equal(projection(rows,"B").price,36);
-  console.log("V109_UI_GATE "+JSON.stringify({nijyuOk:"no",sameNameDifferentCategory:true,originalFormReachable:false,rawPostSold:true,rawDelta:36,webPublicSaleTested:false,human:false}));
+  console.log("V109_UI_GATE "+JSON.stringify({nijyuOk:"no",sameNameDifferentCategory:true,originalFormReachable:false,rawPostSold:true,syntaxAdaptedItemDo:true,rawDelta:36,webPublicSaleTested:false,human:false}));
  });
 });
