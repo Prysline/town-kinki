@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { DAY_MS, initInventoryTables, insuranceCoverage } from "./inventory.mjs";
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
 import { initLegacyMonoOrder } from "./legacy-mono-order.mjs";
+import { initLegacyInventoryIdentity } from "./legacy-inventory-identity.mjs";
 
 export const LEGACY_ITEM_FIELDS=Object.freeze([
   "category","name","kokugo","suugaku","rika","syakai","eigo","ongaku",
@@ -114,6 +115,7 @@ export function initLegacyInventoryTables(db) {
     "CREATE INDEX IF NOT EXISTS legacy_inventory_items_user_idx ON legacy_inventory_items(user_id,id);"
   ].join("\n"));
   initLegacyMonoOrder(db);
+  initLegacyInventoryIdentity(db);
 }
 export function importLegacyInventory(db,parsed,{originalId,sourceFile,now=Date.now()}={}){
   validId(originalId);

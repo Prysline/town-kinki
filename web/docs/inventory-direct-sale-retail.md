@@ -112,3 +112,9 @@
 
 - 回收店既有 sell 真正刪除原持有列，recycle_transactions.source_line 及 recycle_listings.seller_user_id/source_line 保留本人歷史；新買入仍在原 BEGIN IMMEDIATE 中分配，額外納入本人上述歷史及使用歷史，不改 30 分鐘/日制/回收上限/共用貨架或原價，不改舊回執或原版行序。
 - 新受控回歸以原始商品 fixture、真回收出售→買入→本人再出售→再買入的合法刪列驗證身份，不用人工刪除該買入列；核舊買賣重送、他人高行號貨架及使用歷史隔離、故障回滾。使用歷史為 fixture，非真 item use。仍非全來源身份或普通出售完成，不開放普通清掃/金錢。
+
+### A13.64.1 前向身份保留 metadata（候選，尚未改分配器）
+
+- 固定 efb59739/tree6ee4cc4e：完整 84 個 web/src/**/*.mjs 字面掃描。現有物品權威仍為 legacy_inventory_items；legacy_item_usage 是現有耐久 overlay；legacy_mono_order 是已證明原版行序 metadata。新增 legacy_inventory_identity 只保留每帳號曾見合法正安全整數行號上界，不含名稱、類別、耐久、價格、行序或第二物品資料。
+- 初始化只依現存列保留已知值；INSERT、身份欄 UPDATE 同一原交易更新上界，DELETE 不降低，整體回滾及帳號生命週期沿原 FK。此階段**不改任何來源分配器**，未從已提交回執補齊歷史、不能恢復已消失的舊身份，也不保證所有來源已無重用。保留未核來源 order=null；不得以 max_seen_line 替代原版排序。新受控測試核舊 DB 現存列遷移、未知來源仍無行序、刪列、跨帳、回滾、重啟、刪帳 FK；不開放物理清掃或現金交易。
+- 剩餘引用：住宅店 buyer 的 output/card 與 seller cascade；百貨/自販機 purchaseId namespace 與 card；B league/Osaka result_json.reward.sourceLine、Osaka 隔離原位遷移；event38/40 character_events.effects_json 內 items[].sourceLine；gift_events 交叉帳、recycle、fishing、crafting、coupon、treasure、road_travel、usage history；另核 #165 resale/physical_coupon_sales/family gift/food 的新 writers。須以實際歷史結構及來源契約補核，不能宣稱字面掃描已完整語義審查或資料已恢復。

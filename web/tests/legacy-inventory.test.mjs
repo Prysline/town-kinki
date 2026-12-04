@@ -12,6 +12,7 @@ import { LEGACY_ITEM_FIELDS, parseLegacyInventory, importLegacyInventory,
   listLegacyInventoryItems, initLegacyInventoryTables } from "../src/legacy-inventory.mjs";
 
 import { readLegacyMonoOrder,persistLegacyMonoSortOnly } from "../src/legacy-mono-order.mjs";
+import { legacyInventorySeenLine } from "../src/legacy-inventory-identity.mjs";
 
 const here=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const original=resolve(here,"..");
@@ -349,4 +350,49 @@ test("explicit ordinary item sort writes known positions atomically, refuses cle
     assert.deepEqual(readLegacyMonoOrder(db,1),[...after,expired]);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,6);
   }finally{db.close();}
+});
+
+test("持有物已見身份 metadata 保留刪列、跨來源和重開，與原版行序及資料權威分離",()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-inventory-identity-"));
+  const file=join(workspace,"identity.sqlite");
+  let db=new DatabaseSync(file);
+  try{
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); INSERT INTO users VALUES(1),(2);");
+    initLegacyInventoryTables(db);
+    // Simulate a database from before the forward identity metadata existed.
+    db.exec("DROP TRIGGER legacy_inventory_identity_insert; DROP TRIGGER legacy_inventory_identity_move; DROP TABLE legacy_inventory_identity;");
+    const add=(user,line,origin="__web_retail__")=>Number(db.prepare(`INSERT INTO legacy_inventory_items
+      (user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)
+      VALUES(?,?,?,'日用品','test','無',1,'回',?,0,'[]')`).run(user,origin,line,nowSecs).lastInsertRowid);
+    const a=add(1,80),b=add(1,20),other=add(2,900);
+    const old=db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all();
+    initLegacyInventoryTables(db);
+    assert.equal(legacyInventorySeenLine(db,1),80);
+    assert.equal(legacyInventorySeenLine(db,2),900);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[a,b]);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),old);
+    db.exec("BEGIN IMMEDIATE");
+    add(1,1000,"__web_gift__");
+    assert.equal(legacyInventorySeenLine(db,1),1000);
+    db.exec("ROLLBACK");
+    assert.equal(legacyInventorySeenLine(db,1),80);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[a,b]);
+    const c=add(1,100,"__web_event38__");
+    assert.equal(legacyInventorySeenLine(db,1),100);
+    assert.equal(readLegacyMonoOrder(db,1),null,"unverified origin is not given an order by identity metadata");
+    db.prepare("DELETE FROM legacy_inventory_items WHERE id=?").run(c);
+    db.prepare("DELETE FROM legacy_inventory_items WHERE id=?").run(a);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[b]);
+    assert.equal(legacyInventorySeenLine(db,1),100);
+    db.close();db=new DatabaseSync(file);db.exec("PRAGMA foreign_keys=ON");
+    initLegacyInventoryTables(db);
+    assert.equal(legacyInventorySeenLine(db,1),100);
+    assert.equal(legacyInventorySeenLine(db,2),900);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[b]);
+    db.prepare("DELETE FROM users WHERE id=2").run();
+    assert.equal(legacyInventorySeenLine(db,2),0);
+    assert.equal(legacyInventorySeenLine(db,1),100);
+    assert.equal(db.prepare("SELECT 1 FROM legacy_inventory_items WHERE id=?").get(other),undefined);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{db.close();rmSync(workspace,{recursive:true,force:true});}
 });
