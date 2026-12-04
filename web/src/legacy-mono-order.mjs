@@ -111,11 +111,28 @@ export function planLegacyMonoItemWriteback(rows,now){
   return {kept:sorted.filter(x=>!x.remove),removed:sorted.filter(x=>x.remove)};
 }
 
-// Explicit transaction-compatible writeback for the subset requiring only
-// position changes. Refuse conversion/cleanup until their product contracts
-// are integrated (raw archive, usage history, gifts and insurance authority).
-// Do not invoke from a passive snapshot. No arbitrary caller-supplied ordering.
+// Only the actual sendGift path writes this origin, the zero received price
+// and these exact food markers. Do not broaden arbitrary archived food effects.
+// The category may already have been restored by a prior explicit item writeback.
+export function receivedGiftFoodCategory(row,raw){
+  if(row.original_id!=="__web_gift__"||row.durability_unit!=="回"||
+     raw[9]!==row.effect||raw[31]!=="0")return null;
+  const parts=raw[9].split(",");
+  const marker=parts.length===1?parts[0]:
+    parts.length===3&&/^\d+$/.test(parts[1])?parts[2]:null;
+  const category=marker==="食料品"?"食料品":marker==="ファ"?"ファーストフード":null;
+  return category&&(row.category==="ギフト商品"||row.category===category)?category:null;
+}
+
+// Explicit transaction-compatible writeback. No passive snapshot mutation,
+// no caller-supplied order, no physical cleanup or imported archive mutation.
 export function persistLegacyMonoSortOnly(db,userId,now){
+  return persistOrdinaryItemOrder(db,userId,now,false);
+}
+export function persistLegacyMonoGiftClassificationAndSort(db,userId,now){
+  return persistOrdinaryItemOrder(db,userId,now,true);
+}
+function persistOrdinaryItemOrder(db,userId,now,allowGiftClassification){
   db.exec("SAVEPOINT legacy_mono_sort");
   try{
     const ids=readLegacyMonoOrder(db,userId);
@@ -130,7 +147,20 @@ export function persistLegacyMonoSortOnly(db,userId,now){
       const known=new Set(APPEND_ORIGINS.match(/'([^']+)'/g).map(s=>s.slice(1,-1)));
       if(ids.every(id=>known.has(byId.get(id)?.original_id))){
         const plan=planLegacyMonoItemWriteback(ids.map(id=>byId.get(id)),now);
-        if(plan&&plan.removed.length===0&&plan.kept.every(x=>x.category===x.previousCategory)){
+        if(plan&&plan.removed.length===0&&plan.kept.every(x=>{
+          if(x.category===x.previousCategory)return true;
+          if(!allowGiftClassification||x.previousCategory!=="ギフト商品")return false;
+          const row=byId.get(x.itemId);
+          return receivedGiftFoodCategory(row,JSON.parse(row.raw_fields_json))===x.category;
+        })){
+          const classify=db.prepare("UPDATE legacy_inventory_items SET category=?,raw_fields_json=? WHERE id=? AND user_id=? AND category=?");
+          for(const x of plan.kept){
+            if(x.category===x.previousCategory)continue;
+            const fields=JSON.parse(byId.get(x.itemId).raw_fields_json);
+            fields[0]=x.category;
+            if(classify.run(x.category,JSON.stringify(fields),x.itemId,userId,x.previousCategory).changes!==1)
+              throw Error("受贈食品分類寫回失敗");
+          }
           const update=db.prepare("UPDATE legacy_mono_order SET position=? WHERE item_id=?");
           result=plan.kept.map(x=>x.itemId);
           result.forEach((id,i)=>{if(update.run(i+1,id).changes!==1)throw Error("持有物行序寫回失敗");});

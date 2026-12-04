@@ -6,6 +6,7 @@ import { diseaseFromIndex } from "./health.mjs";
 import { MEAL_COOLDOWN_MS } from "./dining.mjs";
 import { DAY_MS } from "./inventory.mjs";
 import { initLegacyInventoryTables } from "./legacy-inventory.mjs";
+import { receivedGiftFoodCategory } from "./legacy-mono-order.mjs";
 
 export const CONSUMABLE_REJECTED_EFFECTS=Object.freeze(["ランダム品"]);
 const STATS_INDEX=Object.freeze([
@@ -184,9 +185,11 @@ function parseArchivedItem(row){
   const compound=parts.length===3&&COMPOUND_SUFFIXES.has(parts[2]);
   if(parts.length>2&&!compound)return null;
   // basic.cgi::item 先檢查收到的ギフト商品之效果欄「食料品」/「ファ」，
-  // 再將其恢復成食品或速食。Web 保留原始 33 欄及已收禮品來源，
-  // 只在實際使用時推導食物語義，避免誤把普通ギフト當作可食物品。
-  const receivedFood=row.category==="ギフト商品"&&(
+  // 再將其恢復成食品或速食。未執行 item 寫回的舊資料仍推導食物語義；
+  // 已寫回分類的合法 Web 受贈食品保留同一效果與來源，不能擴大任意食品標記。
+  const restoredGiftFood=FOOD_TYPES.has(row.category)&&
+    receivedGiftFoodCategory(row,raw)===row.category;
+  const receivedFood=(row.category==="ギフト商品"||restoredGiftFood)&&(
     (parts.length===1&&COMPOUND_SUFFIXES.has(parts[0]))||compound);
   const effect=receivedFood&&parts.length===1?"無":parts[0];
   // basic.cgi::item_do 對「効果」與「ステータス」沒有獨立特殊分支：
