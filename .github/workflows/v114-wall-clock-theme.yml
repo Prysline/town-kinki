@@ -1,0 +1,43 @@
+name: V114 real wall clock theme boundaries
+on:
+  push:
+    branches: [validation/v114-wall-clock-theme-20261205]
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        hour: [7, 10, 16, 18, 22]
+    env:
+      V114_BOUNDARY: ${{ matrix.hour }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact formal tree and observe unforced wall time
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=4804e5dbfefda59c1b5918906d9708ffa2d7b5a1
+          TREE=74ff7173e126bec0708c6c822fb7b7d9003c1412
+          DIR="$RUNNER_TEMP/v114-wall"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = a2036c88dca94554796d2f47eecee94110724ad7
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/time-theme.js)" = 102044e78cdf16ef635ab8417db66de5c9409a25
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v114-wall-clock-theme.mjs
+          echo "V114_WALL_EXACT target=$TARGET tree=$TREE hour=$V114_BOUNDARY human=false"
+          cp web/scripts/v114-wall-clock-theme.mjs "$DIR/web/tests/v114-wall-clock-theme.mjs"
+          cd "$DIR/web"
+          node --version
+          google-chrome --version
+          node --check tests/v114-wall-clock-theme.mjs
+          node --test tests/v114-wall-clock-theme.mjs
