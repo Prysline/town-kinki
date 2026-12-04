@@ -1267,6 +1267,10 @@ function updateRoadCountdown(){
         (info.choices??[]).some(item=>item.name==="ローラースルーゴーゴー")?
           "｜持有輪滑車，原版必觸發迷路；若又發生事故，改從四城抽實際目的地。":
           "｜原版另有1/5迷路機率；只有同時發生事故才會重抽目的地。")));
+  // render() may run while the arrival request is busy; re-enable both selectors
+  // when the shared busy flag is cleared, without rebuilding the selected options.
+  el("road-travel-to").disabled=roadTravelBusy||Boolean(pending);
+  el("road-travel-vehicle").disabled=roadTravelBusy||Boolean(pending);
   el("road-travel-start").disabled=roadTravelBusy||Boolean(pending)||!valid;
   el("road-travel-arrive").disabled=roadTravelBusy||!pending||left>0;
   text("road-travel-result",pending?
