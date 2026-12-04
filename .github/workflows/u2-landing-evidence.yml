@@ -1,0 +1,42 @@
+name: U2 landing evidence
+on:
+  pull_request:
+    paths:
+      - 'web/public/ui-landing.css'
+      - 'web/tests/u2a-landing-browser.test.mjs'
+      - '.github/workflows/u2-landing-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  u2-landing-evidence:
+    if: startsWith(github.head_ref, 'work/u2') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact candidate checkout
+        run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Traditional Chinese screenshot fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+          fc-list :lang=zh-tw family | grep -F 'Noto Sans CJK TC'
+          fc-match -f '%{family}\n' 'Noto Sans CJK TC:lang=zh-tw' | grep -F 'Noto Sans CJK TC'
+      - name: Actual landing and native forms
+        run: node --test web/tests/u2a-landing-browser.test.mjs
+        env:
+          U2_CAPTURE_DIR: ${{ github.workspace }}/u2-landing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: u2-landing-${{ github.run_id }}-${{ github.run_attempt }}
+          path: u2-landing/
+          if-no-files-found: error
+          retention-days: 30

@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>TOWN 人生遊戲｜繁體中文 Web 雛形</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/ui-landing.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -31,15 +32,16 @@
         <div class="eyebrow">城鎮入口 · 原版街區預覽</div>
         <h2 id="preview-heading">探索 TOWN 城鎮</h2>
         <p class="small">沿用原始 12×16 地圖與像素素材。登入後可探索設施與使用已移植功能。</p>
+        <a class="landing-entry-link" id="landing-entry-link" href="#landing-actions">前往遊戲入口 <span aria-hidden="true">↓</span></a>
         <label class="preview-label" for="preview-town">預覽城鎮</label>
         <select id="preview-town" aria-label="預覽城鎮"></select>
         <p id="preview-map-status" class="small" role="status">讀取城鎮地圖中。</p>
-        <div class="map-scroll" tabindex="0" aria-label="唯讀城鎮地圖預覽，可水平捲動">
+        <div class="map-scroll" tabindex="0" aria-label="唯讀城鎮地圖預覽，可在地圖區內捲動">
           <div id="preview-map" class="town-map" aria-label="城鎮街區預覽（12 列 16 欄）"></div>
         </div>
         <p class="small">預覽不提供編輯或遊戲操作；未取得原版街區配置時，保留空白格而不虛構建築。</p>
       </section>
-      <div class="landing-actions">
+      <div class="landing-actions" id="landing-actions" tabindex="-1">
       <section id="solo-lobby" class="intro card" hidden>
         <h2>返回城鎮</h2>
         <p>單人模式的角色已儲存在本機遊戲資料庫。離開遊戲只會返回這個首頁，不會刪除進度；單人模式不使用帳號登入。</p>
