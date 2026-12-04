@@ -224,7 +224,7 @@ test("explicit mono item classification preserves genuine received food identity
       const current=row(db,2,line);
       const f=JSON.parse(originals[i].raw_fields_json);
       f[0]=categories[i];
-      assert.deepEqual(current,{...originals[i],category:categories[i],raw_fields_json:JSON.stringify(f)});
+      assert.deepEqual({...current},{...originals[i],category:categories[i],raw_fields_json:JSON.stringify(f)});
       assert.equal(actions(db).find(x=>x.sourceLine===line).food,true);
     });
     assert.equal(inventorySlotUsage(db,2,NOW).receivedGift.used,0);
