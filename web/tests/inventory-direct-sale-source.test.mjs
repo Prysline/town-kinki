@@ -161,7 +161,10 @@ test("original replenishment round-trips 33 fields in mono.cgi order for day/cou
     {unit:"日",old:10,at:now-2*86400,added:5,quantity:1,rebate:0,next:13,price:76},
     {unit:"日",old:10,at:now-2*86400,added:5,quantity:1,rebate:100,next:13,price:69},
     // Original remainder is modulo total purchased durability, not one unit.
-    {unit:"日",old:9,at:now-2*86400,added:8,quantity:2,rebate:0,next:19,price:52}
+    {unit:"日",old:9,at:now-2*86400,added:8,quantity:2,rebate:0,next:19,price:52},
+    // Same durability as the actual five-day book bought twice by each Web route.
+    {unit:"日",old:10,at:now-2*86400,added:10,quantity:2,rebate:0,next:23,price:43},
+    {unit:"日",old:10,at:now-2*86400,added:10,quantity:2,rebate:100,next:23,price:39}
   ];
   for(const c of cases){
     const held=row("續購",c.unit,c.old,c.at,120);

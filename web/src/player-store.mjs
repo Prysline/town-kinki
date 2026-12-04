@@ -5,6 +5,7 @@ import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
 import {getRoomSlots,roomCapacity} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
+import {ordinaryReplenishedDurability} from "./purchase-replenishment.mjs";
 
 export const PLAYER_STORE_ORIGIN="__web_store__";
 export const PLAYER_STORE_MAX_QUANTITY=5;
@@ -204,6 +205,12 @@ export function buyPlayerStore(db,userId,{
     if(!Number.isSafeInteger(buyer.money+(payment==="bank"?cashback:-cost+cashback)))
       throw new Error("同城回饋會讓現金超出安全範圍");
     // 原版可合併同名非禮品；Web 只會修改自身新增的購物行，舊 CGI 匯入始終唯讀。
+    const insurance=category==="日用品"&&fields[1]==="健康保険"&&
+      fields[9]==="無"&&fields[22]==="日";
+    const ordinaryReplenishment=!insurance&&fields[9]!=="クレジット";
+    const nextDurabilityFor=x=>ordinaryReplenishment
+      ?ordinaryReplenishedDurability(x.remaining,durability,quantity,fields[22])
+      :x.remaining+durability;
     const owned=activeRows(db,userId,now);
     let existing=null;
     if(!gift){
@@ -212,8 +219,8 @@ export function buyPlayerStore(db,userId,{
         x.effect===fields[9]&&x.durability_unit===fields[22]);
       if(matches.length){
         existing=matches.find(x=>
-          Number.isSafeInteger(x.remaining+durability)&&
-          x.remaining+durability<=perUnit*PLAYER_STORE_MAX_QUANTITY)??null;
+          Number.isSafeInteger(nextDurabilityFor(x))&&
+          nextDurabilityFor(x)<=perUnit*PLAYER_STORE_MAX_QUANTITY)??null;
         if(!existing)throw new Error("相同商品已達五份持有上限");
       }
     }
@@ -223,8 +230,6 @@ export function buyPlayerStore(db,userId,{
     }else if(!existing&&
       owned.filter(x=>!["ギフト","ギフト商品"].includes(x.category)).length>=25)
       throw new Error("一般持有物已達 25 格上限");
-    const insurance=category==="日用品"&&fields[1]==="健康保険"&&
-      fields[9]==="無"&&fields[22]==="日";
     let insuranceUntil=null;
     if(insurance){
       const remainingMs=insuranceCoverage(db,userId,now).remainingMs;
@@ -275,11 +280,12 @@ export function buyPlayerStore(db,userId,{
       if(!Array.isArray(old)||old.length!==33||old[0]!==existing.category||
          old[1]!==existing.original_name||old[21]!==String(existing.durability))
         throw new Error("已持有商品的原版欄位不一致，無法累加");
-      const next=existing.remaining+durability;
+      const next=nextDurabilityFor(existing);
       const oldTanka=/^(0|[1-9][0-9]*)$/.test(old[31])?BigInt(old[31]):0n;
-      const weighted=(oldTanka*BigInt(existing.remaining)+BigInt(netCost))/BigInt(next);
-      if(weighted>BigInt(MAX))throw new Error("商品耐久單價超出整數上限");
-      old[21]=String(next);old[31]=String(weighted);
+      // Ordinary renewal uses only this purchase net of the original cashback.
+      const unitPrice=((ordinaryReplenishment?0n:oldTanka*BigInt(existing.remaining))+BigInt(netCost))/BigInt(next);
+      if(unitPrice>BigInt(MAX))throw new Error("商品耐久單價超出整數上限");
+      old[21]=String(next);old[31]=String(unitPrice);
       const newAt=fields[22]==="日"?secs:existing.purchased_at;
       if(fields[22]==="日")old[30]=String(secs);
       db.prepare([

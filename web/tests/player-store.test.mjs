@@ -150,6 +150,8 @@ test("從店鋪購買同品回耐久會累加，但不得超過五份，使用�
     assert.equal(b.sourceLine,a.sourceLine);
     assert.equal(getItem(db).durability,17);
     assert.equal(JSON.parse(getItem(db).raw_fields_json)[21],"17");
+    assert.equal(Number(JSON.parse(getItem(db).raw_fields_json)[31]),Math.floor((b.paid-b.cashback)/17));
+    assert.notEqual(Number(JSON.parse(getItem(db).raw_fields_json)[31]),Math.floor((Math.floor((a.paid-a.cashback)/10)*7+b.paid-b.cashback)/17));
     assert.equal(db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=2").get().remaining,17);
     assert.throws(()=>buyPlayerStore(db,2,params("store_stack_exceed",{quantity:2})),/五份/);
     assert.equal(viewPlayerStore(db,2,1).items[0].stock,8);
@@ -298,5 +300,34 @@ test("ordered ordinary sale candidate cannot skip earlier held rows or substitut
     assert.equal(blocked.selected.sourceLine,1);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,3);
     assert.throws(()=>pick(usedAt,b,[{...a,user_id:3},b]),/本人/);
+  }finally{db.close();}
+});
+
+test("ordinary player-store day renewal matches original modulo and net cashback f31",()=>{
+  const db=fixture();try{
+    const book=catalog.find(x=>x.name==="無駄知識を覚える本");
+    assert.equal(book.durability,5);
+    db.prepare("UPDATE player_shops SET category='書籍' WHERE house_id=1").run();
+    seedStock(db,book,5);
+    const a=buyPlayerStore(db,2,params("store_day_first_01",{sku:book.sku,quantity:2}));
+    const row=getItem(db);
+    const at=now+2*86400000;
+    const balance=db.prepare("SELECT money FROM characters WHERE user_id=2").get().money;
+    const seller=db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank;
+    const opts=params("store_day_next_01",{sku:book.sku,quantity:2,now:at});
+    const b=buyPlayerStore(db,2,opts);
+    assert.equal(b.merged,true);assert.equal(b.sourceLine,a.sourceLine);assert.ok(b.cashback>0);
+    const actual=getItem(db);
+    assert.equal(actual.id,row.id);assert.equal(actual.durability,23);assert.notEqual(actual.durability,18);
+    const expected=JSON.parse(row.raw_fields_json);
+    expected[21]="23";expected[30]=String(at/1000);expected[31]=String(Math.floor((b.paid-b.cashback)/23));
+    assert.deepEqual(JSON.parse(actual.raw_fields_json),expected);
+    assert.equal(listPurchasedDirectSaleProjections(db,2,at+60000)[0].price,Number(expected[31])*23);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,balance-b.paid+b.cashback);
+    assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,seller+b.paid);
+    assert.equal(buyPlayerStore(db,2,opts).replayed,true);
+    assert.deepEqual(getItem(db),actual);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,balance-b.paid+b.cashback);
+    assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,seller+b.paid);
   }finally{db.close();}
 });

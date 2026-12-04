@@ -65,7 +65,7 @@ test("direct sale retail projection preserves day floor and excludes expired, fr
 });
 
 
-test("direct sale real retail purchase, real item use, weighted replenishment and cooldown retain same item ID",()=>{
+test("direct sale real retail purchase, real item use, original zero-tanka replenishment and cooldown retain same item ID",()=>{
   const db=setup();
   try{
     const item=catalog.find(x=>x.name==="油取り紙");
@@ -85,7 +85,8 @@ test("direct sale real retail purchase, real item use, weighted replenishment an
     assert.equal(cooldown.itemId,before.itemId);
     assert.equal(cooldown.status,"item-cooldown");
     assert.equal(cooldown.remaining,afterUse.remaining+item.durability);
-    const expected=Math.floor((before.unitPrice*afterUse.remaining+next.paid)/cooldown.remaining);
+    const expected=Math.floor(next.paid/cooldown.remaining);
+    assert.notEqual(expected,Math.floor((before.unitPrice*afterUse.remaining+next.paid)/cooldown.remaining));
     assert.equal(cooldown.unitPrice,expected);
     const end=usedAt+Number(item.rawFields[23])*60000;
     const quote=listRetailDirectSaleProjections(db,1,end)[0];
@@ -108,4 +109,35 @@ test("ordinary sale candidate excludes all four actual credit-card purchases, no
       assert.deepEqual(listRetailDirectSaleProjections(db,1,now+60000),[]);
     }finally{db.close();}
   }
+});
+
+test("ordinary day renewal uses original total-added modulo, retains row and f31, replay is unchanged",()=>{
+  const db=setup();try{
+    const item=catalog.find(x=>x.name==="無駄知識を覚える本");
+    assert.equal(item.durability,5);
+    const at=now+2*86400000,laterDay="2026-10-11";
+    ensureRetailDay(db,[item],day,()=>0);
+    const opts={shop:"depart1",sku:item.sku,quantity:2,now,day,hasBuilding:()=>true};
+    const first=buyRetailItem(db,1,[item],{...opts,requestId:"sale_day_first_01"});
+    const row=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    const balance=db.prepare("SELECT money FROM characters WHERE user_id=1").get().money;
+    assert.equal(row.durability,10);
+    ensureRetailDay(db,[item],laterDay,()=>0);
+    const nextOpts={...opts,now:at,day:laterDay,requestId:"sale_day_next_01"};
+    const second=buyRetailItem(db,1,[item],nextOpts);
+    assert.equal(second.merged,true);
+    assert.equal(second.sourceLine,first.sourceLine);
+    const actual=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    assert.equal(actual.id,row.id);
+    assert.equal(actual.durability,23); // frozen Perl: (floor(8/5)+2)*5 + (8%10)
+    assert.notEqual(actual.durability,18);
+    const expected=JSON.parse(row.raw_fields_json);
+    expected[21]="23";expected[30]=String(at/1000);expected[31]=String(Math.floor(second.paid/23));
+    assert.deepEqual(JSON.parse(actual.raw_fields_json),expected);
+    assert.equal(listRetailDirectSaleProjections(db,1,at+60000)[0].price,Number(expected[31])*23);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,balance-second.paid);
+    assert.equal(buyRetailItem(db,1,[item],nextOpts).replayed,true);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get(),actual);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,balance-second.paid);
+  }finally{db.close();}
 });
