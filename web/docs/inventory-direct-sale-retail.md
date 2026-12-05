@@ -129,3 +129,8 @@
 - 在正式 server 既有全部 receipt schema 初始化／升級後，原子保留現存有效已提交行號：一般使用、百貨 output/card、住宅店買方 output/card、禮品 sender/input/convert output、收件數字引用、兌換、合成、寶箱、釣魚 scalar 及 buy/cast JSON、回收 actor/listing seller、公路車輛、B聯賽／大阪 reward、事件 item/extraItem/三種明示陣列。只依明示字段，不遞迴搜尋 JSON 整數、不以 money/gear/global purchase ID 當持有物身份；無效 JSON 不恢復未知歷史。已消失回執不可由此重建。
 - gift recipient_user_id 無 FK，users id 可重用；只保守保留仍可被舊收據引用的數字命名空間，不推定歷史帳號同一人、不建立不存在帳號、不改權限或收據。讀取 watermark 時也查仍存 send recipient 引用，避免啟動後新建同數字帳號重用該行號；真正持有物仍是原表。跨帳對手刪除後已保留的 metadata 不下降；本人刪帳仍 FK 清除。
 - 真各表 schema 的舊存檔 fixture 分帳號逐字段核證、原收據不變、無憑空物品/行序、故障回滾、重開、跨帳 FK cascade、數字引用重用、無效 JSON/非數字/非安全行號。此批不改其他分配器、原始順序、匯入契約或開放清掃/現金；尚待新 CI，非玩家驗收。
+
+### A13.65.1 原版取得行序完整函式 oracle（準備候選）
+
+- 直接抽取 event.pl 的 get_itm/get_itm2、battle.cgi 的 otosi_item、obatyan.cgi 的 get_itm、town_lib.pl 的 item_get 與實際 syouhin_sprit/syouhin_temp，受控固定時間及獨立暫存 mono.cgi，不修改凍結原版；五種來源分別驗證同名同類兩列（含原零耐久）全原位累加、不同類同名不動、前後原列不動、無匹配 append 的33欄及全25原始列即使匹配仍拒絕。此為原版文件操作 oracle，不是完整 CGI 登入或玩家自然機率。
+- Web 事件目前以 heldInventoryRows/usage、鬥技場/大阪限制自身 origin 且 find 首筆，MB 空單位與大阪隔離契約仍保留。須新 CI 原始實證及後續真 Web 取得差分，不先放寬已核行序、分類、清掃或價格權威。
