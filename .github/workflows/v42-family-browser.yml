@@ -1,0 +1,23 @@
+name: V42 family browser consent independent (validation only)
+on:
+  push:
+    branches: [validation/v42-family-browser-consent-20261201]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          test "$(git rev-parse 24f93fbdeeff594415f3690a8bd1fa6db68b704c^{tree})" = "882934546527d5d9d991b7a0574d556f5b0869f0"
+          git worktree add --detach "$RUNNER_TEMP/v42-a" 24f93fbdeeff594415f3690a8bd1fa6db68b704c
+          git -C "$RUNNER_TEMP/v42-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v42-family-browser.mjs "$RUNNER_TEMP/v42-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v42-a/web/scripts/v42-family-browser.mjs"
