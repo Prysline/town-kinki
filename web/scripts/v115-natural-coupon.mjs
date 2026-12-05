@@ -85,27 +85,35 @@ test("V115 natural coupon RNG: 8 legal accounts x 44 calendar days, original #30
  const credentials={username:"v115_coupon_"+i,password:"v115-coupon-password-"+i};
  const reg=await api(srv.url,"register",credentials);assert.equal(reg.status,200,JSON.stringify(reg.result));assert.ok(reg.cookie);
  const c=await api(srv.url,"character",{name:"自然券居民"+i,gender:"other",stats:defaultStats()},reg.cookie);assert.equal(c.status,200,JSON.stringify(c.result));assert.equal(c.result.couponBalance,0);
- actors.push({credentials,cookie:reg.cookie});
+ actors.push({credentials,cookie:reg.cookie,loginDay:0});
  }
  let previous=inspect(srv);assert.equal(previous.characters.length,8);assert.deepEqual(previous.coupons,[]);assert.deepEqual(previous.events,[]);
- const hits=[],otherAwards=[];let samples=0;
+ const hits=[],otherAwards=[];let samples=0,expiredSessions=0;
  for(let d=1;d<=44;d++){
  writeFileSync(join(dir,"v57-clock"),String(t0+d*day));const expectedDay=new Date(t0+d*day).toISOString().slice(0,10);
  for(const [i,a] of actors.entries()){
  const id=i+1, before=inspect(srv);
- const state=await api(srv.url,"state",undefined,a.cookie);assert.equal(state.status,200,JSON.stringify(state.result));const after=inspect(srv);
+ let state;
+ if(d===a.loginDay+7){
+  const expired=await api(srv.url,"state",undefined,a.cookie);
+  assert.equal(expired.status,200);assert.equal(expired.result.user,null);assert.equal(expired.result.character,null);assert.deepEqual(inspect(srv),before);
+  state=await api(srv.url,"login",a.credentials);assert.equal(state.status,200,JSON.stringify(state.result));assert.ok(state.cookie);assert.notEqual(state.cookie,a.cookie);
+  a.cookie=state.cookie;a.loginDay=d;expiredSessions++;
+ }else state=await api(srv.url,"state",undefined,a.cookie);
+ assert.equal(state.status,200,JSON.stringify(state.result));assert.equal(state.result.user?.username,a.credentials.username);assert.ok(state.result.character);
+ const after=inspect(srv);
  assert.equal(after.characters.find(c=>c.user_id===id).last_event_day,expectedDay);assert.equal(after.events.length-before.events.length<=1,true);
  const events=after.events.slice(before.events.length);assert.ok(events.every(e=>e.user_id===id&&e.day===expectedDay));
  let award=0;for(const e of events){const effects=JSON.parse(e.effects_json);if(e.original_id===30){assert.ok(Number.isInteger(effects.coupons)&&effects.coupons>=1&&effects.coupons<=5);hits.push({day:expectedDay,user:id,award:effects.coupons});console.log("V115_COUPON_HIT "+JSON.stringify(hits.at(-1)));}
  if(Object.hasOwn(effects,"coupons")){assert.ok([30,35].includes(e.original_id));assert.ok(Number.isInteger(effects.coupons)&&effects.coupons>=1&&effects.coupons<=(e.original_id===30?5:15));award+=effects.coupons;if(e.original_id!==30)otherAwards.push({day:expectedDay,user:id,award:effects.coupons,originalId:e.original_id});}}
  assert.equal(balance(after,id),balance(before,id)+award);assert.equal(state.result.couponBalance,balance(after,id));for(const c of before.characters.filter(c=>c.user_id!==id))assert.equal(balance(after,c.user_id),balance(before,c.user_id));
- const repeat=await api(srv.url,"state",undefined,a.cookie);assert.equal(repeat.status,200);assert.equal(repeat.result.couponBalance,balance(after,id));assert.deepEqual(inspect(srv),after);samples++;
+ const repeat=await api(srv.url,"state",undefined,a.cookie);assert.equal(repeat.status,200);assert.equal(repeat.result.user?.username,a.credentials.username);assert.equal(repeat.result.couponBalance,balance(after,id));assert.deepEqual(inspect(srv),after);samples++;
  }
  previous=inspect(srv);
- if(d===22){await srv.stop({preserveData:true});srv=await start("multi",null,dir);for(const a of actors){const login=await api(srv.url,"login",a.credentials);assert.equal(login.status,200,JSON.stringify(login.result));a.cookie=login.cookie;assert.ok(a.cookie);}assert.deepEqual(inspect(srv),previous);}
+ if(d===22){await srv.stop({preserveData:true});srv=await start("multi",null,dir);for(const a of actors){const login=await api(srv.url,"login",a.credentials);assert.equal(login.status,200,JSON.stringify(login.result));a.cookie=login.cookie;assert.ok(a.cookie);assert.equal(login.result.user?.username,a.credentials.username);a.loginDay=d;}assert.deepEqual(inspect(srv),previous);}
  }
- const final=inspect(srv);assert.equal(samples,352);
+ const final=inspect(srv);assert.equal(samples,352);assert.equal(expiredSessions,48);
  const total=final.coupons.reduce((a,c)=>a+c.quantity,0), awards=[...hits,...otherAwards].reduce((a,c)=>a+c.award,0);
- assert.equal(total,awards);console.log("V115_NATURAL_COUPON "+JSON.stringify({samples,actors:8,days:44,hit30:hits.length,hits,otherAwards,total,actualHTTP:true,realRng:true,controlledClock:true,noCouponInjection:true,noInventoryInjection:true,worldReselection:false,restart:true,human:false,probabilityProof:false,original30Status:hits.length?"observed":"pending-no-hit"}));
+ assert.equal(total,awards);console.log("V115_NATURAL_COUPON "+JSON.stringify({samples,actors:8,days:44,expiredSessions,hit30:hits.length,hits,otherAwards,total,actualHTTP:true,realRng:true,controlledClock:true,noCouponInjection:true,noInventoryInjection:true,worldReselection:false,restart:true,human:false,probabilityProof:false,original30Status:hits.length?"observed":"pending-no-hit"}));
  }finally{await srv.stop();}
 });
