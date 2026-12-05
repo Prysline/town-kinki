@@ -1,0 +1,50 @@
+/* U3a — original town overview layout; existing theme tokens and map tracks stay authoritative. */
+#game #town-page-heading {
+  margin: .25rem 0 1rem;
+  color: var(--town-page-ink);
+}
+#game #town-page-heading .eyebrow {
+  color: var(--town-page-muted); letter-spacing: .12em; font-weight: 750;
+}
+#game #town-page-name {
+  margin: .2rem 0 .3rem; font-size: clamp(1.45rem, 2.6vw, 2rem);
+  line-height: 1.25; overflow-wrap: anywhere;
+}
+#game .town-page-clock {
+  margin: 0; color: var(--town-page-muted); font-size: .9rem;
+  font-variant-numeric: tabular-nums;
+}
+#game .game-overview { gap: 1rem; }
+#game #town-panel {
+  min-width: 0; padding: clamp(.85rem, 1.7vw, 1.3rem); border-radius: 12px;
+}
+#game #town-panel > .heading h2 { font-size: 1.35rem; }
+#game #town-panel .map-scroll { padding: .45rem; border-radius: 8px; margin: .7rem 0 .35rem; }
+#game #town-map-scroll-hint { display: none; margin: .25rem 0 .6rem; }
+#game #town-panel .town-shortcuts-heading {
+  margin: .85rem 0 .45rem; padding-top: .75rem; border-top: 1px solid var(--town-panel-border);
+}
+#game #facility-shortcuts {
+  display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .45rem;
+  margin: .45rem 0 .85rem;
+}
+#game #facility-shortcuts button {
+  min-width: 0; width: 100%; min-height: 44px; padding: .45rem .25rem;
+  border-radius: 7px; border-color: var(--town-panel-border);
+  background: var(--town-panel-bg); color: var(--town-panel-ink);
+  white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
+#game #facility-shortcuts button img {
+  width: 23px; height: 23px; flex: 0 0 auto;
+}
+#game #facility-shortcuts button:focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+@media (min-width: 801px) and (max-width: 1100px) {
+  #game #facility-shortcuts { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 800px) {
+  #game #town-page-heading { margin-bottom: .8rem; }
+  #game #town-map-scroll-hint { display: block; }
+  #game #facility-shortcuts { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
