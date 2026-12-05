@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyRetailCatalog} from "../src/retail.mjs";
@@ -16,8 +19,8 @@ const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("..
 const sample=catalog.find(x=>x.name==="油取り紙"&&x.durabilityUnit==="回");
 const now=Date.parse("2026-11-20T12:00:00Z");
 const opt=(requestId,extra={})=>({requestId,now,hasBuilding:()=>true,...extra});
-function fixture(){
-  const db=new DatabaseSync(":memory:");
+function fixture(filename=":memory:"){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -501,4 +504,52 @@ test("gift allocation does not reuse a removed owner's receipt line after a real
     assert.equal(listGiftEvents(db,2).length,2);
     assert.equal(owned(db,3,regift.giftSourceLine).durability,5);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：真拆禮與寄送保留各自已刪列上界、故障回滾與重開",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-gift-identity-"));
+  const filename=join(dir,"gift.sqlite");
+  let db;
+  try{
+    db=fixture(filename);
+    // Controlled previously acquired/removed rows, not an exposed cleanup API.
+    for(const [userId,sourceLine] of [[1,8000000],[2,9000000],[3,10000000]]){
+      seed(db,{userId,sourceLine,origin:"__web_coupon__"});
+      assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),sourceLine);
+    }
+    seed(db,{durability:5});
+    const conversion={sourceLine:1000001,quantity:2,...opt("gift_cross_origin_convert")};
+    const gift=convertToGift(db,1,conversion);
+    assert.equal(gift.giftSourceLine,8000001);
+    assert.equal(owned(db).durability,3);
+    assert.equal(owned(db,1,8000001).durability,2);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,200000);
+    assert.equal(legacyInventorySeenLine(db,1),8000001);
+    const send={sourceLine:gift.giftSourceLine,quantity:2,recipientName:"收件人",requestId:"gift_cross_origin_send",now};
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_inventory_identity","gift_events","gift_mail_messages"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    db.exec("CREATE TRIGGER reject_gift_identity_receipt BEFORE INSERT ON gift_events WHEN NEW.action='send' BEGIN SELECT RAISE(ABORT,'gift identity fault'); END");
+    assert.throws(()=>sendGift(db,1,send),/gift identity fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_gift_identity_receipt");
+    const sent=sendGift(db,1,send);
+    assert.equal(sent.giftSourceLine,9000001);
+    assert.equal(owned(db,1,gift.giftSourceLine),undefined);
+    assert.equal(owned(db,2,sent.giftSourceLine).durability,2);
+    assert.equal(JSON.parse(owned(db,2,sent.giftSourceLine).raw_fields_json)[31],"0");
+    assert.equal(legacyInventorySeenLine(db,1),8000001);
+    assert.equal(legacyInventorySeenLine(db,2),9000001);
+    assert.equal(legacyInventorySeenLine(db,3),10000000);
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.deepEqual(convertToGift(db,1,conversion),{action:"convert",sourceLine:1000001,quantity:2,name:gift.name,recipientUserId:null,giftSourceLine:gift.giftSourceLine,fee:50000,replayed:true});
+    // Existing replay deliberately returns the stable receipt fields, not the live recipient label.
+    const {recipientName:liveLabel,...receipt}=sent;
+    assert.equal(liveLabel,"收件人");
+    assert.deepEqual(sendGift(db,1,send),{...receipt,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

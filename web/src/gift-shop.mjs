@@ -1,5 +1,6 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
 export const GIFT_CONVERSION_FEE=50000;
@@ -134,7 +135,9 @@ function nextLine(db,userId){
       UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?
     )
   `).get(userId,userId,userId,userId,userId).n;
-  const next=Math.max(3000000,max+1);
+  // The shared per-owner high-water mark also reserves deleted rows from
+  // other acquisition routes; it does not represent original mono.cgi order.
+  const next=Math.max(3000000,Math.max(max,legacyInventorySeenLine(db,userId))+1);
   if(!Number.isSafeInteger(next))throw new Error("禮品物品流水號超出範圍");
   return next;
 }
