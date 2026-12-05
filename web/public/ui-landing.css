@@ -1,0 +1,67 @@
+/* U2a: landing only; original map cells, theme tokens and form semantics unchanged. */
+#landing { grid-template-columns: minmax(0,1fr) minmax(300px,350px); gap: 1rem; }
+#landing .card { padding: clamp(1rem,2vw,1.45rem); border-radius: 12px; }
+#landing .town-home > h2, #landing .landing-actions h2 { margin: .45rem 0 .65rem; }
+#landing .town-home > p, #landing .landing-actions .intro > p { margin: .55rem 0 .85rem; line-height: 1.6; overflow-wrap: anywhere; }
+#landing .landing-entry-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+  min-height: 44px; padding: .5rem .85rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink); font-weight: 650;
+  text-decoration: underline; text-underline-offset: .18em;
+}
+#landing .landing-entry-link:focus-visible, #landing #landing-actions:focus-visible, #landing .map-scroll:focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 3px;
+}
+#landing #landing-actions { min-width: 0; scroll-margin-top: 1rem; }
+#landing #preview-town { min-height: 44px; max-width: 100%; border-radius: 7px; }
+#landing .town-home .map-scroll { min-width: 0; max-width: 100%; overflow: auto; border-radius: 8px; }
+#landing .landing-actions .field-box { min-width: 0; padding: .9rem; border-radius: 9px; }
+#landing .landing-actions .columns, #landing .landing-actions form { gap: .8rem; }
+#landing .landing-actions :is(input:not([type=checkbox]),select,button[type=submit],#solo-continue) {
+  min-height: 44px; max-width: 100%; border-radius: 7px;
+}
+#landing .landing-actions :is(#solo-continue,#create-submit) { width: 100%; }
+#landing .landing-actions .solo-delete-box { margin-top: 1rem; }
+#landing .landing-actions .solo-delete-box summary { padding: .65rem .15rem; min-height: 44px; cursor: pointer; }
+#landing .landing-actions .stat-group { min-width: 0; padding: .7rem; }
+#landing .landing-actions .ability-inputs { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .55rem; }
+@media (max-width: 900px) {
+  #landing { grid-template-columns: minmax(0,1fr); }
+  #landing .landing-entry-link { width: 100%; }
+}
+@media (max-width: 600px) {
+  #landing { gap: .8rem; }
+  #landing .card { padding: .85rem; }
+  #landing .town-home .map-scroll { max-height: min(46vh,360px); }
+  #landing .landing-actions .field-box { padding: .75rem; }
+}
+
+/* U2a.2: native in-page navigation; both forms remain available, even without JS. */
+#landing .landing-auth-nav {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem;
+  margin: .75rem 0 1rem;
+}
+#landing .landing-auth-nav a {
+  display: flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: .5rem; border: 1px solid var(--town-panel-border); border-radius: 7px;
+  color: var(--town-panel-ink); text-decoration: underline; text-underline-offset: .18em;
+  text-align: center; overflow-wrap: anywhere; font-weight: 650;
+}
+#landing .landing-auth-nav a:focus-visible,
+#landing :is(#login-form,#register-form):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 3px;
+}
+#landing :is(#login-form,#register-form) { scroll-margin-top: 1rem; }
+#landing :is(#login-form,#register-form):target { border-color: var(--town-action-bg); }
+
+/* U2c: native deletion consent remains a label/checkbox, with a larger touch target. */
+#landing #solo-lobby .solo-delete-confirm {
+  min-height: 44px; padding: .45rem .25rem; align-items: center; border-radius: 6px;
+  cursor: pointer;
+}
+#landing #solo-lobby .solo-delete-confirm input {
+  width: 20px; height: 20px; margin: 0; flex: 0 0 auto;
+}
+#landing #solo-lobby .solo-delete-confirm:focus-within {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
