@@ -425,6 +425,48 @@ async function assertTownDisclosures(cdp,solo){
   await viewport(cdp,1440,900);
   await top(cdp);
 }
+// U5a: real job office filter/disclosure, live server eligibility and touch controls.
+// No synthetic job/actor or application; the existing work/HTTP tests remain intact.
+async function jobOffice(cdp,mode,manifest){
+  await click(cdp,'#facility-shortcuts button[data-facility="jobs-panel"]');
+  await until(cdp,"document.querySelector('#jobs-panel').checkVisibility()&&document.querySelectorAll('#jobs .job').length>0","real job office");
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    const result=await evaluate(cdp,`(async()=>{const s=await(await fetch('/api/state')).json();
+      const rows=[...document.querySelectorAll('#jobs .job')],r=e=>e.getBoundingClientRect(),
+      controls=['job-search','job-filter','salary-payment'].map(id=>r(document.getElementById(id)).height);
+      return {count:rows.length,expected:s.jobs.length,controls,
+        disabled:rows.map(x=>x.querySelector('button').disabled),
+        expectedDisabled:s.jobs.map(j=>!!j.reason||j.key===s.character.jobId),
+        names:rows.map(x=>x.querySelector('.job-main > span').textContent),
+        expectedNames:s.jobs.map(j=>j.name+(j.rank>1?'*'.repeat(j.rank-1):'')+(j.translated?'':'（未翻譯）')),
+        firstHeight:r(rows[0].querySelector('button')).height,
+        summaryHeight:r(rows[0].querySelector('summary')).height,
+        radius:getComputedStyle(rows[0]).borderRadius,
+        salary:document.querySelector('#salary-payment').value,expectedSalary:s.character.salaryPayment==='bank'?'bank':'cash'};
+    })()`);
+    assert.equal(result.count,result.expected);assert.deepEqual(result.disabled,result.expectedDisabled);
+    assert.deepEqual(result.names,result.expectedNames);assert.equal(result.salary,result.expectedSalary);
+    if(VARIANT==="after"){
+      assert.ok(result.controls.every(h=>h>=44)&&result.firstHeight>=44&&result.summaryHeight>=44,JSON.stringify(result.controls));
+      assert.equal(result.radius,"8px");
+    }
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.ok(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open&&document.querySelector('#jobs .job:first-child .job-finance').checkVisibility()"));
+    await capture(cdp,mode+"-jobs-"+width,manifest);
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.equal(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open"),false);
+  }
+  await type(cdp,"#job-search","U5A_NO_MATCH_94AC");
+  await until(cdp,"document.querySelector('#jobs').textContent.includes('沒有符合條件的職業。')","real search empty");
+  assert.equal(await evaluate(cdp,"document.querySelectorAll('#jobs .job').length"),0);
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await until(cdp,"document.querySelector('#job-search').value===''&&document.querySelectorAll('#jobs .job').length>0","clear search restores jobs");
+  await viewport(cdp,1440,900);await top(cdp);
+}
 async function bankTab(cdp){
   if(VARIANT==="after"){
     await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
@@ -475,6 +517,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     await views(chrome,"solo","game","morning","#town-map",manifest);
     await bankTab(chrome);
+    await jobOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
@@ -512,6 +555,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     if(VARIANT==="after")await assertTownDisclosures(chrome,false);
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
+    await jobOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
