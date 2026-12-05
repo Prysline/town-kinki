@@ -237,6 +237,55 @@ async function wheelToControl(cdp,selector,{requireMovement=false}={}){
   assert.ok(current.top>=0&&current.bottom<=current.height&&current.hit,"手機捲動後控制項仍不可達："+JSON.stringify(current));
   if(requireMovement)assert.ok(current.y>initial.y,"必須有真實頁面向下捲動");
 }
+// Prove native wheel delivery to the actual visible preview, not just a DOM scroll.
+// Keep both axes independent and collect hit/dispatch/scroll diagnostics on failure.
+async function previewMapWheel(cdp,axis){
+  const snapshot=()=>evaluate(cdp,`(()=>{
+    const e=document.querySelector('#landing .map-scroll'),r=e.getBoundingClientRect();
+    const left=Math.max(0,r.left),right=Math.min(innerWidth,r.right);
+    const top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);
+    const x=Math.floor((left+right)/2),y=Math.floor((top+bottom)/2);
+    const hit=document.elementFromPoint(x,y);
+    return {x,y,visible:right>left&&bottom>top,hit:!!hit&&(e===hit||e.contains(hit)),
+      hitTag:hit?.tagName,hitId:hit?.id,hitClass:hit?.className,
+      left:e.scrollLeft,top:e.scrollTop,w:e.clientWidth,sw:e.scrollWidth,
+      h:e.clientHeight,sh:e.scrollHeight,pageX:scrollX,pageY:scrollY};
+  })()`);
+  // A resized mobile viewport can still have pending compositor/layout updates.
+  await evaluate(cdp,"new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+  await pause(200);
+  const point=await snapshot();
+  assert.ok(point.visible&&point.hit&&point.sw>point.w&&point.sh>point.h,
+    "preview map wheel target "+JSON.stringify(point));
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:point.x,y:point.y});
+  await pause(200);
+  const before=await snapshot();
+  assert.ok(before.visible&&before.hit&&before.x===point.x&&before.y===point.y,
+    "preview map wheel target changed "+JSON.stringify({point,before}));
+  await evaluate(cdp,`(()=>{
+    window.__u2PreviewWheel=null;
+    document.addEventListener('wheel',e=>{
+      const map=document.querySelector('#landing .map-scroll');
+      window.__u2PreviewWheel={trusted:e.isTrusted,inside:map===e.target||map.contains(e.target),
+        dx:e.deltaX,dy:e.deltaY,target:e.target?.tagName,id:e.target?.id};
+    },{capture:true,passive:true,once:true});
+    return true;
+  })()`);
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:before.x,y:before.y,
+    deltaX:axis==="horizontal"?220:0,deltaY:axis==="vertical"?220:0});
+  const property=axis==="horizontal"?"scrollLeft":"scrollTop";
+  const initial=axis==="horizontal"?before.left:before.top;
+  try{
+    await until(cdp,`document.querySelector('#landing .map-scroll').${property}>${initial}&&document.querySelector('#landing .map-scroll').${property}>0`,
+      "actual map "+axis+" wheel");
+  }catch(error){
+    const after=await snapshot(),wheel=await evaluate(cdp,"window.__u2PreviewWheel");
+    throw new Error(error.message+" "+JSON.stringify({before,after,wheel}),{cause:error});
+  }
+  const wheel=await evaluate(cdp,"window.__u2PreviewWheel");
+  assert.ok(wheel?.trusted&&wheel.inside&&(axis==="horizontal"?wheel.dx>0&&wheel.dy===0:wheel.dy>0&&wheel.dx===0),
+    "trusted wheel must reach preview map "+JSON.stringify(wheel));
+}
 async function closeResult(cdp){if(await evaluate(cdp,"document.querySelector('#result-dialog').open"))await click(cdp,"#result-dialog-close");}
 async function top(cdp){await evaluate(cdp,"window.scrollTo(0,0);true");await pause(200);}
 async function capture(cdp,name,manifest){
@@ -293,12 +342,8 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
         const l=await evaluate(chrome,`(()=>{const a=document.querySelector('#landing-actions').getBoundingClientRect(),m=document.querySelector('.town-home').getBoundingClientRect();return {side:a.left>=m.right-1,below:a.top>=m.bottom-1,controls:[...document.querySelectorAll('#landing-actions input:not([type=checkbox]),#landing-actions select,#landing-actions button[type=submit],#solo-continue')].filter(e=>e.getClientRects().length).map(e=>e.getBoundingClientRect().height)}})()`);
         assert.equal(w===1440?l.side:l.below,true);assert.ok(l.controls.length>0&&l.controls.every(h=>h>=44));await capture(chrome,mode+"-landing-"+w,manifest);
       }
-      const m=await evaluate(chrome,`(()=>{const e=document.querySelector('#landing .map-scroll'),r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:e.clientWidth,sw:e.scrollWidth,h:e.clientHeight,sh:e.scrollHeight}})()`);
-      assert.ok(m.sw>m.w&&m.sh>m.h);
-      await chrome.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:m.x,y:m.y,deltaX:220,deltaY:0});
-      await until(chrome,"document.querySelector('#landing .map-scroll').scrollLeft>0","actual map horizontal wheel");
-      await chrome.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:m.x,y:m.y,deltaX:0,deltaY:220});
-      await until(chrome,"document.querySelector('#landing .map-scroll').scrollTop>0","actual map vertical wheel");
+      await previewMapWheel(chrome,"horizontal");
+      await previewMapWheel(chrome,"vertical");
       await entry(chrome);await capture(chrome,mode+"-entry-375",manifest);
       if(mode==="multi"){
         const forms=await evaluate(chrome,`["login-form","register-form"].map(id=>{const f=document.getElementById(id);return [f.checkValidity(),f.querySelector('[type=password]').autocomplete,f.querySelector('[name=username]').autocomplete]})`);
