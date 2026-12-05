@@ -1,0 +1,37 @@
+name: V83 composite mail actual Chrome (validation only)
+on:
+  push:
+    branches: [validation/v83-composite-mail-chrome-20261203]
+permissions:
+  contents: read
+jobs:
+  composite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact source and runtime, actual Chrome CDP
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin=5f0c9a9462379b93760fe189fc6853ec33be4413
+          test "$(git rev-parse "$pin^{tree}")" = f56d10dadac4d23ffb82ad830fb01f8008bb162b
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for path in command.pl event.pl dat_dir/syouhin.cgi dat_dir/job.cgi town_ini.cgi kekkon.cgi dat_dir/love.cgi; do test "$(git rev-parse "$pin:$path")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$path")"; git rev-parse "$pin:$path"; done
+          test "$(git rev-parse c60d618318a49bdc41832d6dd7ce064dadd2bcb3:web/scripts/v79-gift-kpoint-http.mjs)" = c6942e98473b4afc5d9c4b7f322f177e39f120ac
+          test "$(git rev-parse c911e20add9f61c6c3a908d45a04a4488e03f192:web/scripts/v77-kpoint-mail-chrome.mjs)" = 41d6f993d3c0c6a2ef3dea0150da36e89a2e256b
+          git worktree add --detach "$RUNNER_TEMP/v83" "$pin"
+          git -C "$RUNNER_TEMP/v83" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v83" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          git hash-object web/scripts/v83-composite-mail-chrome.mjs
+          cp web/scripts/v83-composite-mail-chrome.mjs "$RUNNER_TEMP/v83/web/tests/"
+          cd "$RUNNER_TEMP/v83/web"
+          node --test tests/v83-composite-mail-chrome.mjs

@@ -1,0 +1,40 @@
+name: V86 exact V14 enterprise Chrome (validation only)
+on:
+  push:
+    branches: [validation/v86-enterprise-chrome-exact-20261203]
+permissions:
+  contents: read
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5edce69bd3bb790394063b088a09bbb2388d52ac^{tree})" = 57b882020fbf8e907b0cd43fa28922cb5ef7fa0b
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in kaishiya.pl town_maker.cgi town_ini.cgi original_house.cgi; do
+            test "$(git rev-parse "5edce69bd3bb790394063b088a09bbb2388d52ac:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V86_SOURCE $p $(git rev-parse "5edce69bd3bb790394063b088a09bbb2388d52ac:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v86" 5edce69bd3bb790394063b088a09bbb2388d52ac
+          git -C "$RUNNER_TEMP/v86" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v86" status --porcelain)"
+          git show 95a4bea4832a6ea6a2eaf2dcff1842e8c979d7a3:web/scripts/v14-enterprise-chrome.mjs > "$RUNNER_TEMP/v14-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v14-original.mjs")" = 08b5b0d9e2bdf364408bd35dc12490f0d491a13e
+          test "$(git -C "$RUNNER_TEMP/v86" rev-parse HEAD:web/scripts/v14-enterprise-chrome.mjs)" = 08b5b0d9e2bdf364408bd35dc12490f0d491a13e
+          node web/scripts/v86-generate-v14.mjs "$RUNNER_TEMP/v14-original.mjs" "$RUNNER_TEMP/v86/web/scripts/v14-enterprise-chrome.mjs"
+          git -C "$RUNNER_TEMP/v86" diff -- web/scripts/v14-enterprise-chrome.mjs
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v86"
+          node web/scripts/v14-enterprise-chrome.mjs .

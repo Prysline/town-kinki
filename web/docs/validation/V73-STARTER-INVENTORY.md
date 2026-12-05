@@ -1,0 +1,5 @@
+# V73 starter inventory Chrome historical red — DO NOT MERGE
+
+V71 default full PR run46953469922/job143721045294 actual checkout092145749c8d1de729b3a30675add0842f29324a tree c1d4305516b97bffcef15a813d4d420af17fdd94: 1008/1009, not ok124, line280 expected inventory-panel.hidden=false, actual true. Push46953450915/job143720968123 checkout12fe8493fb085a576b817feaedad17fee422a9bb same tree 1009/1009. V71 only added workflow/docs; formal runtime and test blob unchanged from d735158ed7f9a378b8d406c5f084428dbd753323. Not V71 family specialty failure. Existing real mouse guide click must select inventory; product vs harness timing unresolved.
+
+Original strict test once on historical runtime and newest formal c0e6539d3585ae61f30f41712142d8aa6fb8ba43 / 63daea34dcf68046c762994b6e95ac26fe680979. Separate diagnostic copy exact source blob 902316eab2f9ae5af420649a3bb60c59b53bc108, observe DOM before click and same-evaluation hidden/focus/tab state at assertion, same assertion, no extra waiting, retries or skipped actions. Additional observation may alter scheduling. Preserve all historical reds. No product branch changes, not human. Pending CI.

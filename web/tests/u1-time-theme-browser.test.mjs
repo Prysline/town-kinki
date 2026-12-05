@@ -1,0 +1,611 @@
+// U1 visual evidence, same real server and Chrome CDP startup/hit-test contracts
+// as browser-viewport-smoke.test.mjs at 5553cc6. Local copies isolate U from
+// A/M's shared test file. No product injection, forced click or browser-clock authority.
+// Solo phase selection uses the isolated SQLite offset fixture only; one real
+// 5-minute UI fast-forward crosses 07:00. Multi uses live server time.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { join, resolve, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { CREATE_FORM_READY_EXPRESSION } from "./helpers/browser-readiness.mjs";
+
+const WEB_ROOT=resolve(process.env.U_VISUAL_ROOT||resolve(dirname(fileURLToPath(import.meta.url)),".."));
+const VARIANT=process.env.U_VISUAL_VARIANT||"after";
+assert.ok(["before","after"].includes(VARIANT),"explicit evidence variant");
+const CAPTURE=process.env.U_VISUAL_CAPTURE_DIR?resolve(process.env.U_VISUAL_CAPTURE_DIR):null;
+const pause=ms=>new Promise(ok=>setTimeout(ok,ms));
+async function freePort(){
+  const socket=createServer();
+  return new Promise((ok,fail)=>{
+    socket.once("error",fail);
+    socket.listen(0,"127.0.0.1",()=>{
+      const port=socket.address().port;
+      socket.close(()=>ok(port));
+    });
+  });
+}
+async function startWeb(dir,mode="solo"){
+  const port=await freePort();
+  const child=spawn(process.execPath,["src/server.mjs"],{
+    cwd:WEB_ROOT,env:{...process.env,GAME_MODE:mode,
+      HOST:"127.0.0.1",PORT:String(port),DATA_DIR:dir,GAME_TIMEZONE:"Asia/Taipei"}
+  });
+  let output="";
+  child.stdout.on("data",x=>output+=x);
+  child.stderr.on("data",x=>output+=x);
+  const url="http://127.0.0.1:"+port;
+  for(let i=0;i<100;i++){
+    if(child.exitCode!==null)break;
+    try{
+      if((await fetch(url+"/api/state",{signal:AbortSignal.timeout(350)})).ok)
+        return {url,async stop(){
+          if(child.exitCode!==null)return;
+          const done=new Promise(ok=>child.once("exit",ok));
+          child.kill();
+          await Promise.race([done,pause(1500)]);
+        }};
+    }catch{}
+    await pause(100);
+  }
+  child.kill();
+  throw new Error("瀏覽器測試所需 Web 伺服器無法啟動："+output);
+}
+function chromeExecutable(){
+  for(const cmd of [process.env.CHROME_BIN,"google-chrome",
+      "google-chrome-stable","chromium","chromium-browser"]
+    .filter(Boolean)){
+    const r=spawnSync(cmd,["--version"],{encoding:"utf8",timeout:5000});
+    if(r.status===0)return cmd;
+  }
+  throw new Error("GitHub Runner 找不到 Chrome/Chromium；瀏覽器驗收不可假裝通過");
+}
+// Chrome chooses and owns its debugging port; no release-and-rebind race.
+// Retry only startup, never a game action, UI assertion, or completed transaction.
+async function stopChromeProcess(child){
+  if(child.exitCode!==null||child.signalCode!==null||!child.pid)return;
+  const done=new Promise(ok=>child.once("exit",ok));
+  const signal=s=>{
+    if(process.platform!=="win32"){
+      try{process.kill(-child.pid,s);}catch{child.kill(s);}
+    }else child.kill(s);
+  };
+  signal("SIGTERM");
+  await Promise.race([done,pause(2500)]);
+  if(child.exitCode===null&&child.signalCode===null){
+    signal("SIGKILL");await Promise.race([done,pause(2500)]);
+  }
+}
+async function openChrome(browserDataDir){
+  const command=chromeExecutable();
+  const diagnostics=[];
+  for(let attempt=1;attempt<=2;attempt++){
+    const profile=browserDataDir+"-attempt-"+attempt;
+    const child=spawn(command,[
+      "--headless=new","--no-sandbox","--disable-dev-shm-usage",
+      "--disable-gpu","--no-first-run","--no-default-browser-check",
+      "--remote-allow-origins=*","--remote-debugging-address=127.0.0.1",
+      "--remote-debugging-port=0",
+      "--user-data-dir="+profile,"about:blank"
+    ],{stdio:["ignore","ignore","pipe"],detached:process.platform!=="win32"});
+    let stderr="",spawnError=null,ws=null,lastError="";
+    child.stderr.on("data",x=>{stderr=(stderr+x).slice(-8000);});
+    child.on("error",e=>{spawnError=e;});
+    try{
+      const deadline=Date.now()+18000;
+      let socketUrl=null;
+      while(Date.now()<deadline){
+        if(spawnError||child.exitCode!==null||child.signalCode!==null)break;
+        try{
+          const port=Number(readFileSync(join(profile,"DevToolsActivePort"),"utf8").split(/\r?\n/)[0]);
+          if(!Number.isInteger(port)||port<1||port>65535)throw Error("DevTools port 尚未寫入");
+          const response=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(400)});
+          if(!response.ok)throw Error("DevTools HTTP "+response.status);
+          const entries=await response.json();
+          socketUrl=entries.find(x=>x.type==="page")?.webSocketDebuggerUrl;
+          if(socketUrl)break;
+          lastError="DevTools page 尚未建立";
+        }catch(e){lastError=e.message;}
+        await pause(100);
+      }
+      if(!socketUrl)throw Error("Chrome DevTools 協定頁面無法開啟："+(spawnError?.message??lastError));
+      ws=new WebSocket(socketUrl);
+      await new Promise((ok,fail)=>{
+        const timer=setTimeout(()=>fail(Error("Chrome WebSocket 啟動逾時")),4000);
+        ws.addEventListener("open",()=>{clearTimeout(timer);ok();},{once:true});
+        ws.addEventListener("error",()=>{clearTimeout(timer);fail(Error("Chrome WebSocket 啟動失敗"));},{once:true});
+      });
+      let lastId=0;
+      const pending=new Map();
+      const rejectPending=message=>{
+        for(const slot of pending.values()){clearTimeout(slot.timer);slot.fail(Error(message));}
+        pending.clear();
+      };
+      ws.addEventListener("close",()=>rejectPending("Chrome CDP 連線中斷"));
+      ws.addEventListener("message",event=>{
+        const message=JSON.parse(event.data);
+        if(!message.id)return;
+        const slot=pending.get(message.id);
+        if(!slot)return;
+        pending.delete(message.id);clearTimeout(slot.timer);
+        if(message.error)slot.fail(Error(JSON.stringify(message.error)));
+        else slot.ok(message.result??{});
+      });
+      const send=(method,params={})=>new Promise((ok,fail)=>{
+        if(ws.readyState!==WebSocket.OPEN){fail(Error("Chrome CDP 未連線："+method));return;}
+        const id=++lastId;
+        const timer=setTimeout(()=>{pending.delete(id);fail(Error("Chrome CDP 指令逾時："+method));},15000);
+        pending.set(id,{ok,fail,timer});
+        try{ws.send(JSON.stringify({id,method,params}));}
+        catch(e){pending.delete(id);clearTimeout(timer);fail(e);}
+      });
+      if(attempt>1)console.log("Chrome startup recovered on attempt "+attempt);
+      return {send,async stop(){rejectPending("Chrome 已關閉");ws.close();await stopChromeProcess(child);await pause(500);}};
+    }catch(e){
+      if(ws&&ws.readyState!==WebSocket.CLOSED)ws.close();
+      await stopChromeProcess(child);
+      const detail="attempt "+attempt+"｜"+e.message+"｜exit="+child.exitCode+"｜signal="+child.signalCode+"｜stderr="+stderr;
+      diagnostics.push(detail);console.log("Chrome startup diagnostic: "+detail);
+    }
+  }
+  throw Error("Chrome 啟動兩次皆失敗（不跳過測試）\n"+diagnostics.join("\n"));
+}
+async function evaluate(cdp,expression){
+  const outcome=await cdp.send("Runtime.evaluate",{
+    expression,awaitPromise:true,returnByValue:true,userGesture:true
+  });
+  if(outcome.exceptionDetails)
+    throw new Error("Chrome JS 評估錯誤："+JSON.stringify(outcome.exceptionDetails));
+  return outcome.result?.value;
+}
+async function until(cdp,expression,label){
+  for(let i=0;i<80;i++){
+    if(await evaluate(cdp,expression))return;
+    await pause(150);
+  }
+  throw new Error("Chrome UI 未達指定狀態："+label);
+}
+async function click(cdp,selector){
+  // 先完成瞬間捲動，再等待前端 scroll handler 同步顯示／隱藏固定狀態列；
+  // 直接在同一 JS task 捲動並取 elementFromPoint 會錯把舊遮罩狀態當成按鈕阻擋。
+  let info;
+  // SPA 可能在第一次捲動後又改變佈局；確認真實視窗命中點後才發送滑鼠事件。
+  // 不以 HTMLElement.click() 繞過不可見或被遮住的按鈕。
+  for(let attempt=0;attempt<5;attempt++){
+    await evaluate(cdp,"(function(){document.querySelector("+JSON.stringify(selector)+")"+
+      "?.scrollIntoView({behavior:'instant',block:'center',inline:'nearest'});return true;})()");
+    await pause(200+attempt*80);
+    info=await evaluate(cdp,"(function(){const e=document.querySelector("+JSON.stringify(selector)+");"+
+      "if(!e)return {error:'missing'};if(e.disabled)return {error:'disabled'};"+
+      "const r=e.getBoundingClientRect();"+
+      "const x=r.left+r.width/2,y=r.top+r.height/2;"+
+      "if(!r.width||!r.height)return {error:'zero-size'};"+
+      "if(x<0||y<0||x>=innerWidth||y>=innerHeight)"+
+      "return {error:'outside-viewport',x,y,viewport:[innerWidth,innerHeight]};"+
+      "const point=document.elementFromPoint(x,y);if(!point||!(e===point||e.contains(point)))"+
+      "return {error:'blocked',tag:point?.tagName,id:point?.id,x,y};"+
+      "return {x,y};})()");
+    if(!info.error||["missing","disabled","zero-size"].includes(info.error))break;
+  }
+  assert.ok(!info.error,"點擊 "+selector+" 受阻："+JSON.stringify(info));
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:info.x,y:info.y});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:info.x,y:info.y,button:"left",clickCount:1});
+  await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:info.x,y:info.y,button:"left",clickCount:1});
+}
+async function viewport(cdp,width,height){
+  await cdp.send("Emulation.setDeviceMetricsOverride",{
+    width,height,deviceScaleFactor:1,mobile:width<=768,
+    screenWidth:width,screenHeight:height
+  });
+  await pause(150);
+  const actual=await evaluate(cdp,"({width:innerWidth,client:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");
+  assert.equal(actual.width,width,"Chrome 視埠寬度不符");
+  assert.ok(actual.scroll<=actual.client+8,
+    width+"px 文件寬度溢出："+JSON.stringify(actual));
+}
+
+const SIZES=[[1440,900],[768,1024],[375,812]];
+const THEMES={
+  morning:["#fff0c9","#654d2c","#ffcc66","#465f75"],
+  day:["#fff9dc","#5b4c2e","#ffff99","#425e70"],
+  sunset:["#ffe3d4","#673c41","#ff9966","#68546b"],
+  evening:["#34334f","#272742","#666699","#465d77"],
+  night:["#1c2240","#14192f","#333366","#3c596f"]
+};
+const rgb=hex=>"rgb("+[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(", ")+")";
+function expectedPhase(ms){
+  const hour=new Date(ms+8*3600000).getUTCHours();
+  return hour<7||hour>=22?"night":hour<10?"morning":hour<16?"day":hour<18?"sunset":"evening";
+}
+async function type(cdp,selector,value){
+  await click(cdp,selector);
+  await cdp.send("Input.insertText",{text:value});
+  assert.equal(await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").value"),value);
+}
+async function closeResult(cdp){
+  if(await evaluate(cdp,"document.querySelector('#result-dialog').open"))
+    await click(cdp,"#result-dialog-close");
+}
+async function top(cdp){
+  await evaluate(cdp,"window.scrollTo(0,0);true");
+  await pause(250);
+}
+async function state(cdp){
+  return evaluate(cdp,"(async()=>{const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);const s=await r.json();return {mode:s.mode,ms:s.gameTimeMs,zone:s.gameTimeZone,name:s.character?.name??null}})()");
+}
+async function assertTheme(cdp,phase,mapSelector){
+  await until(cdp,"document.documentElement?.dataset.townTime==="+JSON.stringify(phase),"theme "+phase);
+  const actual=await evaluate(cdp,`(()=>{const css=s=>getComputedStyle(document.querySelector(s)).backgroundColor;
+    const map=document.querySelector(${JSON.stringify(mapSelector)});
+    const button=document.querySelector('#facility-tabs button[aria-selected=true]');
+    return {phase:document.documentElement.dataset.townTime,page:css('body'),header:css('.header'),compact:css('#compact-status'),map:getComputedStyle(map).backgroundColor,mapImage:getComputedStyle(map).backgroundImage,
+    selected:button?getComputedStyle(button).backgroundColor:null,cells:map.querySelectorAll('.map-cell').length};})()`);
+  const [page,header,map,action]=THEMES[phase];
+  assert.equal(actual.phase,phase);
+  assert.equal(actual.page,rgb(page));
+  assert.equal(actual.header,rgb(header));
+  assert.equal(actual.compact,rgb(header));
+  assert.equal(actual.map,rgb(map));
+  assert.ok(actual.mapImage.includes("/legacy-assets/"),"original map background retained");
+  assert.equal(actual.cells,192);
+  if(mapSelector==="#town-map"){
+    assert.equal(actual.selected,rgb(action));
+    if(VARIANT==="after")await assertTownOverview(cdp);
+  }
+}
+async function assertTownOverview(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json();
+    const heading=document.querySelector('#town-page-name'),clock=document.querySelector('#town-page-time');
+    const nav=document.querySelector('#facility-shortcuts'),map=document.querySelector('#town-map');
+    const buttons=[...nav.querySelectorAll('button')],r=nav.getBoundingClientRect();
+    const instant=Date.parse(clock.dateTime);
+    const format=new Intl.DateTimeFormat('zh-TW',{timeZone:s.gameTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    return {town:heading.textContent,expected:s.towns.find(t=>t.id===s.character.townId).name,clock:clock.textContent,
+      formatted:format.format(new Date(instant)),drift:Math.abs(s.gameTimeMs-instant),
+      width:innerWidth,columns:getComputedStyle(nav).gridTemplateColumns.split(' ').length,
+      controls:buttons.map(e=>({height:e.getBoundingClientRect().height,inside:e.getBoundingClientRect().left>=r.left-1&&e.getBoundingClientRect().right<=r.right+1,facility:e.dataset.facility})),
+      axes:map.querySelectorAll('.map-axis').length,cells:map.querySelectorAll('button.map-cell').length,
+      cellWidth:map.querySelector('button.map-cell').getBoundingClientRect().width,
+      hint:getComputedStyle(document.querySelector('#town-map-scroll-hint')).display};
+  })()`);
+  assert.equal(a.town,a.expected,"town heading uses live resident town");
+  assert.equal(a.clock,a.formatted,"heading uses server timezone, not browser timezone");
+  assert.ok(a.drift<10000,"heading clock must match server snapshot: "+JSON.stringify(a));
+  assert.equal(a.columns,a.width<=800?3:a.width<=1100?4:6);
+  assert.equal(a.controls.length,11);
+  assert.ok(a.controls.every(c=>c.height>=44&&c.inside&&c.facility),JSON.stringify(a.controls));
+  assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
+  assert.equal(a.hint==="none",a.width>800);
+}
+// Existing status DOM only: verify the real server values and distinct cards.
+async function assertResidentCards(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),p=document.querySelector('#player-summary');
+    const format=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+    const value=id=>document.getElementById(id);
+    const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+    const card=id=>{const e=value(id),row=e.parentElement,r=rect(row),v=rect(e),c=getComputedStyle(row);
+      return {text:e.textContent,rect:r,display:c.display,radius:c.borderRadius,
+        visible:e.checkVisibility(),inside:v.left>=r.left-1&&v.right<=r.right+1,overflow:e.scrollWidth<=e.clientWidth+1}};
+    const cash=card('money'),bank=card('bank'),tabs=[...document.querySelectorAll('#profile-view-tabs button')];
+    const selected=tabs.find(e=>e.getAttribute('aria-selected')==='true');
+    return {cash,bank,panel:rect(p),expectedCash:format(s.character.money),expectedBank:format(s.character.bank),
+      columns:getComputedStyle(p.querySelector('.status-main')).gridTemplateColumns.split(' ').length,
+      tabs:tabs.map(e=>({height:rect(e).height,visible:e.checkVisibility()})),selected:selected?.id,
+      underline:getComputedStyle(selected).borderBottomWidth,
+      body:value('body-energy').textContent,brain:value('brain-energy').textContent,
+      expectedBody:s.character.bodyEnergy+' / '+s.maxBodyEnergy,
+      expectedBrain:s.character.brainEnergy+' / '+s.maxBrainEnergy,
+      count:['money','bank','body-energy','brain-energy'].map(id=>document.querySelectorAll('#'+id).length)};
+  })()`);
+  assert.equal(a.cash.text,a.expectedCash);assert.equal(a.bank.text,a.expectedBank);
+  assert.equal(a.body,a.expectedBody);assert.equal(a.brain,a.expectedBrain);
+  assert.deepEqual(a.count,[1,1,1,1],"single status data authority");
+  assert.equal(a.columns,2);
+  for(const c of [a.cash,a.bank]){
+    assert.ok(c.visible&&c.inside&&c.overflow&&c.rect.width>0&&c.rect.height>0,JSON.stringify(c));
+    assert.equal(c.display,"grid");assert.equal(c.radius,"7px");
+    assert.ok(c.rect.left>=a.panel.left&&c.rect.right<=a.panel.right+1);
+  }
+  assert.ok(Math.abs(a.cash.rect.top-a.bank.rect.top)<=1&&a.cash.rect.right<=a.bank.rect.left,"two original-style asset cards");
+  assert.equal(a.selected,"profile-tab-status");assert.equal(a.underline,"3px");
+  assert.equal(a.tabs.length,3);assert.ok(a.tabs.every(t=>t.visible&&t.height>=44));
+}
+// All information remains on the existing status panel, with only native disclosure.
+async function assertResidentDetails(cdp){
+  const snapshot=()=>evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+    const visible=id=>e(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});
+    const d=document.querySelector('#player-summary .status-details'),work=e('work'),r=work.getBoundingClientRect();
+    const action=work.parentElement.getBoundingClientRect();
+    const xp=s.currentJob?Math.max(0,s.character.jobExperience??0)%100:0;
+    const f=[...e('solo-time-panel').querySelectorAll('button[data-advance]')];
+    return {open:d.open,measure:visible('measurements'),physique:visible('physique-status'),
+      measurements:e('measurements').textContent,expectedMeasurements:s.character.height+' 公分／'+s.character.weight+' 公斤',
+      detail:visible('health-status'),health:e('health-status').textContent,
+      expectedHealth:(s.health?.name??'未知')+(s.health?'（指數 '+s.health.index+'）':''),
+      progress:e('job-level-progress').hidden,hasJob:!!s.currentJob,xp:e('job-level-bar').value,expectedXp:xp,
+      workHeight:r.height,full:Math.abs(r.width-action.width)<=1,
+      cooldown:visible('cooldown'),salary:visible('work-payday-status'),
+      order:!!(work.compareDocumentPosition(e('measurements'))&Node.DOCUMENT_POSITION_FOLLOWING),
+      solo:s.mode==='solo',timeHidden:e('solo-time-panel').hidden,
+      advances:f.map(b=>({key:b.dataset.advance,height:b.getBoundingClientRect().height,visible:b.checkVisibility()}))};
+  })()`);
+  const a=await snapshot();
+  assert.ok(!a.open&&a.measure&&a.physique&&!a.detail&&a.cooldown&&a.salary&&a.order,JSON.stringify(a));
+  assert.equal(a.measurements,a.expectedMeasurements);assert.equal(a.health,a.expectedHealth);
+  assert.equal(a.progress,!a.hasJob);assert.equal(a.xp,a.expectedXp);
+  assert.ok(a.workHeight>=44&&a.full,JSON.stringify(a));
+  assert.equal(a.timeHidden,!a.solo);assert.deepEqual(a.advances.map(b=>b.key),["5m","30m","1h","1d"]);
+  assert.ok(a.advances.every(b=>a.solo?b.visible&&b.height>=44:!b.visible));
+  await click(cdp,"#player-summary .status-details>summary");
+  const b=await snapshot();
+  assert.ok(b.open&&b.detail&&b.measure&&b.physique&&b.cooldown&&b.salary,JSON.stringify(b));
+  assert.equal(b.health,b.expectedHealth);
+  await click(cdp,"#player-summary .status-details>summary");
+  const c=await snapshot();
+  assert.ok(!c.open&&!c.detail&&c.measure&&c.physique&&c.cooldown&&c.salary,JSON.stringify(c));
+}
+async function capture(cdp,name,manifest){
+  if(!CAPTURE)return;
+  mkdirSync(CAPTURE,{recursive:true});
+  const shot=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+  assert.ok(shot.data,"Chrome screenshot data");
+  const bytes=Buffer.from(shot.data,"base64");
+  assert.equal(bytes.subarray(1,4).toString(),"PNG");
+  writeFileSync(join(CAPTURE,name+".png"),bytes);
+  manifest.push({file:name+".png",bytes:bytes.length});
+}
+async function views(cdp,mode,screen,phase,mapSelector,manifest){
+  for(const [width,height] of SIZES){
+    await top(cdp);
+    await viewport(cdp,width,height);
+    await assertTheme(cdp,phase,mapSelector);
+    if(VARIANT==="after"){
+      const h=await evaluate(cdp,"document.querySelector('.header').getBoundingClientRect().height");
+      assert.ok(h>=(width<=780?60:68),"U1 header minimum");
+      if(screen==="landing"){
+        const radius=await evaluate(cdp,"getComputedStyle(document.querySelector('.town-home')).borderRadius");
+        assert.equal(radius,"12px");
+        if(mode==="multi"){
+          const enhanced=await evaluate(cdp,"document.querySelector('#auth').dataset.authTabs==='true'");
+          let controls=[];
+          if(enhanced){
+            // Keep every original size/radius assertion; open both real panels.
+            for(const [link,id] of [["#landing-login-link","login-form"],["#landing-register-link","register-form"]]){
+              await click(cdp,link);
+              const visible=await evaluate(cdp,`[...document.getElementById(${JSON.stringify(id)}).querySelectorAll('input,button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+              assert.equal(visible.length,3);
+              controls.push(...visible);
+            }
+            await click(cdp,"#landing-login-link");
+            await top(cdp);
+          }else{
+            controls=await evaluate(cdp,`[...document.querySelectorAll('#auth input,#auth button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+          }
+          assert.equal(controls.length,6);
+          for(const c of controls){assert.ok(c.height>=44);assert.equal(c.radius,"7px");}
+        }
+      }
+    }
+    await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
+    if(screen==="game"){
+      if(VARIANT==="after"){await assertResidentCards(cdp);await assertResidentDetails(cdp);}
+      await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
+      await pause(250);
+      await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
+    }
+  }
+  await viewport(cdp,1440,900);
+  await top(cdp);
+}
+async function navigate(cdp,url){
+  const result=await cdp.send("Page.navigate",{url});
+  assert.ok(!result.errorText,result.errorText);
+}
+function seedClock(dir,ms){
+  const db=new DatabaseSync(join(dir,"solo.sqlite"));
+  try{
+    const offset=ms-Date.now();
+    assert.ok(offset>0&&offset<3*86400000,"isolated future clock fixture");
+    assert.equal(db.prepare("UPDATE solo_clock SET offset_ms=? WHERE id=1").run(offset).changes,1);
+  }finally{db.close();}
+}
+async function createResident(cdp,name){
+  await until(cdp,CREATE_FORM_READY_EXPRESSION,"create form");
+  await type(cdp,'#create-form [name="name"]',name);
+  await click(cdp,"#create-submit");
+  await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","actual resident/map");
+  await closeResult(cdp);
+  assert.equal((await state(cdp)).name,name);
+}
+// Native disclosure only: live journey and editing authorities are untouched.
+async function assertTownDisclosures(cdp,solo){
+  const groups=[
+    ["town-rail-options",["station-status"],["towns"]],
+    ["town-road-options",["road-travel-status","road-travel-quote","road-travel-arrive","road-travel-result"],["road-travel-to","road-travel-vehicle","road-travel-start"]],
+    ...(solo?[["town-edit-options",["map-edit-toggle","map-edit-status","map-edit-feedback"],["map-palette"]]]:[])
+  ];
+  for(const [width,height] of [[1440,900],[375,812]]){
+    await viewport(cdp,width,height);
+    for(const [id,always,controls] of groups){
+      const snapshot=()=>evaluate(cdp,`(()=>{const visible=id=>document.getElementById(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});return {open:document.getElementById(${JSON.stringify(id)}).open,always:${JSON.stringify(always)}.map(visible),controls:${JSON.stringify(controls)}.map(visible)}})()`);
+      const closed=await snapshot();
+      assert.equal(closed.open,false,"original default collapsed: "+id);
+      assert.ok(closed.always.every(Boolean)&&closed.controls.every(v=>!v),JSON.stringify(closed));
+      await click(cdp,"#"+id+">summary");
+      const opened=await snapshot();
+      assert.equal(opened.open,true);
+      assert.ok(opened.always.every(Boolean)&&opened.controls.every(Boolean),"planning controls accessible: "+id);
+      await click(cdp,"#"+id+">summary");
+      const again=await snapshot();
+      assert.equal(again.open,false);
+      assert.ok(again.always.every(Boolean)&&again.controls.every(v=>!v),"status remains visible when collapsed: "+id);
+    }
+    if(solo){
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"document.querySelector('#town-edit-options').open&&document.querySelector('#map-edit-status').textContent.includes('編輯中')"),"editing opens palette");
+      await click(cdp,"#town-edit-options>summary");
+      const active=await evaluate(cdp,`(()=>{const d=document.querySelector('#town-edit-options');return {closed:!d.open,editing:document.querySelector('#map-edit-toggle').checked,status:document.querySelector('#map-edit-status').textContent,visible:document.querySelector('#map-edit-status').checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
+      assert.ok(active.closed&&active.editing&&active.visible&&active.status.includes("編輯中"),JSON.stringify(active));
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"!document.querySelector('#town-edit-options').open&&!document.querySelector('#map-edit-toggle').checked&&document.querySelector('#map-edit-status').textContent.includes('瀏覽模式')"));
+    }else assert.equal(await evaluate(cdp,"document.querySelector('#map-editor').hidden"),true);
+  }
+  await viewport(cdp,1440,900);
+  await top(cdp);
+}
+// U5a: real job office filter/disclosure, live server eligibility and touch controls.
+// No synthetic job/actor or application; the existing work/HTTP tests remain intact.
+async function jobOffice(cdp,mode,manifest){
+  await click(cdp,'#facility-shortcuts button[data-facility="jobs-panel"]');
+  await until(cdp,"document.querySelector('#jobs-panel').checkVisibility()&&document.querySelectorAll('#jobs .job').length>0","real job office");
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    const result=await evaluate(cdp,`(async()=>{const s=await(await fetch('/api/state')).json();
+      const rows=[...document.querySelectorAll('#jobs .job')],r=e=>e.getBoundingClientRect(),
+      controls=['job-search','job-filter','salary-payment'].map(id=>r(document.getElementById(id)).height);
+      return {count:rows.length,expected:s.jobs.length,controls,
+        disabled:rows.map(x=>x.querySelector('button').disabled),
+        expectedDisabled:s.jobs.map(j=>!!j.reason||j.key===s.character.jobId),
+        names:rows.map(x=>x.querySelector('.job-main > span').textContent),
+        expectedNames:s.jobs.map(j=>j.name+(j.rank>1?'*'.repeat(j.rank-1):'')+(j.translated?'':'（未翻譯）')),
+        firstHeight:r(rows[0].querySelector('button')).height,
+        summaryHeight:r(rows[0].querySelector('summary')).height,
+        radius:getComputedStyle(rows[0]).borderRadius,
+        salary:document.querySelector('#salary-payment').value,expectedSalary:s.character.salaryPayment==='bank'?'bank':'cash'};
+    })()`);
+    assert.equal(result.count,result.expected);assert.deepEqual(result.disabled,result.expectedDisabled);
+    assert.deepEqual(result.names,result.expectedNames);assert.equal(result.salary,result.expectedSalary);
+    if(VARIANT==="after"){
+      assert.ok(result.controls.every(h=>h>=44)&&result.firstHeight>=44&&result.summaryHeight>=44,JSON.stringify(result.controls));
+      assert.equal(result.radius,"8px");
+    }
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.ok(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open&&document.querySelector('#jobs .job:first-child .job-finance').checkVisibility()"));
+    await capture(cdp,mode+"-jobs-"+width,manifest);
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.equal(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open"),false);
+  }
+  await type(cdp,"#job-search","U5A_NO_MATCH_94AC");
+  await until(cdp,"document.querySelector('#jobs').textContent.includes('沒有符合條件的職業。')","real search empty");
+  assert.equal(await evaluate(cdp,"document.querySelectorAll('#jobs .job').length"),0);
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await until(cdp,"document.querySelector('#job-search').value===''&&document.querySelectorAll('#jobs .job').length>0","clear search restores jobs");
+  await viewport(cdp,1440,900);await top(cdp);
+}
+async function bankTab(cdp){
+  if(VARIANT==="after"){
+    await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
+    await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","town shortcut opens existing bank pane");
+  }
+  await click(cdp,"#facility-tab-bank");
+  await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","bank pane reachable");
+}
+async function assertMultiClock(cdp){
+  const s=await state(cdp);
+  assert.equal(s.mode,"multi");
+  assert.equal(s.zone,"Asia/Taipei");
+  assert.ok(Math.abs(Date.now()-s.ms)<15000,"live server clock");
+  assert.equal(await evaluate(cdp,"document.querySelector('#solo-time-panel').hidden"),true);
+  return expectedPhase(s.ms);
+}
+test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉及截圖證據",{
+  timeout:240000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u1-visual-"));
+  const manifest=[];
+  if(CAPTURE)mkdirSync(CAPTURE,{recursive:true});
+  let web=null,chrome=null;
+  try{
+    const dir=join(root,"solo");
+    web=await startWeb(dir,"solo");
+    const midnight=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000+86400000;
+    const at=(h,m)=>midnight+(h*60+m)*60000;
+    seedClock(dir,at(6,55));
+    chrome=await openChrome(join(root,"solo-profile"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await chrome.send("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);
+    await until(chrome,"document.querySelector('#landing')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","solo public preview");
+    assert.equal((await state(chrome)).zone,"Asia/Taipei");
+    await views(chrome,"solo","landing","night","#preview-map",manifest);
+    await createResident(chrome,"U視覺居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,true);
+    await assertTheme(chrome,"night","#town-map");
+    // Real click and real POST; the initial isolated clock is intentionally
+    // a few minutes before the original 07:00 transition.
+    const before=await state(chrome);
+    assert.equal(expectedPhase(before.ms),"night");
+    await click(chrome,'#solo-time-panel button[data-advance="5m"]');
+    await until(chrome,"document.documentElement?.dataset.townTime==='morning'","real 5-minute fast-forward crosses 07:00");
+    const after=await state(chrome);
+    assert.ok(after.ms-before.ms>=300000&&after.ms-before.ms<330000,"server advanced 5 minutes");
+    await closeResult(chrome);
+    await views(chrome,"solo","game","morning","#town-map",manifest);
+    await bankTab(chrome);
+    await jobOffice(chrome,"solo",manifest);
+    // Other phases use isolated database offsets, followed by an actual
+    // document reload and real server snapshot. No direct DOM theme assignment.
+    for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
+      seedClock(dir,at(h,m));
+      await navigate(chrome,web.url);
+      await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","solo reload "+phase);
+      await assertTheme(chrome,phase,"#town-map");
+      assert.equal((await state(chrome)).name,"U視覺居民");
+      await capture(chrome,"solo-game-"+phase+"-1440",manifest);
+    }
+    await chrome.stop();chrome=null;await web.stop();web=null;
+
+    web=await startWeb(join(root,"multi"),"multi");
+    chrome=await openChrome(join(root,"multi-profile"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await chrome.send("Emulation.setTimezoneOverride",{timezoneId:"America/Los_Angeles"});
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);
+    await until(chrome,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","multi public preview");
+    await views(chrome,"multi","landing",await assertMultiClock(chrome),"#preview-map",manifest);
+    // Use actual keyboard Tab from username to password and verify focus.
+    if(await evaluate(chrome,"document.querySelector('#auth').dataset.authTabs==='true'"))
+      await click(chrome,"#landing-register-link");
+    await click(chrome,'#register-form [name="username"]');
+    await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+    const focus=await evaluate(chrome,`(()=>{const e=document.activeElement,s=getComputedStyle(e);return {name:e.name,form:e.form?.id,visible:e.matches(':focus-visible'),outline:s.outlineStyle,width:parseFloat(s.outlineWidth)};})()`);
+    assert.equal(focus.name,"password");assert.equal(focus.form,"register-form");
+    assert.equal(focus.visible,true);assert.notEqual(focus.outline,"none");assert.ok(focus.width>=2);
+    await type(chrome,'#register-form [name="username"]',"u1visual");
+    await type(chrome,'#register-form [name="password"]',"u1-test-password");
+    await click(chrome,'#register-form button[type="submit"]');
+    await until(chrome,CREATE_FORM_READY_EXPRESSION,"multi registered");
+    await closeResult(chrome);
+    await createResident(chrome,"U多人居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,false);
+    await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
+    await bankTab(chrome);
+    await jobOffice(chrome,"multi",manifest);
+    await top(chrome);await click(chrome,"#logout");
+    await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
+    await closeResult(chrome);
+    await type(chrome,'#login-form [name="username"]',"u1visual");
+    await type(chrome,'#login-form [name="password"]',"u1-test-password");
+    await click(chrome,'#login-form button[type="submit"]');
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","multi login restored");
+    await closeResult(chrome);
+    assert.equal((await state(chrome)).name,"U多人居民");
+    await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",residentDetails:VARIANT==="after",screenshots:manifest,human:false}));
+  }finally{
+    if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
+    if(chrome)await chrome.stop();
+    if(web)await web.stop();
+    rmSync(root,{recursive:true,force:true});
+  }
+});
