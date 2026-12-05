@@ -412,6 +412,9 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").disabled"),false);
       assert.match(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+"+' small').textContent"),new RegExp(fareText));
     }
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-rail-options').open"),false);
+    await click(chrome,"#town-rail-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-rail-options').open"),true);
     await click(chrome,selector);
     await until(chrome,"document.querySelector('#towns button.active span')?.textContent==="+JSON.stringify(destination.name),"真正電車到站及更新當前城鎮");
     const stationAfter=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return {townId:s.character.townId,money:s.character.money};})()`);
@@ -628,7 +631,9 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(await evaluate(chrome,
       "document.querySelector("+JSON.stringify(otherSelector+" .inventory-road-link")+")===null"),
       true,"非載具福引券不可誤顯示公路捷徑");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
     await click(chrome,vehicleSelector+" .inventory-road-link");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),true,"背包捷徑展開既有公路選車");
     assert.equal(await evaluate(chrome,"document.activeElement?.id"),"road-travel-panel");
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle')?.value"),String(line));
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start')?.disabled"),false);
@@ -650,6 +655,10 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
+    // The planning controls can be collapsed during a real pending journey.
+    await click(chrome,"#town-road-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
+    assert.ok(await evaluate(chrome,"document.querySelector('#road-travel-status').checkVisibility()&&document.querySelector('#road-travel-arrive').checkVisibility()"));
     // Preserve the V48 arrival-control contract in the existing real Chrome flow.
     await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false",
       "實際公路倒數完成");
@@ -741,7 +750,9 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     assert.match(await evaluate(chrome,
       "document.querySelector("+JSON.stringify(selector)+")?.textContent"),/可用於公路旅行/);
     const goto=selector+" button";
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
     await click(chrome,goto);
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),true,"背包捷徑展開既有公路選車");
     assert.equal(await evaluate(chrome,"document.activeElement?.id"),"road-travel-panel");
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle')?.value"),String(line));
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start')?.disabled"),false);
@@ -1414,7 +1425,7 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').nextElementSibling.classList.contains('map-scroll')"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-palette').disabled"),true);
     await click(chrome,"#map-edit-toggle");
-    await until(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')&&!document.querySelector('#map-palette').disabled","編輯模式已啟用");
+    await until(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')&&!document.querySelector('#map-palette').disabled&&document.querySelector('#town-edit-options').open","編輯模式已啟用且展開工具");
     await evaluate(chrome,`(()=>{const real=window.fetch.bind(window),scroll=Element.prototype.scrollIntoView;
       window.mapEditTrace={requests:[],feedbackScrolls:0};
       Element.prototype.scrollIntoView=function(...args){if(this.matches(".operation-feedback,#map-edit-feedback"))window.mapEditTrace.feedbackScrolls++;return scroll.apply(this,args);};
@@ -1451,6 +1462,9 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
       assert.equal(observed.feedbackScrolls,0);
     }
     const trace=await evaluate(chrome,"window.mapEditTrace");assert.equal(trace.requests.length,edits.length);
+    await click(chrome,"#town-edit-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-edit-options').open"),false);
+    assert.ok(await evaluate(chrome,"document.querySelector('#map-edit-feedback').checkVisibility()&&document.querySelector('#map-edit-feedback').textContent.includes('已儲存')"));
     await click(chrome,"#map-edit-toggle");
     assert.equal(await evaluate(chrome,"document.querySelector('#map-palette').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')"),false);
