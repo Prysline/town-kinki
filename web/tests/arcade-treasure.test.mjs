@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
+import {projectPurchasedDirectSale,listPurchasedDirectSaleProjections} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText,STAT_KEYS,bodyMassIndex} from "../src/engine.mjs";
 import {initTownMapTable,storeTownMap} from "../src/town-storage.mjs";
@@ -288,5 +290,127 @@ test("完整紀錄23筆但本人畫面20筆，外鍵刪帳不污染其他帳戶"
     db.exec("DELETE FROM users WHERE id=1");
     assert.equal(rounds(db),1);
     assert.equal(state(db,2).history.length,1);
+  }finally{db.close();}
+});
+
+ 
+// Original buy_otakara row-writing branches, with the actual selected pool row
+// and the original 33-field decoder/encoder. No CGI login or RNG is simulated.
+function originalTreasureRows(item,held,now){
+  const lib=decodeLegacyText(readFileSync(new URL("../../town_lib.pl",import.meta.url)));
+  const decoder=lib.match(/^sub syouhin_sprit\s*\{[\s\S]*?^\}/m)?.[0];
+  const encoder=lib.match(/^sub syouhin_temp\s*\{[\s\S]*?^\}/m)?.[0];
+  const start=original.indexOf("foreach (@my_item_list){\n\t\t&syouhin_sprit($_);\n#持っていた場合",original.indexOf("sub buy_otakara {"));
+  const end=original.indexOf("#自分の購入物ファイルのログ更新",start);
+  assert.ok(decoder&&encoder&&start>=0&&end>start);
+  const block=original.slice(start,end);
+  assert.ok(block.includes("$tanka*$nokotteru_taikyuu")&&block.includes("$syo_kounyuubi = time;"));
+  const p='BEGIN { *CORE::GLOBAL::time=sub(){0+$ENV{"ORACLE_NOW"}}; }\n'+decoder+"\n"+encoder+
+    '\nsub error { die $_[0]; } ($katta_syouhin,$katta_syubetu,$katta_taikyuu,$katta_nedan,$prize)=splice(@ARGV,0,5); '+
+    '@kounyuu_hairetu=($prize); @my_item_list=@ARGV; @new_myitem_list=(); $motteru_flag=0; $my_item_suu=scalar @ARGV; $gift_item_suu=0; $syoyuu_gendosuu=25; $kounyu_gift_gendo=10; $item_kosuuseigen=5; $cashback_flag="off"; '+
+    block+' print @new_myitem_list;';
+  const line=f=>f.join("<>")+"<>\n";
+  const result=execFileSync("perl",["-e",p,item.name,item.category,String(item.durability),String(item.price),line(item.rawFields),...held.map(line)],{
+    encoding:"utf8",env:{...process.env,ORACLE_NOW:String(Math.floor(now/1000))}
+  });
+  return result.trimEnd().split("\n").map(s=>{
+    assert.ok(s.endsWith("<>"));
+    const f=s.slice(0,-2).split("<>");
+    assert.equal(f.length,33);
+    return f;
+  });
+}
+test("原版寶箱真取得來源價：獎品標價非箱費、續抽舊價加權、本人普通估價及等待",()=>{
+  const db=setup();
+  try{
+    const item=source.pools.special[0];
+    assert.equal(item.name,"豪華クルージング");
+    assert.equal(item.price,50000000);
+    assert.equal(item.durability,3);
+    const first=open(db,{boxKey:"special",requestId:"direct_treasure_first"});
+    const row=inventory(db)[0],f=JSON.parse(row.raw_fields_json);
+    const [perl]=originalTreasureRows(item,[],NOW);
+    assert.equal(first.price,500000);
+    assert.equal(f[31],"16666666");
+    for(const i of [0,1,17,21,22,23,30,31])assert.equal(f[i],perl[i]);
+    const expected=[...perl];expected[26]="0"; // existing Web empty last-use normalization
+    assert.deepEqual(f,expected);
+    assert.equal(projectPurchasedDirectSale(row,NOW+59999).status,"purchase-wait");
+    const quote=projectPurchasedDirectSale(row,NOW+60000);
+    assert.equal(quote.status,"sold");
+    assert.equal(quote.price,49999998);
+    assert.equal(quote.itemId,row.id);
+    assert.equal(quote.sourceLine,row.source_line);
+    assert.deepEqual(listPurchasedDirectSaleProjections(db,2,NOW+60000),[]);
+    const nextAt=NOW+300000;
+    const next=open(db,{boxKey:"special",requestId:"direct_treasure_again",now:nextAt});
+    const after=inventory(db,1,nextAt)[0],nextFields=JSON.parse(after.raw_fields_json);
+    const [perlNext]=originalTreasureRows(item,[perl],nextAt);
+    const expectedNext=[...perlNext];expectedNext[26]="0";
+    assert.deepEqual(nextFields,expectedNext);
+    assert.equal(after.id,row.id);
+    assert.equal(next.sourceLine,first.sourceLine);
+    assert.equal(after.purchased_at,row.purchased_at);
+    assert.equal(nextFields[21],"6");
+    assert.equal(nextFields[31],String(Math.floor((16666666*3+50000000)/6)));
+    assert.equal(projectPurchasedDirectSale(after,nextAt).price,99999996);
+    assert.equal(funds(db).money,99000000);
+    assert.equal(funds(db).bank,55555);
+    assert.equal(rounds(db),2);
+    assert.equal(open(db,{boxKey:"special",requestId:"direct_treasure_again",now:nextAt+1000}).replayed,true);
+    assert.equal(rounds(db),2);
+    assert.equal(funds(db).money,99000000);
+  }finally{db.close();}
+});
+test("寶箱原版唯一日制獎品是金箱與特殊箱不可抽的末項，並非可玩入庫來源",()=>{
+  const days=source.pools.special.filter(item=>item.unit==="日");
+  assert.equal(days.length,1);
+  assert.equal(days[0].name,"究極の純プラチナカー");
+  assert.equal(days[0].effect,"万能,");
+  assert.equal(source.pools.special.at(-1),days[0]);
+  assert.equal(source.pools.gold.at(-1),days[0]);
+  for(const box of TREASURE_BOXES)assert.ok(source.pools[box.key].slice(0,-1).every(item=>item.unit==="回"));
+  const db=setup();
+  try{
+    for(const boxKey of ["gold","special"])assert.throws(()=>open(db,{boxKey,index:source.pools[boxKey].length-1}),/亂數/);
+    assert.equal(rounds(db),0);
+    assert.equal(inventory(db).length,0);
+    assert.equal(funds(db).money,100000000);
+  }finally{db.close();}
+});
+
+test("寶箱已提交回執與本人使用歷史保留身份，刪除後新獎品不重用舊行號",()=>{
+  const db=setup();
+  try{
+    const first=open(db,{requestId:"treasure_identity_first"});
+    const original=inventory(db)[0];
+    const oldReceipt={...first,replayed:true};
+    assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(1,first.sourceLine).changes,1);
+    const before=funds(db).money;
+    assert.deepEqual(open(db,{requestId:"treasure_identity_first",now:NOW+1000}),oldReceipt);
+    assert.equal(inventory(db).length,0);
+    assert.equal(funds(db).money,before);
+    const next=open(db,{requestId:"treasure_identity_second",now:NOW+300000});
+    const nextRow=inventory(db,1,NOW+300000)[0];
+    assert.equal(next.sourceLine,first.sourceLine+1);
+    assert.notEqual(nextRow.id,original.id);
+    assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(1,next.sourceLine).changes,1);
+    const other=open(db,{userId:2,requestId:"treasure_identity_other"});
+    const history=db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(?,?,?,?,?,?)");
+    history.run(1,5000000,"treasure_use_self","fixture","{}",NOW);
+    history.run(2,8000000,"treasure_use_other","fixture","{}",NOW);
+    const fundsBefore=funds(db).money;
+    db.exec("CREATE TRIGGER reject_identity_round BEFORE INSERT ON arcade_treasure_rounds BEGIN SELECT RAISE(ABORT,'identity blocked'); END;");
+    assert.throws(()=>open(db,{requestId:"treasure_identity_third",now:NOW+600000}),/identity blocked/);
+    assert.equal(inventory(db,1,NOW+600000).length,0);
+    assert.equal(funds(db).money,fundsBefore);
+    assert.equal(rounds(db),3);
+    db.exec("DROP TRIGGER reject_identity_round");
+    const third=open(db,{requestId:"treasure_identity_third",now:NOW+600000});
+    assert.equal(third.sourceLine,5000001);
+    assert.notEqual(inventory(db,1,NOW+600000)[0].id,nextRow.id);
+    assert.deepEqual(open(db,{requestId:"treasure_identity_first",now:NOW+601000}),oldReceipt);
+    assert.equal(inventory(db,2,NOW+600000)[0].source_line,other.sourceLine);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
 });

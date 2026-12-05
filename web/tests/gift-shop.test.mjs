@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyRetailCatalog} from "../src/retail.mjs";
@@ -16,8 +19,8 @@ const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("..
 const sample=catalog.find(x=>x.name==="油取り紙"&&x.durabilityUnit==="回");
 const now=Date.parse("2026-11-20T12:00:00Z");
 const opt=(requestId,extra={})=>({requestId,now,hasBuilding:()=>true,...extra});
-function fixture(){
-  const db=new DatabaseSync(":memory:");
+function fixture(filename=":memory:"){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -455,4 +458,98 @@ test("P0：第46階段既有信箱表完整帶資料遷移，保存 ID／時間�
     assert.equal(listGiftMail(db,2)[0].message,"原版已寫入的收件文字");
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
+});
+
+
+test("gift allocation does not reuse a removed owner's receipt line after a real round of regifting",()=>{
+  const db=fixture();
+  try{
+    seed(db,{sourceLine:1000001});
+    seed(db,{sourceLine:1000002});
+    const firstGift=convertToGift(db,1,{sourceLine:1000001,quantity:0,...opt("identity_convert_first")});
+    const firstArgs={sourceLine:firstGift.giftSourceLine,quantity:5,recipientName:"收件人",requestId:"identity_send_first",now};
+    const first=sendGift(db,1,firstArgs);
+    const oldLine=first.giftSourceLine;
+    const oldId=owned(db,2,oldLine).id;
+    const conversionArgs={sourceLine:oldLine,quantity:0,...opt("identity_regift_convert")};
+    convertToGift(db,2,conversionArgs);
+    const sentArgs={sourceLine:oldLine,quantity:5,recipientName:"第三人",requestId:"identity_regift_send",now};
+    const regift=sendGift(db,2,sentArgs);
+    assert.equal(owned(db,2,oldLine),undefined);
+    assert.equal(owned(db,3,regift.giftSourceLine).durability,5);
+    // The recipient now has no holdings. The old MAX(held rows) algorithm
+    // would allocate 3000000 again even though both receipts remain.
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,0);
+    assert.equal(oldLine,3000000);
+    const secondGift=convertToGift(db,1,{sourceLine:1000002,quantity:0,...opt("identity_convert_second")});
+    const secondArgs={sourceLine:secondGift.giftSourceLine,quantity:5,recipientName:"收件人",requestId:"identity_send_second",now};
+    db.exec("CREATE TRIGGER reject_new_identity BEFORE INSERT ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'identity rollback'); END");
+    assert.throws(()=>sendGift(db,1,secondArgs),/identity rollback/);
+    assert.equal(owned(db,1,secondGift.giftSourceLine).durability,5);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,0);
+    db.exec("DROP TRIGGER reject_new_identity");
+    initGiftTables(db);
+    const second=sendGift(db,1,secondArgs);
+    assert.equal(second.giftSourceLine,oldLine+1);
+    const fresh=owned(db,2,second.giftSourceLine);
+    assert.notEqual(fresh.id,oldId);
+    assert.equal(fresh.category,"ギフト商品");
+    assert.equal(sendGift(db,1,firstArgs).giftSourceLine,oldLine);
+    assert.equal(convertToGift(db,2,conversionArgs).replayed,true);
+    assert.equal(sendGift(db,2,sentArgs).replayed,true);
+    assert.throws(()=>convertToGift(db,2,{...conversionArgs,sourceLine:second.giftSourceLine}),/請求編號/);
+    assert.throws(()=>sendGift(db,2,{...sentArgs,sourceLine:second.giftSourceLine}),/請求編號/);
+    assert.deepEqual(owned(db,2,second.giftSourceLine),fresh);
+    assert.equal(owned(db,2,oldLine),undefined);
+    assert.equal(listGiftEvents(db,2).length,2);
+    assert.equal(owned(db,3,regift.giftSourceLine).durability,5);
+  }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：真拆禮與寄送保留各自已刪列上界、故障回滾與重開",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-gift-identity-"));
+  const filename=join(dir,"gift.sqlite");
+  let db;
+  try{
+    db=fixture(filename);
+    // Controlled previously acquired/removed rows, not an exposed cleanup API.
+    for(const [userId,sourceLine] of [[1,8000000],[2,9000000],[3,10000000]]){
+      seed(db,{userId,sourceLine,origin:"__web_coupon__"});
+      assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),sourceLine);
+    }
+    seed(db,{durability:5});
+    const conversion={sourceLine:1000001,quantity:2,...opt("gift_cross_origin_convert")};
+    const gift=convertToGift(db,1,conversion);
+    assert.equal(gift.giftSourceLine,8000001);
+    assert.equal(owned(db).durability,3);
+    assert.equal(owned(db,1,8000001).durability,2);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,200000);
+    assert.equal(legacyInventorySeenLine(db,1),8000001);
+    const send={sourceLine:gift.giftSourceLine,quantity:2,recipientName:"收件人",requestId:"gift_cross_origin_send",now};
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_inventory_identity","gift_events","gift_mail_messages"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    db.exec("CREATE TRIGGER reject_gift_identity_receipt BEFORE INSERT ON gift_events WHEN NEW.action='send' BEGIN SELECT RAISE(ABORT,'gift identity fault'); END");
+    assert.throws(()=>sendGift(db,1,send),/gift identity fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_gift_identity_receipt");
+    const sent=sendGift(db,1,send);
+    assert.equal(sent.giftSourceLine,9000001);
+    assert.equal(owned(db,1,gift.giftSourceLine),undefined);
+    assert.equal(owned(db,2,sent.giftSourceLine).durability,2);
+    assert.equal(JSON.parse(owned(db,2,sent.giftSourceLine).raw_fields_json)[31],"0");
+    assert.equal(legacyInventorySeenLine(db,1),8000001);
+    assert.equal(legacyInventorySeenLine(db,2),9000001);
+    assert.equal(legacyInventorySeenLine(db,3),10000000);
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.deepEqual(convertToGift(db,1,conversion),{action:"convert",sourceLine:1000001,quantity:2,name:gift.name,recipientUserId:null,giftSourceLine:gift.giftSourceLine,fee:50000,replayed:true});
+    // Existing replay deliberately returns the stable receipt fields, not the live recipient label.
+    const {recipientName:liveLabel,...receipt}=sent;
+    assert.equal(liveLabel,"收件人");
+    assert.deepEqual(sendGift(db,1,send),{...receipt,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

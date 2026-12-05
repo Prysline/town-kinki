@@ -67,7 +67,16 @@ function prune(db,now){
   for(const row of old)update.run(row.id);
 }
 function nextLine(db,userId){
-  const row=db.prepare("SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items WHERE user_id=?").get(userId);
+  // The seller's removed row and the buyer's received row remain referenced
+  // by committed recycle records. Allocate a fresh identity, not a sort position.
+  const row=db.prepare([
+    "SELECT COALESCE(MAX(source_line),0) AS n FROM (",
+    "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM recycle_transactions WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM recycle_listings WHERE seller_user_id=?",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId,userId);
   const n=Math.max(4000000,row.n+1);
   if(!Number.isSafeInteger(n))throw new Error("回收物品流水超出上限");
   return n;

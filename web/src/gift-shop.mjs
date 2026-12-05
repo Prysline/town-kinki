@@ -1,5 +1,6 @@
 // gifutoya.cgi::gifutoya_do 與 command.pl::gift_souhu_syori 的本人道具及跨玩家移交。
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 // 原版 33 欄 item；舊存檔僅唯讀，Web 新購／收禮的完整交易才可修改。
 export const GIFT_SHOP_SYMBOL="ギフト屋";
 export const GIFT_CONVERSION_FEE=50000;
@@ -121,8 +122,22 @@ function rest(row,now){
   return 0;
 }
 function nextLine(db,userId){
-  const max=db.prepare("SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
-  const next=Math.max(3000000,max+1);
+  // A removed row can still be named by a committed receipt. In particular,
+  // a gift's input line belongs to its sender, but its send result belongs
+  // to the recipient (a conversion result belongs to the converting owner).
+  // Keep these existing history identities reserved when allocating a gift.
+  const max=db.prepare(`
+    SELECT COALESCE(MAX(line),0) n FROM (
+      SELECT source_line line FROM legacy_inventory_items WHERE user_id=?
+      UNION ALL SELECT source_line FROM gift_events WHERE user_id=?
+      UNION ALL SELECT result_source_line FROM gift_events WHERE user_id=? AND action='convert'
+      UNION ALL SELECT result_source_line FROM gift_events WHERE recipient_user_id=? AND action='send'
+      UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?
+    )
+  `).get(userId,userId,userId,userId,userId).n;
+  // The shared per-owner high-water mark also reserves deleted rows from
+  // other acquisition routes; it does not represent original mono.cgi order.
+  const next=Math.max(3000000,Math.max(max,legacyInventorySeenLine(db,userId))+1);
   if(!Number.isSafeInteger(next))throw new Error("禮品物品流水號超出範圍");
   return next;
 }
