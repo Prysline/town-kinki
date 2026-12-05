@@ -9,6 +9,14 @@ export const BANK_TAX_DAY = 1; // ISO weekday：星期一
 
 const MAX_BALANCE = BigInt(Number.MAX_SAFE_INTEGER);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+// Registered per database by the server. Passive recipients must not become
+// active town visits merely because a bank transfer or prize settles interest.
+const actorDailyHooks=new WeakMap();
+export function setBankActorDailyHook(db,hook){
+  if(typeof hook!=="function")throw Error("無效每日結算接線");
+  if(actorDailyHooks.has(db))throw Error("每日結算接線已註冊");
+  actorDailyHooks.set(db,hook);
+}
 
 function ensureSafeAmount(amount) {
   if (!Number.isSafeInteger(amount) || amount <= 0)
@@ -236,10 +244,16 @@ function applyInterest(db, userId, today, now) {
 export function settleBankInterestInTransaction(db,userId,today,now=Date.now()) {
   return applyInterest(db,userId,today,now);
 }
+// Caller already owns BEGIN IMMEDIATE and represents an active player.
+export function settleActorBankInterestInTransaction(db,userId,today,now=Date.now()){
+  const result=applyInterest(db,userId,today,now);
+  if(result!==null)actorDailyHooks.get(db)?.(userId,today,now);
+  return result;
+}
 export function settleBankInterest(db,userId,today,now=Date.now()) {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const result = applyInterest(db,userId,today,now);
+    const result = settleActorBankInterestInTransaction(db,userId,today,now);
     db.exec("COMMIT");
     return result;
   } catch(error) {
@@ -255,7 +269,7 @@ export function bankOperation(db,userId,action,amount,today,now=Date.now()) {
     const character = db.prepare("SELECT money,bank FROM characters WHERE user_id=?").get(userId);
     if (!character) throw new Error("請先建立角色");
     // 必須先依舊餘額完成當天計息，再處理存／提款，避免存完當日就額外領息。
-    const interest = applyInterest(db,userId,today,now);
+    const interest = settleActorBankInterestInTransaction(db,userId,today,now);
     const account = db.prepare("SELECT term_balance FROM bank_accounts WHERE user_id=?").get(userId);
     const currentBank = db.prepare("SELECT bank FROM characters WHERE user_id=?").get(userId).bank;
     let money = character.money, bank = currentBank, term = account.term_balance;
@@ -353,7 +367,7 @@ export function transferToPlayer(db, senderId, recipientName, amount, today,
 
     // 匯款人與收款人先以原有餘額完成當日利息結算，再進行轉帳。
     // 避免收款後首次讀取狀態時對剛轉入的款項再計算當日利息。
-    applyInterest(db,senderId,today,now);
+    settleActorBankInterestInTransaction(db,senderId,today,now);
     applyInterest(db,recipient.user_id,today,now);
     const source = db.prepare("SELECT bank FROM characters WHERE user_id=?").get(senderId).bank;
     const target = db.prepare("SELECT bank FROM characters WHERE user_id=?").get(recipient.user_id).bank;
@@ -449,7 +463,7 @@ export function borrowBankLoan(db,userId,job,termCount,today,now=Date.now()) {
       "SELECT bank,job_experience,job_work_count FROM characters WHERE user_id=?"
     ).get(userId);
     if (!character) throw new Error("請先建立角色");
-    applyInterest(db,userId,today,now);
+    settleActorBankInterestInTransaction(db,userId,today,now);
     const loan=currentLoan(db,userId);
     if (loan?.remaining_payments>0) throw new Error("尚有未清償貸款，不可再次借款");
     const acc=db.prepare("SELECT term_balance FROM bank_accounts WHERE user_id=?").get(userId);
@@ -478,7 +492,7 @@ export function payoffBankLoan(db,userId,today,now=Date.now()) {
   try {
     const character=db.prepare("SELECT bank FROM characters WHERE user_id=?").get(userId);
     if (!character) throw new Error("請先建立角色");
-    applyInterest(db,userId,today,now);
+    settleActorBankInterestInTransaction(db,userId,today,now);
     const loan=currentLoan(db,userId);
     if (!loan?.remaining_payments) throw new Error("目前沒有待清償的貸款");
     const bank=db.prepare("SELECT bank FROM characters WHERE user_id=?").get(userId).bank;
