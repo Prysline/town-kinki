@@ -71,6 +71,7 @@ import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
 import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
+import {reserveLegacyInventoryReceiptHistory} from "./legacy-inventory-identity.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
 import { initSoloClock, gameTimestamp, advanceSoloClock, soloOffset } from "./solo-clock.mjs";
@@ -162,6 +163,7 @@ initPrivateMailTables(db);
 initRecycleTables(db);
 initWholesaleTables(db);
 initPlayerStoreTables(db);
+reserveLegacyInventoryReceiptHistory(db);
 // Administrator may supply the original dedicated NPC directory tree separately from player saves.
 const osakaRules=parseOsakaRules(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"obatyan.cgi"))));
 const osakaUpgrade=migrateOsakaPowerPrizes(db,osakaRules);

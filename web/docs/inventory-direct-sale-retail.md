@@ -123,3 +123,9 @@
 
 - 原玩家商店交易內新列分配保留本人現存、本人為買方的 output/card 歷史、本人使用歷史及已見身份 metadata；seller 不作買方身份歸屬。只調整新列身份，不改合併、價格、折扣、稅基、銀行、原版行序。
 - 回歸使用真住宅商店買入→合法回收出售刪列，舊購買重送、歷史買方 output/card/usage 高值 fixture、他人隔離、店主刪帳觸發真 sale FK cascade（測試 character FK 先手動移除）、另一店主新店買入、交易故障回滾及 FK。未恢復已消失舊回執，也不宣稱全部跨來源歷史或普通清掃已安全。
+
+### A13.65 舊回執身份保留與啟動遷移（候選）
+
+- 在正式 server 既有全部 receipt schema 初始化／升級後，原子保留現存有效已提交行號：一般使用、百貨 output/card、住宅店買方 output/card、禮品 sender/input/convert output、收件數字引用、兌換、合成、寶箱、釣魚 scalar 及 buy/cast JSON、回收 actor/listing seller、公路車輛、B聯賽／大阪 reward、事件 item/extraItem/三種明示陣列。只依明示字段，不遞迴搜尋 JSON 整數、不以 money/gear/global purchase ID 當持有物身份；無效 JSON 不恢復未知歷史。已消失回執不可由此重建。
+- gift recipient_user_id 無 FK，users id 可重用；只保守保留仍可被舊收據引用的數字命名空間，不推定歷史帳號同一人、不建立不存在帳號、不改權限或收據。讀取 watermark 時也查仍存 send recipient 引用，避免啟動後新建同數字帳號重用該行號；真正持有物仍是原表。跨帳對手刪除後已保留的 metadata 不下降；本人刪帳仍 FK 清除。
+- 真各表 schema 的舊存檔 fixture 分帳號逐字段核證、原收據不變、無憑空物品/行序、故障回滾、重開、跨帳 FK cascade、數字引用重用、無效 JSON/非數字/非安全行號。此批不改其他分配器、原始順序、匯入契約或開放清掃/現金；尚待新 CI，非玩家驗收。
