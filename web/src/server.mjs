@@ -1,5 +1,6 @@
 import {createCharacterMutator} from "./character-mutation.mjs";
 import {createCharacterRoute} from "./routes/character.mjs";
+import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
 import {createCharacterStore} from "./character-store.mjs";
 import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
@@ -406,10 +407,7 @@ function snapshot(user) {
   }
   // 最後才保存本次主畫面結束後的資產基準，讓下個徵稅日使用前次存檔值。
   if(updated) refreshBankTaxSnapshot(db,user.id,today);
-  const residents = updated
-    ? db.prepare("SELECT name FROM characters WHERE town_id=? AND user_id<>? ORDER BY name LIMIT 50")
-      .all(updated.townId, user.id).map(row => row.name)
-    : [];
+  const residents = updated ? listOtherTownResidents(db,updated.townId,user.id) : [];
   return {
     mode: MODE,
     gameTimeMs: now,
@@ -426,13 +424,7 @@ function snapshot(user) {
       maxAmount: BANK_TRANSFER_LIMIT, newMemberDays: NEW_MEMBER_DAYS,
       newMemberMaxExclusive: NEW_MEMBER_TRANSFER_LIMIT
     } : null,
-    currentJob: currentJob ? {
-      key:currentJob.key,name:currentJob.name,salary:currentJob.salary,
-      payEvery:currentJob.payEvery,
-      workProgress:updated.jobWorkCount % currentJob.payEvery,
-      worksUntilPayday:currentJob.payEvery-
-        (updated.jobWorkCount % currentJob.payEvery)
-    } : null,
+    currentJob: projectResidentJob(currentJob,updated),
     condition: updated ? conditionWithIllness(deriveCondition(updated,
       maxBodyEnergy(updated.stats),maxBrainEnergy(updated.stats),now),updated) : null,
     health: updated ? healthStatus(updated) : null,
