@@ -552,6 +552,7 @@ function renderTownMap() {
             if(cell.key==="株")stockUI.open();
           }
           else if(destination.kind==="station"){
+            el("town-rail-options").open=true;
             el("station-heading").scrollIntoView({behavior:"smooth",block:"start"});
             el("towns").querySelector("button:not(:disabled)")?.focus({preventScroll:true});
           }
@@ -1300,6 +1301,7 @@ function itemInventoryEffects(info){
 const collapsedInventoryCategories=new Set();
 // 交通資格由伺服器的本人來源／流水／剩餘耐久驗證決定；背包捷徑不作交易。
 function goToVerifiedInventoryVehicle(vehicle){
+  el("town-road-options").open=true;
   goToFacility("road-travel-panel");
   const select=el("road-travel-vehicle");
   select.value=String(vehicle.sourceLine);
@@ -4147,6 +4149,8 @@ el("solo-starter-create").addEventListener("click",()=>{
   action("solo/map/starter",{},"已建立單機試玩街區，可點選百貨、住宅用空地與其他設施開始遊玩。");
 });
 el("map-edit-toggle").addEventListener("change", () => {
+  // A new edit session exposes its real palette; closing the palette never traps editing.
+  if(el("map-edit-toggle").checked)el("town-edit-options").open=true;
   syncMapEditor();
   setMapEditFeedback(el("map-edit-toggle").checked
     ? "選擇設施後直接點選格子；每次儲存完成後即可繼續。"
