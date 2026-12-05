@@ -298,7 +298,7 @@ async function api(web,route,body){const response=await fetch(web.url+"/api/"+ro
 async function ok(web,route,body){const x=await api(web,route,body);assert.equal(x.status,200,JSON.stringify(x.result));return x.result;}
 function inspect(dir,fn=null){
  const db=new DatabaseSync(join(dir,"solo.sqlite"),{readOnly:!fn});
- try{if(fn)return fn(db);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);return {counts:Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT COUNT(*) AS n FROM "+t).get().n])),maps:db.prepare("SELECT town_id,tiles_json FROM town_maps ORDER BY town_id").all(),offset:db.prepare("SELECT offset_ms FROM solo_clock WHERE id=1").get().offset_ms};}finally{db.close();}
+ try{if(fn)return fn(db);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);return {counts:Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT COUNT(*) AS n FROM "+t).get().n])),maps:db.prepare("SELECT town_id,tiles_json FROM town_maps ORDER BY town_id").all().map(row=>({...row})),offset:db.prepare("SELECT offset_ms FROM solo_clock WHERE id=1").get().offset_ms};}finally{db.close();}
 }
 async function confirm(cdp,accept){
  const opening=cdp.waitForEvent("Page.javascriptDialogOpening");const submitted=click(cdp,"#solo-delete-submit");
