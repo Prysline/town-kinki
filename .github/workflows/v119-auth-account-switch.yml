@@ -1,0 +1,35 @@
+name: V119 U290 account switch (isolated)
+on:
+  push:
+    branches: ['validation/v119-auth-account-switch-20261205']
+permissions:
+  contents: read
+jobs:
+  auth-switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal U290 independent account switch
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=28c161b9a13cb591b15105f79221a63a0271d957
+          TREE=0a47989aa0881c1d8a485b767d787e88616f3e32
+          DIR="$RUNNER_TEMP/v119-auth-switch"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/modules/landing-auth-tabs.js)" = 047af5e34d44ce807efa8dbbf90ee7d2ad53b405
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = 01d2bd72f8776a1432b9dff5cf7951cab0dacbad
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v119-auth-account-switch.mjs
+          echo "V119_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v119-auth-account-switch.mjs "$DIR/web/tests/v119-auth-account-switch.mjs"
+          cd "$DIR/web"
+          node --check tests/v119-auth-account-switch.mjs
+          node --test tests/v119-auth-account-switch.mjs
