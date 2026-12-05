@@ -269,7 +269,7 @@ test("V120 M299 U3a U4a multi projection and server-authoritative "+hour+":00: t
    await chrome.send("Emulation.setTimezoneOverride",{timezoneId:actor.zone});await setViewport(chrome,...actor.size);
   }
   const tomorrow=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000+86400000;
-  const boundary=tomorrow+hour*3600000,shift=boundary-Date.now()-36000;
+  const boundary=tomorrow+hour*3600000,shift=boundary-Date.now()-24000;
   assert.ok(shift>0&&shift<3*86400000);
   // Single immutable process-local initial server-clock offset. The server
   // still uses its normal multi Date.now path; real elapsed time drives it.
@@ -296,9 +296,9 @@ test("V120 M299 U3a U4a multi projection and server-authoritative "+hour+":00: t
    c.s0=await state(chrome);c.projection0=await assertProjection(chrome,c.s0,c.assets,c.actorStats);c.initial=await observe(chrome);assertClock(c.initial,c.s0,pair[0],shift);
    assert.equal(c.s0.mode,"multi");assert.equal(c.s0.name,actor.name);assert.equal(c.s0.zone,"Asia/Taipei");
    assert.equal(c.initial.zone,actor.zone);assert.equal(c.initial.soloHidden,true);assert.equal(c.initial.phase,pair[0]);assert.equal(c.initial.visible,true);
-   assert.ok(c.s0.ms<boundary&&boundary-c.s0.ms<=37000);assert.ok(Math.abs(c.s0.ms-(c.initial.wall+shift))<3000);
+   assert.ok(c.s0.ms<boundary&&boundary-c.s0.ms<=25000);assert.ok(Math.abs(c.s0.ms-(c.initial.wall+shift))<3000);
   }));
-  const deadline=Date.now()+50000;
+  const deadline=Date.now()+35000;
   await Promise.all(clients.map(async c=>{
    const {chrome,initial}=c;
    while(Date.now()<deadline){
