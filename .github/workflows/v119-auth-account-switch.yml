@@ -15,12 +15,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Exact formal U290 independent account switch
+      - name: Exact latest formal independent account switch
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=28c161b9a13cb591b15105f79221a63a0271d957
-          TREE=0a47989aa0881c1d8a485b767d787e88616f3e32
+          TARGET=606299a59c5eef8e3a11d96bd4f26766cc5bafe2
+          TREE=b224f6147cadef9c43c29a34c87a612881982562
           DIR="$RUNNER_TEMP/v119-auth-switch"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
