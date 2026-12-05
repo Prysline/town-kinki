@@ -269,6 +269,14 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       "document.querySelector('#current-job')?.textContent?.length>0","工作已可操作");
     await click(chrome,"#work");
     await until(chrome,"parseInt(document.querySelector('#work-count')?.textContent||'0',10)>=1","實際工作完成");
+    const jobStatus=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+      return {xp:e('job-level-bar').value,expected:s.character.jobExperience%100,
+        progress:!e('job-level-progress').hidden,workDisabled:e('work').disabled,
+        cooldownVisible:e('cooldown').checkVisibility(),salaryVisible:e('work-payday-status').checkVisibility(),
+        cooldown:e('cooldown').textContent,salary:e('work-payday-status').textContent,cooldownMs:s.workCooldownMs};})()`);
+    assert.equal(jobStatus.xp,jobStatus.expected);
+    assert.ok(jobStatus.progress&&jobStatus.workDisabled&&jobStatus.cooldownVisible&&jobStatus.salaryVisible&&jobStatus.cooldownMs>0,JSON.stringify(jobStatus));
+    assert.match(jobStatus.cooldown,/距離下次工作/);assert.ok(jobStatus.salary.length>0);
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
     await until(chrome,"document.querySelector('#solo-play-guide')?.hidden===false",
