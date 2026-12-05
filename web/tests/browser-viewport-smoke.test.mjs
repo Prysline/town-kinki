@@ -665,6 +665,29 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(trip.pending.vehicleSourceLine,line);
     assert.equal(trip.money,before.money);
     assert.equal(trip.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
+    // Preserve the V48 arrival-control contract in the existing real Chrome flow.
+    await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false",
+      "實際公路倒數完成");
+    await click(chrome,"#road-travel-arrive");
+    await until(chrome,"document.querySelector('#result-dialog')?.open && "+
+      "document.querySelector('#result-dialog-message')?.textContent?.includes('已抵達')",
+      "真正完成抵達，未重新載入畫面");
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),false);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),false);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-arrive').disabled"),true);
+    const arrived=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();"+
+      "return {pending:s.roadTravel.pending,history:s.roadTravel.history,money:s.character.money,"+
+      "townId:s.character.townId,coupons:s.couponBalance}})()");
+    assert.equal(arrived.pending,null);
+    assert.equal(arrived.history.filter(x=>x.id===trip.pending.id).length,1);
+    const finished=arrived.history.find(x=>x.id===trip.pending.id);
+    assert.equal(finished.pending,false);
+    assert.equal(arrived.townId,finished.toTownId);
+    assert.equal(arrived.money,before.money);
+    assert.equal(arrived.coupons,0);
   }finally{
     await chrome?.stop();
     await web?.stop();
