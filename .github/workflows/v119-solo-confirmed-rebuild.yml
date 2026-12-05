@@ -1,0 +1,35 @@
+name: V119 confirmed solo rebuild (isolated)
+on:
+  push:
+    branches: ['validation/v119-solo-confirmed-rebuild-20261205']
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal real mobile confirmation and restart
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=085c413e0e64030edba2e7e9c81ebf2d19f10de8
+          TREE=12276baf118469e3253171f272e8baa94e09eb66
+          DIR="$RUNNER_TEMP/v119-rebuild"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/solo-character.mjs)" = 73fffdee2acc9ace2a7b435d01c4f66994577dae
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = 431ddf7ef78ad2d6c7e6872bd368285364bf1d93
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v119-solo-confirmed-rebuild.mjs
+          echo "V119_EXACT target=$TARGET tree=$TREE human=false"
+          cp web/scripts/v119-solo-confirmed-rebuild.mjs "$DIR/web/tests/v119-solo-confirmed-rebuild.mjs"
+          cd "$DIR/web"
+          node --check tests/v119-solo-confirmed-rebuild.mjs
+          node --test tests/v119-solo-confirmed-rebuild.mjs
