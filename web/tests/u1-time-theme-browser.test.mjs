@@ -304,7 +304,21 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
         const radius=await evaluate(cdp,"getComputedStyle(document.querySelector('.town-home')).borderRadius");
         assert.equal(radius,"12px");
         if(mode==="multi"){
-          const controls=await evaluate(cdp,`[...document.querySelectorAll('#auth input,#auth button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+          const enhanced=await evaluate(cdp,"document.querySelector('#auth').dataset.authTabs==='true'");
+          let controls=[];
+          if(enhanced){
+            // Keep every original size/radius assertion; open both real panels.
+            for(const [link,id] of [["#landing-login-link","login-form"],["#landing-register-link","register-form"]]){
+              await click(cdp,link);
+              const visible=await evaluate(cdp,`[...document.getElementById(${JSON.stringify(id)}).querySelectorAll('input,button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+              assert.equal(visible.length,3);
+              controls.push(...visible);
+            }
+            await click(cdp,"#landing-login-link");
+            await top(cdp);
+          }else{
+            controls=await evaluate(cdp,`[...document.querySelectorAll('#auth input,#auth button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+          }
           assert.equal(controls.length,6);
           for(const c of controls){assert.ok(c.height>=44);assert.equal(c.radius,"7px");}
         }
@@ -404,6 +418,8 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await until(chrome,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","multi public preview");
     await views(chrome,"multi","landing",await assertMultiClock(chrome),"#preview-map",manifest);
     // Use actual keyboard Tab from username to password and verify focus.
+    if(await evaluate(chrome,"document.querySelector('#auth').dataset.authTabs==='true'"))
+      await click(chrome,"#landing-register-link");
     await click(chrome,'#register-form [name="username"]');
     await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
     await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
