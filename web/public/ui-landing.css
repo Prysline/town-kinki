@@ -65,3 +65,27 @@
 #landing #solo-lobby .solo-delete-confirm:focus-within {
   outline: 3px solid var(--town-action-bg); outline-offset: 2px;
 }
+
+/* U2b: original design's underline tabs, enhanced only when the module is ready.
+   Keep the two original forms and their own submit/validation/autofill contracts. */
+#landing #auth[data-auth-tabs] .landing-auth-nav {
+  gap: .25rem; border-bottom: 1px solid var(--town-panel-border);
+  margin: .75rem 0 1rem;
+}
+#landing #auth[data-auth-tabs] .landing-auth-nav a {
+  border: 0; border-bottom: 3px solid transparent; border-radius: 0;
+  text-decoration: none; color: var(--town-panel-ink);
+}
+#landing #auth[data-auth-tabs] .landing-auth-nav a[aria-selected="true"] {
+  border-bottom-color: var(--town-action-bg); font-weight: 750;
+}
+#landing #auth[data-auth-tabs] .landing-auth-panel { min-width: 0; }
+#landing #auth[data-auth-tabs] .columns { grid-template-columns: minmax(0,1fr); }
+#landing #auth[data-auth-tabs] .field-box {
+  background: transparent; border: 0; padding: .2rem 0; gap: 1rem;
+}
+#landing #auth[data-auth-tabs] .field-box h3 { margin: 0; font-size: .95rem; }
+#landing #auth[data-auth-tabs] .field-box button[type="submit"] { width: 100%; }
+#landing #auth .landing-auth-note {
+  margin: 1rem 0 0; padding-top: .85rem; border-top: 1px solid var(--town-panel-border);
+}
