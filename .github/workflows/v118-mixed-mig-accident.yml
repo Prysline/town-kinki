@@ -1,0 +1,36 @@
+name: V118 mixed-category MiG accident differential (isolated)
+on:
+  push:
+    branches: ['validation/v118-mixed-mig-accident-20261205']
+permissions:
+  contents: read
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact A165 candidate mixed-category original file scan
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=67d4d27191d6d7b23ba1d22fb4813d27bf4da263
+          TREE=0bb1e68144f2b5c9ce4f237defb0f8ad8b4701b5
+          DIR="$RUNNER_TEMP/v118-mixed-mig"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:town_lib.pl)" = 531667374809f5b3d42c34c9b0f0c61fa1f0c9ef
+          test "$(git -C "$DIR" rev-parse HEAD:town_maker.cgi)" = e2e01d76005de936b31ce35cd7230fa9793b08a8
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/road-travel.mjs)" = f6c6b073cac6de8002917005b79a281f770629e8
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v118-mixed-mig-accident.mjs
+          echo "V118_EXACT target=$TARGET tree=$TREE human=false candidate=true"
+          cp web/scripts/v118-mixed-mig-accident.mjs "$DIR/web/scripts/"
+          cd "$DIR/web"
+          node --check scripts/v118-mixed-mig-accident.mjs
+          node --test scripts/v118-mixed-mig-accident.mjs
