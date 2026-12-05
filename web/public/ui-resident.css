@@ -37,3 +37,46 @@
 #game #profile-view-tabs button:focus-visible {
   outline: 3px solid var(--town-action-bg); outline-offset: -3px;
 }
+
+/* U4b: preserve live job, physique, health and cooldown information; presentation only. */
+#game #player-summary #job-level-progress {
+  padding: .65rem 0; border: 0; border-top: 1px solid var(--town-panel-border);
+  border-radius: 0; background: transparent;
+}
+#game #player-summary #job-level-bar {
+  height: 8px; border-radius: 8px; accent-color: var(--town-action-bg);
+}
+#game #player-summary .job-level-progress-heading {
+  font-size: .83rem; line-height: 1.5;
+}
+#game #player-summary .physique-summary {
+  margin: .65rem 0; padding: .65rem .55rem; border-radius: 7px;
+  border-color: var(--town-panel-border);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #player-summary .physique-summary h3 { color: var(--town-panel-ink); font-size: .9rem; }
+#game #player-summary .status-details > summary,
+#game #player-summary #solo-time-panel > details > summary {
+  min-height: 44px; padding: .65rem .6rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink); background: var(--town-panel-bg);
+  cursor: pointer; font-weight: 650; overflow-wrap: anywhere;
+}
+#game #player-summary .player-actions { gap: .4rem; margin-top: .65rem; }
+#game #player-summary .player-actions > #work {
+  grid-column: 1/-1; min-height: 44px; background: var(--town-action-bg); color: #fff;
+}
+#game #player-summary .player-actions > p { grid-column: 1/-1; margin: 0; overflow-wrap: anywhere; }
+#game #player-summary .player-actions > p:empty { display: none; }
+#game #player-summary .player-actions > button,
+#game #player-summary #solo-time-panel button[data-advance] { min-height: 44px; border-radius: 7px; }
+#game #player-summary #solo-time-panel {
+  margin-top: .65rem; padding: .65rem 0 0; border: 0;
+  border-top: 1px solid var(--town-panel-border); background: transparent;
+}
+#game #player-summary #solo-time-panel > strong { color: var(--town-panel-ink); font-size: .92rem; }
+#game #player-summary #solo-time-panel button[data-advance] {
+  border-color: var(--town-panel-border); background: var(--town-panel-bg); color: var(--town-panel-ink);
+}
+#game #player-summary :is(button,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
