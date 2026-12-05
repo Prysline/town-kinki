@@ -282,6 +282,40 @@ async function assertTownOverview(cdp){
   assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
   assert.equal(a.hint==="none",a.width>800);
 }
+// Existing status DOM only: verify the real server values and distinct cards.
+async function assertResidentCards(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),p=document.querySelector('#player-summary');
+    const format=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+    const value=id=>document.getElementById(id);
+    const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+    const card=id=>{const e=value(id),row=e.parentElement,r=rect(row),v=rect(e),c=getComputedStyle(row);
+      return {text:e.textContent,rect:r,display:c.display,radius:c.borderRadius,
+        visible:e.checkVisibility(),inside:v.left>=r.left-1&&v.right<=r.right+1,overflow:e.scrollWidth<=e.clientWidth+1}};
+    const cash=card('money'),bank=card('bank'),tabs=[...document.querySelectorAll('#profile-view-tabs button')];
+    const selected=tabs.find(e=>e.getAttribute('aria-selected')==='true');
+    return {cash,bank,panel:rect(p),expectedCash:format(s.character.money),expectedBank:format(s.character.bank),
+      columns:getComputedStyle(p.querySelector('.status-main')).gridTemplateColumns.split(' ').length,
+      tabs:tabs.map(e=>({height:rect(e).height,visible:e.checkVisibility()})),selected:selected?.id,
+      underline:getComputedStyle(selected).borderBottomWidth,
+      body:value('body-energy').textContent,brain:value('brain-energy').textContent,
+      expectedBody:s.character.bodyEnergy+' / '+s.maxBodyEnergy,
+      expectedBrain:s.character.brainEnergy+' / '+s.maxBrainEnergy,
+      count:['money','bank','body-energy','brain-energy'].map(id=>document.querySelectorAll('#'+id).length)};
+  })()`);
+  assert.equal(a.cash.text,a.expectedCash);assert.equal(a.bank.text,a.expectedBank);
+  assert.equal(a.body,a.expectedBody);assert.equal(a.brain,a.expectedBrain);
+  assert.deepEqual(a.count,[1,1,1,1],"single status data authority");
+  assert.equal(a.columns,2);
+  for(const c of [a.cash,a.bank]){
+    assert.ok(c.visible&&c.inside&&c.overflow&&c.rect.width>0&&c.rect.height>0,JSON.stringify(c));
+    assert.equal(c.display,"grid");assert.equal(c.radius,"7px");
+    assert.ok(c.rect.left>=a.panel.left&&c.rect.right<=a.panel.right+1);
+  }
+  assert.ok(Math.abs(a.cash.rect.top-a.bank.rect.top)<=1&&a.cash.rect.right<=a.bank.rect.left,"two original-style asset cards");
+  assert.equal(a.selected,"profile-tab-status");assert.equal(a.underline,"3px");
+  assert.equal(a.tabs.length,3);assert.ok(a.tabs.every(t=>t.visible&&t.height>=44));
+}
 async function capture(cdp,name,manifest){
   if(!CAPTURE)return;
   mkdirSync(CAPTURE,{recursive:true});
@@ -325,6 +359,12 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
       }
     }
     await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
+    if(screen==="game"){
+      if(VARIANT==="after")await assertResidentCards(cdp);
+      await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
+      await pause(250);
+      await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
+    }
   }
   await viewport(cdp,1440,900);
   await top(cdp);
@@ -348,6 +388,42 @@ async function createResident(cdp,name){
   await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","actual resident/map");
   await closeResult(cdp);
   assert.equal((await state(cdp)).name,name);
+}
+// Native disclosure only: live journey and editing authorities are untouched.
+async function assertTownDisclosures(cdp,solo){
+  const groups=[
+    ["town-rail-options",["station-status"],["towns"]],
+    ["town-road-options",["road-travel-status","road-travel-quote","road-travel-arrive","road-travel-result"],["road-travel-to","road-travel-vehicle","road-travel-start"]],
+    ...(solo?[["town-edit-options",["map-edit-toggle","map-edit-status","map-edit-feedback"],["map-palette"]]]:[])
+  ];
+  for(const [width,height] of [[1440,900],[375,812]]){
+    await viewport(cdp,width,height);
+    for(const [id,always,controls] of groups){
+      const snapshot=()=>evaluate(cdp,`(()=>{const visible=id=>document.getElementById(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});return {open:document.getElementById(${JSON.stringify(id)}).open,always:${JSON.stringify(always)}.map(visible),controls:${JSON.stringify(controls)}.map(visible)}})()`);
+      const closed=await snapshot();
+      assert.equal(closed.open,false,"original default collapsed: "+id);
+      assert.ok(closed.always.every(Boolean)&&closed.controls.every(v=>!v),JSON.stringify(closed));
+      await click(cdp,"#"+id+">summary");
+      const opened=await snapshot();
+      assert.equal(opened.open,true);
+      assert.ok(opened.always.every(Boolean)&&opened.controls.every(Boolean),"planning controls accessible: "+id);
+      await click(cdp,"#"+id+">summary");
+      const again=await snapshot();
+      assert.equal(again.open,false);
+      assert.ok(again.always.every(Boolean)&&again.controls.every(v=>!v),"status remains visible when collapsed: "+id);
+    }
+    if(solo){
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"document.querySelector('#town-edit-options').open&&document.querySelector('#map-edit-status').textContent.includes('編輯中')"),"editing opens palette");
+      await click(cdp,"#town-edit-options>summary");
+      const active=await evaluate(cdp,`(()=>{const d=document.querySelector('#town-edit-options');return {closed:!d.open,editing:document.querySelector('#map-edit-toggle').checked,status:document.querySelector('#map-edit-status').textContent,visible:document.querySelector('#map-edit-status').checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
+      assert.ok(active.closed&&active.editing&&active.visible&&active.status.includes("編輯中"),JSON.stringify(active));
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"!document.querySelector('#town-edit-options').open&&!document.querySelector('#map-edit-toggle').checked&&document.querySelector('#map-edit-status').textContent.includes('瀏覽模式')"));
+    }else assert.equal(await evaluate(cdp,"document.querySelector('#map-editor').hidden"),true);
+  }
+  await viewport(cdp,1440,900);
+  await top(cdp);
 }
 async function bankTab(cdp){
   if(VARIANT==="after"){
@@ -386,6 +462,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     assert.equal((await state(chrome)).zone,"Asia/Taipei");
     await views(chrome,"solo","landing","night","#preview-map",manifest);
     await createResident(chrome,"U視覺居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,true);
     await assertTheme(chrome,"night","#town-map");
     // Real click and real POST; the initial isolated clock is intentionally
     // a few minutes before the original 07:00 transition.
@@ -432,6 +509,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await until(chrome,CREATE_FORM_READY_EXPRESSION,"multi registered");
     await closeResult(chrome);
     await createResident(chrome,"U多人居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,false);
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
     await top(chrome);await click(chrome,"#logout");
@@ -444,7 +522,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();
