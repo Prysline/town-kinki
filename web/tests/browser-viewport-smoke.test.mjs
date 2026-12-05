@@ -648,15 +648,29 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(trip.pending.vehicleSourceLine,line);
     assert.equal(trip.money,before.money);
     assert.equal(trip.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
+    assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
     // V48: after real arrival the same rendered controls must accept a new route,
     // without reload, refresh, or a synthetic DOM reset.
     await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false","真公路倒數完成");
     await click(chrome,"#road-travel-arrive");
     await until(chrome,"document.querySelector('#road-travel-status')?.textContent?.includes('目前尚未出發')","真公路抵達");
+    await until(chrome,"document.querySelector('#result-dialog')?.open && "+
+      "document.querySelector('#result-dialog-message')?.textContent?.includes('已抵達')",
+      "真正完成抵達，未重新載入畫面");
     const controls=await evaluate(chrome,"({destination:document.querySelector('#road-travel-to').disabled,vehicle:document.querySelector('#road-travel-vehicle').disabled,start:document.querySelector('#road-travel-start').disabled,arrive:document.querySelector('#road-travel-arrive').disabled})");
     assert.deepEqual(controls,{destination:false,vehicle:false,start:false,arrive:true});
-    const arrived=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return {pending:s.roadTravel.pending,history:s.roadTravel.history.length,town:s.character.townId}})()");
-    assert.equal(arrived.pending,null);assert.equal(arrived.history,1);
+    const arrived=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();"+
+      "return {pending:s.roadTravel.pending,history:s.roadTravel.history,money:s.character.money,"+
+      "town:s.character.townId,coupons:s.couponBalance}})()");
+    assert.equal(arrived.pending,null);assert.equal(arrived.history.length,1);
+    assert.equal(arrived.history.filter(x=>x.id===trip.pending.id).length,1);
+    const finished=arrived.history.find(x=>x.id===trip.pending.id);
+    assert.equal(finished.pending,false);
+    assert.equal(arrived.town,finished.toTownId);
+    assert.equal(arrived.money,before.money);
+    assert.equal(arrived.coupons,0);
     const nextTown=(arrived.town+1)%4;
     await evaluate(chrome,`(()=>{const d=document.querySelector('#road-travel-to'),v=document.querySelector('#road-travel-vehicle');d.value="${nextTown}";v.value="walk";d.dispatchEvent(new Event('change',{bubbles:true}));v.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
     await click(chrome,"#road-travel-start");
