@@ -309,6 +309,16 @@
             <progress id="job-level-bar" max="100" value="0" aria-label="距離下一級的經驗進度"></progress>
             <p id="job-mastery-status" class="small">距離 Lv.15 精通尚需 1500 XP</p>
           </div>
+          <div class="player-actions">
+            <button id="work" class="primary" type="button">前往工作</button>
+            <button id="refresh" class="secondary full" type="button">更新狀態</button>
+            <button id="town-return" class="secondary full" type="button">返回城鎮</button>
+            <p id="stock-return-status" class="small" aria-live="polite"></p>
+            <p id="stock-ticker" class="small"></p>
+            <p id="cooldown" class="small"></p>
+            <p id="work-cost-status" class="small"></p>
+            <p id="work-payday-status" class="small" aria-live="polite">工作完成後將依職業發薪週期結算薪資。</p>
+          </div>
           <section class="physique-summary" aria-labelledby="physique-summary-title">
             <h3 id="physique-summary-title">體格資訊</h3>
             <dl class="stats status-physique">
@@ -338,16 +348,6 @@
             <details class="explain"><summary>快轉規則</summary>
               <p class="small">工作需等 5 分鐘、餐點 60 分鐘；健身房依課程，學校每天一次。快轉會真的推進遊戲判定、恢復能量及每日結算，不是只改畫面倒數。＋1 天為 24 小時，不會模擬每個跳過日的所有事件。限時事件期間不可快轉。</p>
             </details>
-          </div>
-          <div class="player-actions">
-            <button id="work" class="primary" type="button">前往工作</button>
-            <button id="refresh" class="secondary full" type="button">更新狀態</button>
-            <button id="town-return" class="secondary full" type="button">返回城鎮</button>
-            <p id="stock-return-status" class="small" aria-live="polite"></p>
-            <p id="stock-ticker" class="small"></p>
-            <p id="cooldown" class="small"></p>
-            <p id="work-cost-status" class="small"></p>
-            <p id="work-payday-status" class="small" aria-live="polite">工作完成後將依職業發薪週期結算薪資。</p>
           </div>
         </section>
           <section class="card inventory-panel" id="inventory-panel" role="tabpanel" aria-labelledby="profile-tab-inventory" hidden>

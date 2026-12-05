@@ -316,6 +316,41 @@ async function assertResidentCards(cdp){
   assert.equal(a.selected,"profile-tab-status");assert.equal(a.underline,"3px");
   assert.equal(a.tabs.length,3);assert.ok(a.tabs.every(t=>t.visible&&t.height>=44));
 }
+// All information remains on the existing status panel, with only native disclosure.
+async function assertResidentDetails(cdp){
+  const snapshot=()=>evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+    const visible=id=>e(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});
+    const d=document.querySelector('#player-summary .status-details'),work=e('work'),r=work.getBoundingClientRect();
+    const action=work.parentElement.getBoundingClientRect();
+    const xp=s.currentJob?Math.max(0,s.character.jobExperience??0)%100:0;
+    const f=[...e('solo-time-panel').querySelectorAll('button[data-advance]')];
+    return {open:d.open,measure:visible('measurements'),physique:visible('physique-status'),
+      measurements:e('measurements').textContent,expectedMeasurements:s.character.height+' 公分／'+s.character.weight+' 公斤',
+      detail:visible('health-status'),health:e('health-status').textContent,
+      expectedHealth:(s.health?.name??'未知')+(s.health?'（指數 '+s.health.index+'）':''),
+      progress:e('job-level-progress').hidden,hasJob:!!s.currentJob,xp:e('job-level-bar').value,expectedXp:xp,
+      workHeight:r.height,full:Math.abs(r.width-action.width)<=1,
+      cooldown:visible('cooldown'),salary:visible('work-payday-status'),
+      order:!!(work.compareDocumentPosition(e('measurements'))&Node.DOCUMENT_POSITION_FOLLOWING),
+      solo:s.mode==='solo',timeHidden:e('solo-time-panel').hidden,
+      advances:f.map(b=>({key:b.dataset.advance,height:b.getBoundingClientRect().height,visible:b.checkVisibility()}))};
+  })()`);
+  const a=await snapshot();
+  assert.ok(!a.open&&a.measure&&a.physique&&!a.detail&&a.cooldown&&a.salary&&a.order,JSON.stringify(a));
+  assert.equal(a.measurements,a.expectedMeasurements);assert.equal(a.health,a.expectedHealth);
+  assert.equal(a.progress,!a.hasJob);assert.equal(a.xp,a.expectedXp);
+  assert.ok(a.workHeight>=44&&a.full,JSON.stringify(a));
+  assert.equal(a.timeHidden,!a.solo);assert.deepEqual(a.advances.map(b=>b.key),["5m","30m","1h","1d"]);
+  assert.ok(a.advances.every(b=>a.solo?b.visible&&b.height>=44:!b.visible));
+  await click(cdp,"#player-summary .status-details>summary");
+  const b=await snapshot();
+  assert.ok(b.open&&b.detail&&b.measure&&b.physique&&b.cooldown&&b.salary,JSON.stringify(b));
+  assert.equal(b.health,b.expectedHealth);
+  await click(cdp,"#player-summary .status-details>summary");
+  const c=await snapshot();
+  assert.ok(!c.open&&!c.detail&&c.measure&&c.physique&&c.cooldown&&c.salary,JSON.stringify(c));
+}
 async function capture(cdp,name,manifest){
   if(!CAPTURE)return;
   mkdirSync(CAPTURE,{recursive:true});
@@ -360,7 +395,7 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
     }
     await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
     if(screen==="game"){
-      if(VARIANT==="after")await assertResidentCards(cdp);
+      if(VARIANT==="after"){await assertResidentCards(cdp);await assertResidentDetails(cdp);}
       await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
       await pause(250);
       await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
@@ -522,7 +557,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",residentDetails:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();
