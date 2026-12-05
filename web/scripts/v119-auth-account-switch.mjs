@@ -319,6 +319,10 @@ test("V119 U290 actual deep-link registration, two account switches and revoked 
  const root=mkdtempSync(join(tmpdir(),"town-v119-auth-")),dir=join(root,"multi");let web=null,chrome=null;
  try{
   web=await startWeb(dir);chrome=await openChrome(join(root,"profile"));await chrome.send("Page.enable");await chrome.send("Runtime.enable");await chrome.send("Network.enable");
+  const requests=new Map(),trace=[],runtime=[];
+  chrome.onEvent("Network.requestWillBeSent",({request,requestId})=>{const route=new URL(request.url).pathname;if(route.startsWith("/api/")){requests.set(requestId,{route,method:request.method});}});
+  chrome.onEvent("Network.responseReceived",({requestId,response})=>{const q=requests.get(requestId);if(q)trace.push({...q,status:response.status});});
+  chrome.onEvent("Runtime.exceptionThrown",({exceptionDetails})=>runtime.push({text:exceptionDetails?.text,url:exceptionDetails?.url,line:exceptionDetails?.lineNumber,column:exceptionDetails?.columnNumber}));
   await chrome.send("Emulation.setDeviceMetricsOverride",{width:375,height:812,deviceScaleFactor:1,mobile:true,screenWidth:375,screenHeight:812});
   await chrome.send("Page.navigate",{url:web.url+"/#register-form"});await until(chrome,authReady,"direct register fragment");await viewport(chrome,375,812);
   assert.deepEqual(await tab(chrome),registerTab);assert.equal(await evaluate(chrome,"location.hash"),"#register-form");assert.equal((await state(chrome)).user,null);
@@ -342,7 +346,15 @@ test("V119 U290 actual deep-link registration, two account switches and revoked 
   assert.deepEqual(await tab(chrome),loginTab);assert.equal((await state(chrome)).user,null);assert.deepEqual(inspect(dir),persisted);await closeResult(chrome);
   for(const [i,a] of actors.entries()){
    for(const k of ["username","password"])await replaceInput(chrome,'#login-form [name="'+k+'"]',a[k]);
-   await click(chrome,'#login-form button[type="submit"]');await until(chrome,gameReady,"actual switched account");await closeResult(chrome);await assertActor(chrome,a,expected[i]);
+   const startTrace=trace.length;const startRuntime=runtime.length;
+   await click(chrome,'#login-form button[type="submit"]');
+   try{await until(chrome,gameReady,"actual switched account");}catch(error){
+    const actual=await state(chrome);const ui=await evaluate(chrome,"(()=>({hash:location.hash,authHidden:document.querySelector('#auth')?.hidden,gameHidden:document.querySelector('#game')?.hidden,landingHidden:document.querySelector('#landing')?.hidden,createHidden:document.querySelector('#create')?.hidden,onsenHidden:document.querySelector('#onsen-active-screen')?.hidden,mapCells:document.querySelectorAll('#town-map button.map-cell').length,dialogOpen:document.querySelector('#result-dialog')?.open,dialogText:document.querySelector('#result-dialog-message')?.textContent,feedback:[...document.querySelectorAll('.operation-feedback[role=alert]')].filter(e=>e.getClientRects().length).map(e=>e.textContent),valid:document.querySelector('#login-form').checkValidity(),loginUserMatches:document.querySelector('#login-form [name=username]').value==="+JSON.stringify(a.username)+",loginPasswordMatches:document.querySelector('#login-form [name=password]').value==="+JSON.stringify(a.password)+"}))()");
+    console.log("V119_AUTH_SWITCH_DIAG "+JSON.stringify({actor:a.username,actual,ui,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime)}));
+    throw error;
+   }
+   console.log("V119_AUTH_SWITCH_STEP "+JSON.stringify({actor:a.username,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime)}));
+   await closeResult(chrome);await assertActor(chrome,a,expected[i]);
    const cookie=await sessionCookie(chrome,web.url);await logout(chrome,web,cookie);assert.deepEqual(inspect(dir),persisted);
   }
   console.log("V119_AUTH_SWITCH "+JSON.stringify({players:persisted.players,ledger:persisted.ledger,directRegisterHash:true,actualMobileChrome:true,actualRegister:2,actualLogin:2,wrongPasswordRejected:true,revokedSessions:4,bankMutationsByRevokedSessionDenied:4,actualDeposits:[11,22],identityAndLedgerIsolation:true,noCredentialOrTokenPrinted:true,noDatabaseWrites:true,human:false}));
