@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hour: [7, 22]
+        hour: [10, 16, 18]
     env:
       V118_BOUNDARY: ${{ matrix.hour }}
     steps:
@@ -25,8 +25,8 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=434f343a3c16f37a82c536eff4aa8639a52aee1e
-          TREE=7d435910dc1fe1bce35b6501f88e93c1acb3c614
+          TARGET=085c413e0e64030edba2e7e9c81ebf2d19f10de8
+          TREE=12276baf118469e3253171f272e8baa94e09eb66
           DIR="$RUNNER_TEMP/v118-multi-wall"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"

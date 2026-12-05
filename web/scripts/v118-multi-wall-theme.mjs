@@ -229,7 +229,7 @@ async function assertTheme(cdp,phase,mapSelector){
 }
 
 async function navigate(cdp,url){const result=await cdp.send("Page.navigate",{url});assert.ok(!result.errorText,result.errorText);}
-const boundaries={7:["night","morning"],22:["evening","night"]};
+const boundaries={10:["morning","day"],16:["day","sunset"],18:["sunset","evening"]};
 const hour=Number(process.env.V118_BOUNDARY),pair=boundaries[hour];assert.ok(pair);
 const actors=[{username:"v118_alpha",password:"v118-alpha-password",name:"V118甲居民",zone:"America/Los_Angeles",size:[1440,900]},{username:"v118_beta",password:"v118-beta-password",name:"V118乙居民",zone:"Asia/Tokyo",size:[375,812]}];
 const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
