@@ -178,6 +178,10 @@ async function click(cdp,selector){
   }
   assert.ok(!info.error,"點擊 "+selector+" 受阻："+JSON.stringify(info));
   await cdp.send("Input.dispatchMouseEvent",{type:"mouseMoved",x:info.x,y:info.y});
+  if(selector==='#login-form button[type="submit"]'){
+    const hit=await evaluate(cdp,"(()=>{const e=document.querySelector("+JSON.stringify(selector)+"),p=document.elementFromPoint("+info.x+","+info.y+"),r=e.getBoundingClientRect();return {tag:p?.tagName,id:p?.id,form:p?.closest('form')?.id,hit:e===p||e.contains(p),rect:{x:r.x,y:r.y,width:r.width,height:r.height},scrollX,scrollY,visualViewport:{x:visualViewport.offsetLeft,y:visualViewport.offsetTop,scale:visualViewport.scale}}})()");
+    console.log("V119_LOGIN_HIT "+JSON.stringify({before:info,afterMouseMoved:hit}));
+  }
   await cdp.send("Input.dispatchMouseEvent",{type:"mousePressed",x:info.x,y:info.y,button:"left",clickCount:1});
   await cdp.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:info.x,y:info.y,button:"left",clickCount:1});
 }
@@ -351,13 +355,14 @@ test("V119 U290 actual deep-link registration, two account switches and revoked 
   for(const [i,a] of actors.entries()){
    for(const k of ["username","password"])await replaceInput(chrome,'#login-form [name="'+k+'"]',a[k]);
    const startTrace=trace.length;const startRuntime=runtime.length;
+   await evaluate(chrome,"(()=>{window.__v119LoginEvents=[];if(!window.__v119LoginListener){window.__v119LoginListener=true;for(const type of ['pointerdown','pointerup','mousedown','mouseup','click','submit','invalid'])document.addEventListener(type,e=>{if(window.__v119LoginEvents.length>=60)return;const t=e.target;window.__v119LoginEvents.push({type:e.type,trusted:e.isTrusted,tag:t.tagName,id:t.id,form:t.closest('form')?.id,submitter:e.submitter?.tagName,submitterForm:e.submitter?.form?.id,x:Number.isFinite(e.clientX)?e.clientX:null,y:Number.isFinite(e.clientY)?e.clientY:null,defaultPrevented:e.defaultPrevented});},{capture:true,passive:true});}return true;})()");
    await click(chrome,'#login-form button[type="submit"]');
    try{await until(chrome,gameReady,"actual switched account");}catch(error){
     const actual=await state(chrome);const ui=await evaluate(chrome,"(()=>({hash:location.hash,authHidden:document.querySelector('#auth')?.hidden,gameHidden:document.querySelector('#game')?.hidden,landingHidden:document.querySelector('#landing')?.hidden,createHidden:document.querySelector('#create')?.hidden,onsenHidden:document.querySelector('#onsen-active-screen')?.hidden,mapCells:document.querySelectorAll('#town-map button.map-cell').length,dialogOpen:document.querySelector('#result-dialog')?.open,dialogText:document.querySelector('#result-dialog-message')?.textContent,feedback:[...document.querySelectorAll('.operation-feedback[role=alert]')].filter(e=>e.getClientRects().length).map(e=>e.textContent),valid:document.querySelector('#login-form').checkValidity(),loginUserMatches:document.querySelector('#login-form [name=username]').value==="+JSON.stringify(a.username)+",loginPasswordMatches:document.querySelector('#login-form [name=password]').value==="+JSON.stringify(a.password)+"}))()");
-    console.log("V119_AUTH_SWITCH_DIAG "+JSON.stringify({actor:a.username,actual,ui,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime)}));
+    console.log("V119_AUTH_SWITCH_DIAG "+JSON.stringify({actor:a.username,actual,ui,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime),events:await evaluate(chrome,"window.__v119LoginEvents")}));
     throw error;
    }
-   console.log("V119_AUTH_SWITCH_STEP "+JSON.stringify({actor:a.username,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime)}));
+   console.log("V119_AUTH_SWITCH_STEP "+JSON.stringify({actor:a.username,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime),events:await evaluate(chrome,"window.__v119LoginEvents")}));
    await resultDialog(chrome,"登入成功");await assertActor(chrome,a,expected[i]);
    const cookie=await sessionCookie(chrome,web.url);await logout(chrome,web,cookie);assert.deepEqual(inspect(dir),persisted);
   }
