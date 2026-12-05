@@ -6,10 +6,12 @@ import {decodeLegacyText} from "../src/engine.mjs";
 import {initHousingTables} from "../src/housing.mjs";
 import {initRoomsTables,setRoomSlots} from "../src/rooms.mjs";
 import {initBankTables} from "../src/banking.mjs";
+import {initFamilyTables} from "../src/social-family-store.mjs";
+import {setPlayerStorePrice} from "../src/player-store.mjs";
 import {initLegacyInventoryTables} from "../src/legacy-inventory.mjs";
 import {
   parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,
-  listWholesaleGoods,configurePlayerShop,listMyShops,listShopInventory,
+  listWholesaleGoods,configurePlayerShop,listMyShops,listShopInventory,listSpouseShopHomes,
   buyWholesale,returnWholesale,wholesaleCost,listWholesaleHistory,SHOP_CATEGORIES,
   WHOLESALE_SYMBOL,WHOLESALE_MAX_GOODS,SHOP_ITEM_LIMIT,SHOP_KIND_LIMIT
 } from "../src/wholesale.mjs";
@@ -258,4 +260,44 @@ test("變更店類清除舊庫存需明確確認；出售住宅時倉庫跟著�
     assert.deepEqual(listMyShops(db,1),[]);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM player_shop_stock").get().n,0);
   }finally{db.close();}
+});
+
+test("SC-02 reciprocal spouse can configure and procure for primary shop, price, but cannot return or access after divorce",()=>{
+ const db=fixture();try{
+  initFamilyTables(db);const item=stocked(db);
+  db.prepare("INSERT INTO users VALUES(3)").run();db.prepare("INSERT INTO characters VALUES(3,'外人',3,1000000,1000000)").run();
+  const rel=Number(db.prepare("INSERT INTO family_relations(a_id,b_id,kind,memories_json,next_date) VALUES(1,2,'spouse','[0,0,0,0,0]',?)").run(Math.floor(now/1000)).lastInsertRowid);
+  db.prepare("INSERT INTO family_spouses VALUES(?,?)").run(1,rel);
+  assert.deepEqual(listSpouseShopHomes(db,2),[]);
+  db.prepare("INSERT INTO family_spouses VALUES(?,?)").run(2,rel);
+  assert.equal(listSpouseShopHomes(db,2)[0].houseId,1);
+  assert.deepEqual(listMyShops(db,2),[]);
+  configurePlayerShop(db,2,1,{category:"食料品",title:"配偶設定"},now);
+  assert.equal(listMyShops(db,1)[0].title,"配偶設定");
+  const args={sku:item.sku,quantity:2,...opts("spouse_buy_first")};
+  assert.throws(()=>buyWholesale(db,3,catalog,args),/必須先擁有/);
+  db.prepare("UPDATE characters SET bank=0 WHERE user_id=2").run();
+  assert.throws(()=>buyWholesale(db,2,catalog,args),/存款不足/);
+  db.prepare("UPDATE characters SET bank=1000000 WHERE user_id=2").run();
+  db.exec("CREATE TRIGGER reject_spouse_buy BEFORE INSERT ON wholesale_transactions BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>buyWholesale(db,2,catalog,args),/fault/);
+  assert.equal(listShopInventory(db,1,1).length,0);
+  assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=2").get().bank,1000000);
+  db.exec("DROP TRIGGER reject_spouse_buy");
+  assert.equal(buyWholesale(db,2,catalog,args).amount,-item.price*2);
+  assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,1000000);
+  assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=2").get().bank,1000000-item.price*2);
+  assert.equal(listShopInventory(db,2,1)[0].quantity,2);
+  assert.equal(setPlayerStorePrice(db,2,{houseId:1,sku:item.sku,price:item.price}).price,item.price);
+  assert.throws(()=>setPlayerStorePrice(db,3,{houseId:1,sku:item.sku,price:item.price}),/店主/);
+  assert.throws(()=>returnWholesale(db,2,{houseId:1,sku:item.sku,quantity:0,requestId:"spouse_return",now,hasBuilding:()=>true}),/必須先擁有/);
+  db.prepare("DELETE FROM family_relations WHERE id=?").run(rel);
+  assert.deepEqual(listSpouseShopHomes(db,2),[]);
+  assert.deepEqual(listShopInventory(db,2,1),[]);
+  assert.equal(buyWholesale(db,2,catalog,args).replayed,true);
+  assert.throws(()=>buyWholesale(db,2,catalog,{...args,requestId:"spouse_buy_new"}),/必須先擁有/);
+  assert.throws(()=>setPlayerStorePrice(db,2,{houseId:1,sku:item.sku,price:item.price}),/店主/);
+  assert.throws(()=>configurePlayerShop(db,2,1,{category:"食料品",title:"失效"},now),/本人住宅/);
+  assert.equal(listShopInventory(db,1,1)[0].quantity,2);
+ }finally{db.close();}
 });

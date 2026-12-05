@@ -2,6 +2,7 @@ import {createRoadRoutes} from "../src/routes/road-travel.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {execFileSync} from "node:child_process";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText,STAT_KEYS} from "../src/engine.mjs";
 import {parseOriginalTreasure,initTreasureTables,TREASURE_ORIGIN} from "../src/arcade-treasure.mjs";
@@ -169,7 +170,7 @@ test("徒步公路移動是持久的兩階段：步行可鍛鍊5項、未到10�
   }finally{db.close();}
 });
 
-test("原版自行車15秒，五項身體能力門檻3/3/5/3/3；一次事故損耐久1",()=>{
+test("原版自行車15秒，五項身體能力門檻3/3/5/5/5；一次事故損耐久1",()=>{
   const db=setup();
   try{
     const sourceLine=giveVehicle(db,"自転車");
@@ -178,7 +179,7 @@ test("原版自行車15秒，五項身體能力門檻3/3/5/3/3；一次事故損
       rolls:[0,2,4,2,3,0]});
     assert.equal(t.seconds,15);
     assert.equal(t.vehicleName,"自転車");
-    assert.deepEqual(t.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3});
+    assert.deepEqual(t.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3,kyakuryoku:4});
     const row=db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=1 AND source_line=?")
       .get(sourceLine);
     assert.equal(row.remaining,3,"原版腳踏車初始耐久4，事故立即扣1");
@@ -494,13 +495,14 @@ test("第64階段巴士：持有輪滑車也不迷路／事故／鍛鍊，出發
   const db=setup();
   try{
     const roller=giveVehicle(db,"ローラースルーゴーゴー");
-    const before=scores(db);
+    const before=scores(db),draws=[];
     const started=beginRoadTrip(db,1,rules,{
       toTownId:2,byBus:true,requestId:"phase64_bus_with_roller",now:NOW,
-      randomIndex:()=>{throw new Error("巴士不應抽事故或鍛鍊");},
-      lostRandomIndex:()=>{throw new Error("巴士應取消迷路");},
+      randomIndex:n=>{draws.push(n);assert.equal(n,10);return 0;},
+      lostRandomIndex:()=>{throw new Error("持有輪滑車不抽迷路");},
       rerouteRandomIndex:()=>{throw new Error("巴士不應重抽目的地");}
     });
+    assert.deepEqual(draws,[10],"原版巴士仍抽事故一次，之後覆蓋旗標；沒有鍛鍊");
     assert.equal(started.vehicleName,"バス");
     assert.equal(started.byBus,true);
     assert.equal(started.farePaid,500);
@@ -745,7 +747,7 @@ test("第65階段五輛原版百貨車實際交易入庫後可公路出發，腳
     assert.equal(trip.lost,undefined);
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before,
       "搭本人已購百貨車不需重付車資");
-    assert.deepEqual(trip.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3});
+    assert.deepEqual(trip.exercise,{tairyoku:1,kenkou:3,speed:5,wanryoku:3,kyakuryoku:4});
     const remaining=db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=1 AND source_line=?").get(bicycle.sourceLine);
     assert.equal(remaining.remaining,3);
     const done=arrive(db,{tripId:trip.id,now:NOW+15000});
@@ -915,6 +917,227 @@ test("第66階段：ギフト原始類別及百貨收據不可偽造，耐久零
     db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,0)")
       .run(1,bought.sourceLine);
     assert.equal(roadOverview(db,1,rules,NOW).choices.length,0);
+  }finally{db.close();}
+});
+
+test("V51 自行車原版臂腿門檻各5；真購車固定抽樣不改健康門檻",()=>{
+  const db=setupRetailRoad();
+  try{
+    db.prepare("UPDATE characters SET money=100000000 WHERE user_id=1").run();
+    const bike=buyRetailVehicle(db,"自転車");
+    const before=scores(db);
+    const trip=start(db,{vehicleSourceLine:bike.sourceLine,requestId:"v51_a_bike_fix",
+      rolls:[2,3,4,3,4,9],lostRoll:4});
+    const expected={tairyoku:3,speed:5,wanryoku:4,kyakuryoku:5};
+    assert.deepEqual(trip.exercise,expected);
+    const after=scores(db);
+    for(const key of ["tairyoku","kenkou","speed","wanryoku","kyakuryoku"])
+      assert.equal(after[key],before[key]+(expected[key]??0));
+    const done=arrive(db,{tripId:trip.id,now:NOW+15000});
+    assert.equal(done.accident,false);assert.deepEqual(done.exercise,expected);
+  }finally{db.close();}
+});
+test("V51 真購禮品類ベスパ事故保留耐久與原始列，事故迷路仍改道且重送無副作用",()=>{
+  const db=setupRetailRoad();
+  try{
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ベスパ");
+    const before=roadOverview(db,1,rules,NOW).choices.find(x=>x.sourceLine===gift.sourceLine);
+    assert.equal(before.category,"ギフト");
+    const items=()=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 ORDER BY source_line").all();
+    const usage=()=>db.prepare("SELECT * FROM legacy_item_usage WHERE user_id=1 ORDER BY source_line").all();
+    const original=items(),used=usage();
+    const request={vehicleSourceLine:gift.sourceLine,requestId:"v51_a_gift_fix",rolls:[0],lostRoll:0,rerouteTown:2};
+    const trip=start(db,request);
+    assert.equal(trip.accident,undefined);
+    assert.equal(start(db,request).replayed,true);
+    assert.deepEqual(items(),original);assert.deepEqual(usage(),used);
+    const done=arrive(db,{tripId:trip.id,now:NOW+before.seconds*1000});
+    assert.equal(done.accident,true);assert.equal(done.lost,true);assert.equal(done.rerouted,true);
+    assert.equal(done.toTownId,2);assert.equal(done.durabilityAfter,null);
+    assert.equal(roadOverview(db,1,rules,NOW+before.seconds*1000).choices.find(x=>x.sourceLine===gift.sourceLine).remaining,before.remaining);
+    assert.equal(arrive(db,{tripId:trip.id,now:NOW+before.seconds*1000}).replayed,true);
+    assert.deepEqual(items(),original);assert.deepEqual(usage(),used);
+  }finally{db.close();}
+});
+
+test("A13.37 同名ポルシェ：真百貨禮品與真券獎車的明確選列、事故及原請求重送",()=>{
+  // Web explicit vehicle selection is an existing adaptation, not the original
+  // maker.cgi first positive non-gift matching-name scan. Keep both facts visible.
+  assert.match(maker,/\$syo_syubetu\s+ne\s+"ギフト"\s+&&\s+\$syo_taikyuu\s*>\s*0\s+&&\s+\$in\{'ziko_idousyudan'\}\s+eq\s+"\$syo_hinmoku"\s+&&\s+\$ziko_sya_flg\s*==\s*0/);
+  const db=setupCouponRoad();
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 0");
+    initRetailTables(db);
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ポルシェ");
+    const coupon=redeemEventCoupon(db,1,couponCatalog,{
+      sourceIndex:8,originalName:"ポルシェ",requestId:"a1337_coupon_porsche",now:NOW
+    });
+    assert.equal(gift.replayed,false);assert.equal(coupon.replayed,false);
+    assert.notEqual(gift.sourceLine,coupon.sourceLine);
+    assert.equal(db.prepare("SELECT quantity FROM character_coupons WHERE user_id=1").get().quantity,100);
+    const choices=()=>roadOverview(db,1,rules,NOW).choices.filter(x=>x.name==="ポルシェ");
+    const find=line=>choices().find(x=>x.sourceLine===line);
+    const giftBefore=find(gift.sourceLine),couponBefore=find(coupon.sourceLine);
+    assert.equal(choices().length,2);
+    assert.equal(giftBefore.category,"ギフト");assert.equal(giftBefore.origin,"retail");
+    assert.equal(couponBefore.category,"クーポン交換品:25");assert.equal(couponBefore.origin,"coupon");
+    assert.equal(giftBefore.seconds,3);assert.equal(couponBefore.seconds,3);
+    assert.ok(giftBefore.remaining>0&&couponBefore.remaining>1);
+    assert.equal(roadOverview(db,2,rules,NOW).choices.length,0);
+    const usage=()=>db.prepare("SELECT source_line,remaining FROM legacy_item_usage WHERE user_id=1 ORDER BY source_line").all();
+    const beforeUsage=usage(),draws=[];
+    const rng=(kind,value)=>n=>{draws.push([kind,n]);return value;};
+    const args={toTownId:1,vehicleSourceLine:gift.sourceLine,requestId:"a1337_same_name_gift",now:NOW,
+      randomIndex:rng("accident",0),lostRandomIndex:rng("lost",4),rerouteRandomIndex:rng("reroute",2)};
+    const first=beginRoadTrip(db,1,rules,args);
+    assert.deepEqual(draws,[["lost",5],["accident",10]]);
+    assert.equal(first.vehicleSourceLine,gift.sourceLine);assert.equal(first.accident,undefined);
+    assert.throws(()=>beginRoadTrip(db,1,rules,{...args,vehicleSourceLine:coupon.sourceLine}),/不可更換/);
+    assert.equal(beginRoadTrip(db,1,rules,args).replayed,true);
+    assert.deepEqual(draws,[["lost",5],["accident",10]],"拒絕及重送不消耗 RNG");
+    const done=arrive(db,{tripId:first.id,now:NOW+3000});
+    assert.equal(done.accident,true);assert.equal(done.durabilityAfter,null);
+    assert.equal(done.vehicleSourceLine,gift.sourceLine);
+    assert.deepEqual(usage(),beforeUsage);
+    assert.equal(find(gift.sourceLine).remaining,giftBefore.remaining);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining);
+    const secondArgs={...args,toTownId:2,vehicleSourceLine:coupon.sourceLine,
+      requestId:"a1337_same_name_coupon",now:NOW+4000};
+    const second=beginRoadTrip(db,1,rules,secondArgs);
+    assert.equal(second.vehicleSourceLine,coupon.sourceLine);
+    assert.equal(beginRoadTrip(db,1,rules,secondArgs).replayed,true);
+    assert.deepEqual(draws,[["lost",5],["accident",10],["lost",5],["accident",10]]);
+    const secondDone=arrive(db,{tripId:second.id,now:NOW+7000});
+    assert.equal(secondDone.accident,true);
+    assert.equal(secondDone.durabilityAfter,couponBefore.remaining-1);
+    assert.equal(find(gift.sourceLine).remaining,giftBefore.remaining);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining-1);
+    assert.equal(arrive(db,{tripId:second.id,now:NOW+7000}).replayed,true);
+    assert.equal(find(coupon.sourceLine).remaining,couponBefore.remaining-1);
+    assert.equal(trips(db),2);
+  }finally{db.close();}
+});
+
+test("A13.39 原版 Perl 公路 RNG 可達控制流程：徒步、巴士、車輛及迷路訊息直接 exit",()=>{
+  const segment=(s,first,last,start=0)=>{
+    const a=s.indexOf(first,start),b=s.indexOf(last,a+first.length);
+    assert.ok(a>=start&&b>a,first);return s.slice(a,b);
+  };
+  const lost=segment(lib,"if ($in{'maemati'} != 3){","while(($syudan_name,$sokudo) = each %idou_syudan)");
+  const travel=segment(lib,"#+++++++++バスで移動++++++++++","$idou_time = time + $matiidou_time2;");
+  const message=segment(lib,"sub message {","sub message_only {");
+  assert.match(message,/\bexit\s*;/);
+  const gate=segment(maker,"if ($in{'ziko_flag'} eq \"on\" && $in{'ziko_idousyudan'} ne \"徒歩\"){","\n");
+  const tail=segment(maker,"if ($in{'maigo'} eq 'yes'){","&event_happen;",maker.indexOf(gate));
+  // Execute frozen Perl RNG branches and actual message() exit. Only substitute
+  // the selected vehicle (existing Web adaptation), inventory/file and header I/O.
+  const perl=[
+    'BEGIN { *CORE::GLOBAL::rand=sub { my ($n)=@_; push @bounds,0+$n; my $r=shift @rolls; die "bad roll $n" unless defined($r)&&$r>=0&&$r<$n; return $r; }; }',
+    'my ($origin,$roller,$vehicle,$bus,$target)=splice @ARGV,0,5; @rolls=@ARGV;',
+    '$in{"maemati"}=$origin; $in{"command"}=$bus?"mati_idou2":"mati_idou"; $in{"town_no"}=$target; $ziko_idousyudan=$vehicle; $ziko_kakuritu=10;',
+    'sub motimono_kensa_ev { $kensa_flag=$roller; } sub temp_routin {} sub log_kousin {} sub unlock {} sub header {} sub error { die $_[0]; }',
+    'END { print "\nROAD_ORACLE:",join(",",@bounds),"|",($in{"maigo"} eq "yes"?1:0),"|",($in{"ziko_flag"} eq "on" && $in{"ziko_idousyudan"} ne "徒歩"?1:0),"|",$in{"town_no"},"|",scalar(@rolls),"\n"; }',
+    message,lost,travel,
+    '$in{"maigo"}=$maigo; $in{"ziko_flag"}=$ziko_flag; $in{"ziko_idousyudan"}=$ziko_idousyudan;',
+    gate,tail
+  ].join("\n");
+  const cases=[
+    {name:"徒步迷路、事故旗標忽略",origin:0,rolls:[0,14,14,14,14,14,0,3],bounds:[5,15,15,15,15,15,10,4],lost:true,accident:false,town:1},
+    {name:"徒步無迷路",origin:0,rolls:[4,14,14,14,14,14,0],bounds:[5,15,15,15,15,15,10],lost:false,accident:false,town:1},
+    {name:"巴士迷路／事故均覆蓋",origin:0,bus:true,rolls:[0,0],bounds:[5,10],lost:false,accident:false,town:1},
+    {name:"巴士持有輪滑車",origin:0,bus:true,roller:true,rolls:[0],bounds:[10],lost:false,accident:false,town:1},
+    {name:"巴士四號城",origin:3,bus:true,rolls:[0],bounds:[10],lost:false,accident:false,town:1},
+    {name:"汽車單純迷路",origin:0,vehicle:"フェラーリ",rolls:[0,9,3],bounds:[5,10,4],lost:true,accident:false,town:1},
+    {name:"汽車事故兼迷路、訊息 exit",origin:0,vehicle:"フェラーリ",rolls:[0,0,2],bounds:[5,10,4],lost:true,accident:true,town:2},
+    {name:"汽車單純事故",origin:0,vehicle:"フェラーリ",rolls:[4,0],bounds:[5,10],lost:false,accident:true,town:1},
+    {name:"自行車五項鍛鍊",origin:0,vehicle:"自転車",rolls:[4,2,3,4,3,4,0],bounds:[5,15,15,15,15,15,10],lost:false,accident:true,town:1}
+  ];
+  for(const [i,c] of cases.entries()){
+    const output=execFileSync("perl",["-e",perl,String(c.origin),c.roller?"1":"0",c.vehicle??"徒歩",c.bus?"1":"0","1",...c.rolls.map(String)],{encoding:"utf8"});
+    const match=output.match(/ROAD_ORACLE:([0-9,]+)\|([01])\|([01])\|(\d+)\|(\d+)/);
+    assert.ok(match,c.name);
+    assert.deepEqual(match[1].split(",").map(Number),c.bounds,c.name);
+    assert.deepEqual(match.slice(2).map(Number),[Number(c.lost),Number(c.accident),c.town,0],c.name);
+    const db=setup();
+    try{
+      db.prepare("UPDATE characters SET town_id=? WHERE user_id=1").run(c.origin);
+      if(c.roller)giveVehicle(db,"ローラースルーゴーゴー",{sourceLine:3000002});
+      const line=c.vehicle?giveVehicle(db,c.vehicle):null;
+      const queue=[...c.rolls],draws=[];
+      const roll=n=>{draws.push(n);assert.ok(queue.length,c.name+" unexpected RNG");return queue.shift();};
+      const args={toTownId:1,byBus:Boolean(c.bus),vehicleSourceLine:line,requestId:"a1339_rng_case_"+i,now:NOW,
+        randomIndex:roll,lostRandomIndex:roll,rerouteRandomIndex:roll};
+      const trip=beginRoadTrip(db,1,rules,args);
+      assert.deepEqual(draws,c.bounds,c.name);assert.deepEqual(queue,[]);
+      assert.equal(trip.accident,undefined);assert.equal(trip.lost,undefined);
+      assert.equal(beginRoadTrip(db,1,rules,args).replayed,true);
+      const done=arrive(db,{tripId:trip.id,now:trip.arrivalAt});
+      assert.equal(done.accident,c.accident);assert.equal(done.lost,c.lost);
+      assert.equal(done.rerouted,c.accident&&c.lost);assert.equal(done.toTownId,c.town);
+      assert.equal(arrive(db,{tripId:trip.id,now:trip.arrivalAt}).replayed,true);
+      assert.deepEqual(draws,c.bounds,"原請求與抵達重送不重抽");
+      if(c.bus){assert.deepEqual(done.exercise,{});assert.equal(done.farePaid,500);}
+      if(!c.vehicle)assert.equal(done.durabilityAfter,null);
+    }finally{db.close();}
+  }
+});
+
+test("A13.43 原版 Perl 同名事故掃描：略過未寄禮品與零耐久，第一個同名非禮品扣1（Web 明確選列差異保留）",()=>{
+  const segment=(s,first,last,start=0)=>{
+    const a=s.indexOf(first,start),b=s.indexOf(last,a+first.length);
+    assert.ok(a>=start&&b>a,first);return s.slice(a,b);
+  };
+  const helpers=segment(lib,"sub syouhin_sprit{","#---------------ジムファイル分割");
+  const accidentAt=maker.indexOf("if ($in{'ziko_flag'} eq \"on\" && $in{'ziko_idousyudan'} ne \"徒歩\"){");
+  assert.ok(accidentAt>=0);
+  const scan=segment(maker,"$ziko_sya_flg=0;","#+++++++++自分の所有物ファイルを更新",accidentAt);
+  // Execute actual original split/serialize and accident loop. Only the input
+  // array and stdout replace file IO; no rewritten decrement or selection rule.
+  const perl=[helpers,
+    '$in{"ziko_idousyudan"}="ポルシェ"; @mycar_hairetu=map { "$_\\n" } @ARGV;',
+    scan,
+    'print join("",@new_mycar_hairetu);'
+  ].join("\n");
+  const db=setupCouponRoad();
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 0");
+    initRetailTables(db);
+    db.prepare("UPDATE characters SET money=1000000000 WHERE user_id=1").run();
+    const gift=buyRetailVehicle(db,"ポルシェ");
+    const coupon=redeemEventCoupon(db,1,couponCatalog,{sourceIndex:8,originalName:"ポルシェ",requestId:"a1343_coupon",now:NOW});
+    const raw=line=>JSON.parse(db.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(line).raw_fields_json);
+    const g=raw(gift.sourceLine),c=raw(coupon.sourceLine);
+    assert.equal(g[0],"ギフト");assert.equal(c[0],"クーポン交換品:25");
+    assert.equal(g[1],c[1]);assert.ok(Number(c[21])>1);
+    const changed=(row,index,value)=>{const out=[...row];out[index]=value;return out;};
+    const zero=changed(c,21,"0"),other=changed(c,1,"ジャガー");
+    const second=changed(c,21,String(Number(c[21])+1));
+    const received=changed(g,0,"ギフト商品");
+    const cases=[
+      {rows:[g,c],debit:1},
+      {rows:[c,g],debit:0},
+      {rows:[g,zero,other,c,second],debit:3},
+      {rows:[second,c],debit:0},
+      {rows:[g,zero,other],debit:-1},
+      {rows:[received,c],debit:0}
+    ];
+    for(const [i,{rows,debit}] of cases.entries()){
+      const result=execFileSync("perl",["-e",perl,...rows.map(f=>f.join("<>")+"<>")],{encoding:"utf8"}).trimEnd().split(/\r?\n/).map(s=>s.split("<>").slice(0,33));
+      assert.equal(result.length,rows.length);
+      const expected=rows.map((f,j)=>changed(f,21,String(Number(f[21])-(j===debit?1:0))));
+      // Original helpers escape comment angle brackets; this is their actual
+      // serialization behavior, not a mutation of the accident policy.
+      for(const f of expected)f[29]=f[29].replaceAll("<","&lt;").replaceAll(">","&gt;");
+      assert.deepEqual(result,expected,"source scan "+i);
+    }
+    const before=roadOverview(db,1,rules,NOW).choices.filter(x=>x.name==="ポルシェ");
+    const first=beginRoadTrip(db,1,rules,{toTownId:1,vehicleSourceLine:gift.sourceLine,requestId:"a1343_explicit_gift",now:NOW,randomIndex:()=>0,lostRandomIndex:()=>4});
+    const done=arrive(db,{tripId:first.id,now:first.arrivalAt});
+    assert.equal(done.accident,true);assert.equal(done.durabilityAfter,null);
+    assert.deepEqual(roadOverview(db,1,rules,first.arrivalAt).choices.filter(x=>x.name==="ポルシェ").map(x=>[x.sourceLine,x.remaining]),before.map(x=>[x.sourceLine,x.remaining]));
+    console.log("A1343_SAME_NAME_SOURCE",JSON.stringify({originalPerlCases:cases.length,originalFirstEligible:true,webExplicitSelection:true,sourceDifference:true,runtimeChanged:false}));
   }finally{db.close();}
 });
 

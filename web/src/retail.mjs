@@ -7,6 +7,7 @@ import { recordBankEntry } from "./banking.mjs";
 import { initInventoryTables,insuranceCoverage,DAY_MS } from "./inventory.mjs";
 import { VENDING_SHOP,VENDING_SYMBOL,ensureVendingRotation } from "./vending.mjs";
 import { supportsLegacyItemUse } from "./legacy-item-use.mjs";
+import {activeCouponGiftSlots} from "./inventory-life.mjs";
 
 export const RETAIL_SHOPS=Object.freeze({depart1:"デパ",depart2:"デパ2"});
 export const RETAIL_DAILY_LIMIT=110;
@@ -125,7 +126,7 @@ export function retailItemDetails(item){
     item.effect==="無"&&item.durabilityUnit==="日";
   const payment=item.effect==="クレジット"&&item.durabilityUnit==="日";
   const gift=adjusted[0]==="ギフト";
-  const useSupported=supportsLegacyItemUse(adjusted);
+  const useSupported=supportsLegacyItemUse(adjusted,{originalId:item.originalId,resaleSourcePrice:item.resaleSourcePrice});
   return {
     effects:bonuses,effectCode:item.effect,comment:f[29]||"",
     randomizedEffects:item.category==="薬"&&item.name==="ランダム品"&&useSupported,
@@ -275,7 +276,7 @@ export function buyRetailItem(db,userId,catalog,{
       }
     }
     if(gift){
-      if(active.filter(x=>x.category==="ギフト").length>=RETAIL_GIFT_LIMIT)
+      if(active.filter(x=>x.category==="ギフト").length+activeCouponGiftSlots(db,userId)>=RETAIL_GIFT_LIMIT)
         throw new Error("購入禮品已達 10 格限制");
     }else if(!existing&&active.filter(x=>x.category!=="ギフト"&&x.category!=="ギフト商品").length>=RETAIL_SLOT_LIMIT){
       throw new Error("一般持有物已達 25 格限制");

@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light">
   <title>TOWN 人生遊戲｜繁體中文 Web 雛形</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/modules/horse-race.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
@@ -139,6 +140,14 @@
       </div>
       <button id="onsen-leave" type="button">離開浴池</button>
     </section>
+    <section id="horse-race-active-screen" class="card horse-race-active" aria-labelledby="horse-race-active-title" hidden>
+      <div class="eyebrow">原版競馬 · 賽事進行中</div>
+      <h2 id="horse-race-active-title">賽馬場</h2>
+      <p id="horse-race-active-status" role="status"></p>
+      <div id="horse-race-tracks"></div>
+      <p id="horse-race-active-error" class="small" role="alert"></p>
+      <button id="horse-race-retry" type="button" hidden>重新連線並繼續</button>
+    </section>
     <div id="game" class="layout game-shell" hidden>
       <div id="compact-status" class="compact-status" hidden aria-label="固定角色能量資訊">
         <strong id="compact-character-name" class="compact-name"></strong>
@@ -176,7 +185,7 @@
           <section id="road-travel-panel" class="road-travel-panel" aria-label="原版徒步、巴士、寶箱及百貨載具公路旅行">
             <details class="explain">
               <summary>公路移動：原版步行、500元巴士、腳踏車、寶箱與百貨載具</summary>
-              <p class="small">第62階段依 town_ini.cgi／town_lib.pl／town_maker.cgi：原版徒步移動10秒，20種載具各有獨立秒數（例如腳踏車15秒、保時捷3秒、法拉利2秒、米格25零秒）。原版寶箱真正取得的載具、經正式事件券兌換且擁有本人兌換流水的五款25點券獎車（保時捷、法拉利、捷豹、凱迪拉克、Lotus Europa），及第66階段重新核對的18種原版百貨「交通工具／禮品」（含第65階段先開放的5種普通載具、6種標有「專賣店限定商品」的車與7種禮品類別車），在本人實際從兩間百貨購入、耐久尚在且購買流水與33欄原始資料相符時，才會出現在選單。原版「專賣店限定商品」備註針對「超市」進貨限制，不能誤當成百貨禁止上架；原版也明示公路交通不要求物品分類必為「交通工具」。載具每次旅行原版有1/10事故機率，事故扣該載具1點耐久；徒步與腳踏車可能鍛鍊體力、健康、速度、臂力及腿力。Web會真實儲存「出發→到期→抵達」兩階段，必須到達時間才能完成，不能同時搭電車。原版無序雜湊會任意挑第一輛車，Web改為使用者明確選車；事故在出發時原子扣耐久以免途中移轉物品漏扣。第63階段已依原版補上迷路與事故後改道：從編號3的和歌山島出發不會迷路，其他城出發若持有「三輪滑板車」必定迷路，否則有1/5機率迷路。只有「迷路且發生交通事故」才從四城重新抽選實際抵達城市；單純迷路時，原版雖額外抽一次亂數，卻沒有覆寫目的地，因此仍照原定城市抵達。Web在到站之前不提前公布迷路與事故結果，抵達後一併顯示原定／實際目的地；舊版持久旅程不重新抽號。第64階段新增原版 mati_idou2 巴士：從現金扣500元、5秒抵達、取消迷路且不會發生事故，也不增加徒步／腳踏車的能力。Web為避免負現金，額外限制現金不足500元不可上車；巴士與其他公路行程共用防重送、跨重啟抵達與電車互斥。第66階段僅擴充原版百貨真正購入的載具；現在另外核對五款本人事件券實際兌換所得載具。禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證，不能僅憑同名或「禮品」欄位冒用。</p>
+              <p class="small">第62階段依 town_ini.cgi／town_lib.pl／town_maker.cgi：原版徒步移動10秒，20種載具各有獨立秒數（例如腳踏車15秒、保時捷3秒、法拉利2秒、米格25零秒）。原版寶箱真正取得的載具、經正式事件券兌換且擁有本人兌換流水的五款25點券獎車（保時捷、法拉利、捷豹、凱迪拉克、Lotus Europa），及第66階段重新核對的18種原版百貨「交通工具／禮品」（含第65階段先開放的5種普通載具、6種標有「專賣店限定商品」的車與7種禮品類別車），在本人實際從兩間百貨購入、耐久尚在且購買流水與33欄原始資料相符時，才會出現在選單。原版「專賣店限定商品」備註針對「超市」進貨限制，不能誤當成百貨禁止上架；原版也明示公路交通不要求物品分類必為「交通工具」。載具每次旅行原版有1/10事故機率，一般載具事故扣該載具1點耐久，原版禮品類載具不扣事故耐久；徒步與腳踏車可能鍛鍊體力、健康、速度、臂力及腿力。Web會真實儲存「出發→到期→抵達」兩階段，必須到達時間才能完成，不能同時搭電車。原版無序雜湊會任意挑第一輛車，Web改為使用者明確選車；應扣耐久的事故在出發時原子扣耐久以免途中移轉物品漏扣。第63階段已依原版補上迷路與事故後改道：從編號3的和歌山島出發不會迷路，其他城出發若持有「三輪滑板車」必定迷路，否則有1/5機率迷路。只有「迷路且發生交通事故」才從四城重新抽選實際抵達城市；單純迷路時，原版雖額外抽一次亂數，卻沒有覆寫目的地，因此仍照原定城市抵達。Web在到站之前不提前公布迷路與事故結果，抵達後一併顯示原定／實際目的地；舊版持久旅程不重新抽號。第64階段新增原版 mati_idou2 巴士：從現金扣500元、5秒抵達、取消迷路且不會發生事故，也不增加徒步／腳踏車的能力。Web為避免負現金，額外限制現金不足500元不可上車；巴士與其他公路行程共用防重送、跨重啟抵達與電車互斥。第66階段僅擴充原版百貨真正購入的載具；現在另外核對五款本人事件券實際兌換所得載具。禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證，不能僅憑同名或「禮品」欄位冒用。</p>
             </details>
             <div class="filters retail-filters">
               <label for="road-travel-to">公路目的地<select id="road-travel-to"></select></label>
@@ -238,6 +247,7 @@
             <button type="button" data-facility="inventory-panel"><img src="/legacy-assets/button/item.png" alt="">物品</button>
             <button type="button" data-facility="bank-panel"><img src="/legacy-assets/bank.gif" alt="">銀行</button>
             <button type="button" data-facility="mail-panel">✉ 郵件</button>
+            <button type="button" id="home-family" data-facility="family-panel" hidden>媒合與家庭</button>
             <button type="button" data-facility="hospital-panel"><img src="/legacy-assets/hospital.gif" alt="">醫院</button>
             <button type="button" data-facility="dining-panel"><img src="/legacy-assets/syokudou.gif" alt="">食堂</button>
             <button type="button" data-facility="housing-panel"><img src="/legacy-assets/house/house_1.gif" alt="">住宅</button>
@@ -336,6 +346,11 @@
             <p id="inventory-summary" class="small"></p>
             <p id="inventory-insurance-inline" class="small" hidden></p>
             <div id="legacy-inventory-list" class="inventory-catalog"></div>
+            <section id="physical-coupon-sale" hidden>
+              <h4>已收實體優惠券出售</h4>
+              <p class="small">原版背包直接出售須於取得後滿 60 秒，出售整列剩餘耐久，收入 0 元，不轉換成有效券帳，也不進入回收商店。</p>
+              <div id="physical-coupon-sale-list"></div>
+            </section>
             <details class="inventory-secondary" id="inventory-insurance-management">
               <summary>健康保險與續保</summary>
               <p id="insurance-status" class="small"></p>
@@ -422,9 +437,10 @@
             <dl id="house-quote" class="stats"></dl>
             <button id="house-submit" type="submit" disabled>確認建造房屋</button>
           </form>
+          <div id="enterprise-build-panel" class="housing-form" hidden></div>
           <h3>我擁有的房屋</h3>
           <div id="owned-houses" class="owned-houses"></div>
-          <p class="small">出售房屋時，依原版只退還該城鎮的土地地價，不退外觀與室內費用。出售後原空地會復原，可以再購買其他地點。目前住宅內可設商店，向問屋進貨並由其他玩家實際購買；配偶代理、分店與公司仍待移植。</p>
+          <p class="small">出售房屋時，依原版只退還該城鎮的土地地價，不退外觀與室內費用。出售後原空地會復原，可以再購買其他地點。目前住宅內可設商店，向問屋進貨並由其他玩家實際購買；配偶代理及販賣店特殊物品仍待移植；企業製造需要已設定的本人一般住宅商店。</p>
           <details class="history-details">
           <summary>查看住宅交易及改裝紀錄</summary>
           <h3>住宅交易紀錄</h3>
@@ -432,6 +448,10 @@
           <h3>房屋改裝紀錄</h3>
           <div id="house-remodel-events" class="house-events"></div>
         </details>
+        </section>
+        <section class="card" id="enterprise-visit-panel" hidden>
+          <div class="heading"><h2 id="enterprise-visit-title">企業</h2><button type="button" class="secondary" id="enterprise-visit-close">離開企業</button></div>
+          <div id="enterprise-visit-body"></div>
         </section>
         <section class="card" id="room-panel" hidden>
           <div class="heading">
@@ -575,11 +595,19 @@
         <section class="card" id="gift-panel">
           <div class="heading"><div><div class="eyebrow">原版獨立建築</div><h2>禮品店</h2></div><span class="muted">將持有物轉換成禮品</span></div>
           <details class="explain"><summary>轉換與寄送規則</summary>
-            <p class="small">原版 gifutoya.cgi：只能在有「禮品店」的城鎮轉換；每次收取現金 50,000 元。可把本人 Web 持有物的全部剩餘耐久轉成「禮品」，或切出指定的回數／日數。未寄送禮品最多持有 10 格。轉送可指定另一名角色和正整數份數；對方收到的是「已收禮品」，最多持有 10 格。只處理新 Web 玩家自己取得的物品；優惠券已另設真實兌換所。Web 寄禮會同步寫入雙方各自的站內信；可於「郵件」分頁閱讀、刪除，也能不附禮物寄送純文字信件。所有收／寄、純文字與寄禮信每人合計最多 50 封。K 點數附件及優惠券送禮特例尚未移植（原版舊玩家信件不需匯入），不能透過此頁轉送優惠券。</p>
+            <p class="small">原版 gifutoya.cgi：只能在有「禮品店」的城鎮轉換；每次收取現金 50,000 元。可把本人 Web 持有物的全部剩餘耐久轉成「禮品」，或切出指定的回數／日數。未寄送禮品最多持有 10 格。轉送可指定另一名角色和正整數份數；對方收到的是「已收禮品」，最多持有 10 格。只處理新 Web 玩家自己取得的物品；優惠券已另設真實兌換所。Web 寄禮會同步寫入雙方各自的站內信；可於「郵件」分頁閱讀、刪除，也能不附禮物寄送純文字信件。所有收／寄、純文字與寄禮信每人合計最多 50 封。一般寄券可指定正整數份數，收件者已有有效券列則合併，否則收到實體券；實體券須付費轉換才能兌換。K 點數附件尚未移植（原版舊玩家信件不需匯入）。</p>
           </details>
           <p id="gift-status" class="small"></p>
           <h3>可轉換與可寄送物品</h3>
           <div id="gift-sources" class="training-grid"></div>
+          <form id="gift-coupon-send" class="training-tile" hidden>
+            <h3>寄送優惠券</h3>
+            <p id="gift-coupon-status" class="small" role="status"></p>
+            <label>收件人角色名稱 <input name="recipientName" maxlength="40" required></label>
+            <label>寄送份數 <input name="quantity" type="number" min="1" step="1" value="1" required></label>
+            <label>隨禮附上的站內信內容（必填）<textarea name="message" maxlength="1000" rows="2" required>送給你的禮物</textarea></label>
+            <button type="submit" id="gift-coupon-submit">寄送優惠券</button>
+          </form>
           <h3>近期禮品操作紀錄</h3>
           <div id="gift-events"></div>
           <p class="small">寄禮信件已統一收進「郵件」分頁；在此仍可寄送附禮訊息。</p>
@@ -829,6 +857,21 @@
           <h3>本人最近20次寶箱紀錄</h3>
           <div id="arcade-treasure-history"></div>
         </section>
+        <section class="card" id="horse-race-panel">
+          <div class="heading"><div><div class="eyebrow">原版獨立設施 · basic.cgi::keiba</div><h2><img class="facility-icon" src="/legacy-assets/keiba.gif" alt="">賽馬場</h2></div></div>
+          <p class="small">每張馬券 500 元，每場最多 200 張、最多投注兩匹馬。開始後每 3 秒自動推進一回合。</p>
+          <p id="horse-race-status" role="status"></p>
+          <button id="horse-race-quote" type="button">查看出賽名單</button>
+          <form id="horse-race-bets" hidden>
+            <div id="horse-race-card"></div>
+            <p id="horse-race-cost" class="small" role="status"></p>
+            <button id="horse-race-start" type="submit">確認購票並開始賽事</button>
+          </form>
+          <p id="horse-race-error" class="small" role="alert"></p>
+          <p id="horse-race-result" role="status"></p>
+          <h3>競馬排名｜前十名</h3>
+          <div id="horse-race-ranking"></div>
+        </section>
       </div>
       <div id="facility-pane-training" class="facility-pane" role="tabpanel" aria-labelledby="facility-tab-training" tabindex="0" hidden>
         <section class="card" id="school-panel">
@@ -1017,7 +1060,7 @@
           <div class="eyebrow">日常生活</div>
           <h3>最近的隨機事件</h3>
           <details class="explain"><summary>玩法與限制說明</summary><p class="small">沿用原版三分之一機率抽選，再從 44 種事件中挑選，目前已實作 37 種。Web 版每天最多抽選一次。</p></details>
-          <p class="small" id="event-coupon-count">Web 事件所得優惠券：0 點</p>
+          <p class="small" id="event-coupon-count">Web 可兌換優惠券：0 點</p>
           <section class="coupon-shop" aria-label="優惠券兌換所">
             <h3>優惠券兌換所 · 事件券換獎品</h3>
             <p id="coupon-shop-status" class="small">依原版獎品目錄與券點數顯示；必須先前往有「優惠券兌換所」的城鎮。</p>
@@ -1079,7 +1122,7 @@
         <section class="card" id="mail-panel">
           <div class="heading"><div><div class="eyebrow">原版首頁社交系統</div><h2>私人站內信</h2></div><span class="muted">收件與寄件合計最多 50 封</span></div>
           <details class="explain"><summary>郵件規則與目前限制</summary>
-            <p class="small">依原版 command.pl::mail_do，輸入其他角色名稱與非空訊息就能寄出，收件人和寄件人各自保有紀錄。純文字信與禮品附信共用同一個信箱與 50 封上限；最新信件排前，超過上限的最舊訊息自動清理。只能刪除自己的信件，不能刪除對方的副本。Web 支援繁體中文及其他 Unicode 文字，原版 Shift-JIS 限制未照搬。原版 mail.cgi 歷史郵件、朋友地址簿、K 點數附件及完整原版讀信狀態尚未移植。</p>
+            <p class="small">依原版 command.pl::mail_do，輸入其他角色名稱與非空訊息就能寄出，收件人和寄件人各自保有紀錄。純文字信與禮品附信共用同一個信箱與 50 封上限；最新信件排前，超過上限的最舊訊息自動清理。只能刪除自己的信件，不能刪除對方的副本。Web 支援繁體中文及其他 Unicode 文字，原版 Shift-JIS 限制未照搬。原版 mail.cgi 歷史郵件、朋友地址簿及完整原版讀信狀態尚未移植。一般站內信可同封寄送本人可寄送禮品或有效優惠券與 K 點。</p>
           </details>
           <form id="mail-compose">
             <label for="mail-recipient">收件角色名稱
@@ -1088,11 +1131,34 @@
             <label for="mail-message">信件內容
               <textarea id="mail-message" name="message" rows="4" maxlength="1000" required placeholder="寫給其他角色的訊息（最多 1,000 字）"></textarea>
             </label>
-            <button type="submit">寄出私人站內信</button>
+            <label for="mail-gift">禮品附件（選填）
+              <select id="mail-gift" name="giftAttachment"><option value="">無</option></select>
+            </label>
+            <label for="mail-gift-quantity">禮品寄送份數
+              <input id="mail-gift-quantity" name="giftQuantity" type="number" min="1" max="1000000" step="1" value="1" disabled>
+            </label>
+            <label for="mail-kpoint">K 點附件（0 為不寄送）
+              <input id="mail-kpoint" name="kpointAmount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="16" value="0" required>
+            </label>
+            <p id="mail-attachment-status" class="small" role="status"></p>
+            <button id="mail-submit" type="submit">寄出私人站內信</button>
           </form>
           <p id="mail-status" class="small" role="status"></p>
           <h3>我的郵件（收／寄共同保留 50 封）</h3>
           <div id="mail-messages"></div>
+        </section>
+        <section class="card" id="family-panel" hidden>
+          <h2>媒合與家庭</h2><p id="family-status" role="status"></p>
+          <button type="button" id="family-refresh">讀取／更新</button>
+          <button type="button" id="family-retry" hidden>重送未確認操作</button>
+          <div id="family-content"></div>
+        </section>
+        <section class="card" id="town-news-panel">
+          <h2>市公所｜城鎮新聞</h2>
+          <p class="small">最近 100 則新聞；目前已接原版家庭事件，其他市公所功能尚未移植。</p>
+          <button type="button" id="town-news-refresh">更新新聞</button>
+          <p id="town-news-status" role="status">請更新城鎮新聞。</p>
+          <div id="town-news-list"></div>
         </section>
       </div>
       </section>

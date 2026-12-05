@@ -5,9 +5,13 @@ import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {parseLegacyRetailCatalog} from "../src/retail.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {initCharacterEvents,getCouponBalance} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
+import {initPrivateMailTables,listMailbox} from "../src/private-mail.mjs";
+import {initBankTables,settleBankInterest,bankTaxOverview} from "../src/banking.mjs";
 import {
   initGiftTables,GIFT_CONVERSION_FEE,GIFT_SHOP_SYMBOL,
-  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT
+  convertToGift,sendGift,listGiftSources,listGiftEvents,listGiftMail,GIFT_MAIL_LIMIT,parseFamilyCouponTemplate,sendFamilyGiftInTransaction,listPhysicalCouponSaleOptions,sellReceivedCoupon
 } from "../src/gift-shop.mjs";
 
 const original=decodeLegacyText(readFileSync(new URL("../../gifutoya.cgi",import.meta.url)));
@@ -455,4 +459,265 @@ test("P0：第46階段既有信箱表完整帶資料遷移，保存 ID／時間�
     assert.equal(listGiftMail(db,2)[0].message,"原版已寫入的收件文字");
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
+});
+
+test("SC-02 received coupon: source-derived physical item, paid conversion, capacity, rollback and replay",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.prepare("INSERT INTO character_coupons VALUES(?,?)").run(1,3);
+  const send=(inviteId)=>{
+   db.exec("BEGIN IMMEDIATE");
+   try{const event=sendFamilyGiftInTransaction(db,1,{sourceLine:null,recipientId:2,message:"券",kind:"lover",inviteId,now,giftCoupon:true,couponTemplate});db.exec("COMMIT");return event;}
+   catch(e){db.exec("ROLLBACK");throw e;}
+  };
+  send(1);send(2);
+  const rows=listGiftSources(db,2,now,couponTemplate);
+  assert.equal(rows.length,2);assert.ok(rows.every(x=>x.canConvert&&!x.canSend));
+  const args={sourceLine:rows[0].sourceLine,quantity:0,...opt("coupon_conversion"),couponTemplate};
+  assert.equal(getCouponBalance(db,2),0);
+  assert.throws(()=>convertToGift(db,3,args),/本人/);
+  assert.throws(()=>convertToGift(db,2,{...args,hasBuilding:()=>false}),/沒有禮品店/);
+  assert.throws(()=>convertToGift(db,2,{...args,quantity:2}),/數量/);
+  db.exec("CREATE TRIGGER fail_coupon_convert BEFORE INSERT ON gift_events BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>convertToGift(db,2,args),/fault/);
+  assert.equal(getCouponBalance(db,2),0);assert.ok(owned(db,2,rows[0].sourceLine));
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  db.exec("DROP TRIGGER fail_coupon_convert");
+  const out=convertToGift(db,2,args);assert.equal(out.fee,50000);assert.equal(out.giftSourceLine,0);
+  assert.equal(convertToGift(db,2,args).replayed,true);
+  assert.equal(getCouponBalance(db,2),1);assert.equal(owned(db,2,rows[0].sourceLine),undefined);
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,1);
+  assert.equal(inventorySlotUsage(db,2,now).receivedGift.used,1);
+  for(let i=0;i<9;i++)seed(db,{userId:2,sourceLine:4000000+i,category:"ギフト",origin:"__web_gift__"});
+  const second={...args,sourceLine:rows[1].sourceLine,requestId:"coupon_convert_2"};
+  assert.throws(()=>convertToGift(db,2,second),/10 格/);
+  db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=2 AND source_line=4000000").run();
+  convertToGift(db,2,second);assert.equal(getCouponBalance(db,2),2);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,150000);
+  for(let i=0;i<10;i++)seed(db,{userId:2,sourceLine:5000000+i,category:"ギフト商品",origin:"__web_gift__"});
+  send(3);assert.equal(getCouponBalance(db,1),0);assert.equal(getCouponBalance(db,2),3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2 AND category='ギフト商品'").get().n,10);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("原版一般寄券依指定份數：無券列容量拒絕、零券列合併、部分轉換與信件原子回滾",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  assert.match(mail,/\$syo_taikyuu -= \$in\{'okurisuu'\}/);
+  assert.match(mail,/\$syo_taikyuu\+=\$in\{'okurisuu'\}/);
+  assert.match(original,/\$syo_taikyuu -= \$in\{'henkansu'\}/);
+  db.prepare("INSERT INTO character_coupons VALUES(1,8)").run();
+  const send={giftCoupon:true,quantity:3,recipientName:"收件人",message:"三張券",requestId:"mail_coupon_three",now,couponTemplate};
+  for(let i=0;i<10;i++)seed(db,{userId:2,sourceLine:5000000+i,category:"ギフト商品",origin:"__web_gift__"});
+  assert.throws(()=>sendGift(db,1,send),/10 格/);
+  assert.equal(getCouponBalance(db,1),8);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM gift_events").get().n,0);
+  assert.throws(()=>sendGift(db,1,{...send,sourceLine:1}),/來源/);
+  assert.throws(()=>sendGift(db,1,{...send,giftCoupon:false,sourceLine:0}),/安全整數/);
+  assert.throws(()=>sendGift(db,1,{...send,quantity:9}),/優惠券不足/);
+  db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=2 AND source_line=5000000").run();
+  db.exec("CREATE TRIGGER fail_general_coupon_mail BEFORE INSERT ON gift_mail_messages BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>sendGift(db,1,send),/fault/);
+  assert.equal(getCouponBalance(db,1),8);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,9);
+  db.exec("DROP TRIGGER fail_general_coupon_mail");
+  const out=sendGift(db,1,send);
+  assert.equal(getCouponBalance(db,1),5);assert.equal(getCouponBalance(db,2),0);
+  assert.equal(out.sourceLine,0);assert.ok(out.giftSourceLine>0);
+  assert.equal(owned(db,2,out.giftSourceLine).durability,3);
+  assert.equal(listGiftMail(db,2)[0].quantity,3);
+  assert.equal(listGiftMail(db,1)[0].quantity,3);
+  assert.equal(sendGift(db,1,send).replayed,true);
+  assert.throws(()=>sendGift(db,1,{...send,quantity:2}),/請求編號/);
+  assert.equal(getCouponBalance(db,1),5);
+  const convert={sourceLine:out.giftSourceLine,quantity:2,...opt("mail_coupon_partial"),couponTemplate};
+  assert.throws(()=>convertToGift(db,3,convert),/本人/);
+  const converted=convertToGift(db,2,convert);
+  assert.equal(converted.moved,2);assert.equal(getCouponBalance(db,2),2);
+  assert.equal(owned(db,2,out.giftSourceLine).durability,1);
+  assert.equal(convertToGift(db,2,convert).replayed,true);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,200000);
+  // A retained zero active row is still a row, even at the received gift limit.
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=2").run();
+  const merged=sendGift(db,1,{...send,quantity:5,requestId:"mail_coupon_merge"});
+  assert.equal(merged.giftSourceLine,0);assert.equal(getCouponBalance(db,2),5);
+  assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=1").get(),undefined);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=2").get().n,10);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+
+test("原版背包實體券直接出售：60秒、剩餘耐久、零元、本人券列清掃與原子回執",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const source=decodeLegacyText(readFileSync(new URL("../../basic.cgi",import.meta.url)));
+  assert.match(source,/\$uritobasi_kisei\s*=\s*60;/);
+  assert.match(source,/\$uritobasi_jyougen\s*=\s*100000000;/);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.exec("INSERT INTO character_coupons VALUES(1,5)");
+  const sent=sendGift(db,1,{giftCoupon:true,quantity:3,recipientName:"收件人",requestId:"physical_sale_send",now,couponTemplate});
+  const row=owned(db,2,sent.giftSourceLine);
+  db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(2,?,2,?)").run(row.source_line,now);
+  db.exec("INSERT INTO character_coupons VALUES(2,0),(3,0)");
+  const opts={sourceLine:row.source_line,itemId:row.id,requestId:"physical_sale_receipt",now:now+60000,couponTemplate};
+  assert.deepEqual(listPhysicalCouponSaleOptions(db,2,now+59999,couponTemplate),[{itemId:row.id,sourceLine:row.source_line,quantity:2,price:0,readyAt:now+60000,canSell:false}]);
+  assert.equal(listPhysicalCouponSaleOptions(db,2,now+60000,couponTemplate)[0].canSell,true);
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,now:now+59999}),/出售時間/);
+  assert.throws(()=>sellReceivedCoupon(db,3,opts),/本人/);
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,itemId:row.id+1}),/本人/);
+  db.exec("CREATE TRIGGER fail_physical_coupon_receipt BEFORE INSERT ON physical_coupon_sales BEGIN SELECT RAISE(ABORT,'fault');END;");
+  assert.throws(()=>sellReceivedCoupon(db,2,opts),/fault/);
+  assert.ok(owned(db,2,row.source_line));
+  assert.equal(db.prepare("SELECT remaining FROM legacy_item_usage WHERE user_id=2 AND source_line=?").get(row.source_line).remaining,2);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get());
+  db.exec("DROP TRIGGER fail_physical_coupon_receipt");
+  assert.deepEqual(sellReceivedCoupon(db,2,opts),{itemId:row.id,sourceLine:row.source_line,quantity:2,price:0,replayed:false});
+  assert.equal(owned(db,2,row.source_line),undefined);
+  assert.equal(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get(),undefined);
+  assert.equal(db.prepare("SELECT 1 FROM legacy_item_usage WHERE user_id=2 AND source_line=?").get(row.source_line),undefined);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=3").get());
+  assert.equal(getCouponBalance(db,1),2);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  db.exec("INSERT INTO character_coupons VALUES(2,0)");
+  assert.equal(sellReceivedCoupon(db,2,opts).replayed,true);
+  assert.ok(db.prepare("SELECT 1 FROM character_coupons WHERE user_id=2").get());
+  assert.throws(()=>sellReceivedCoupon(db,2,{...opts,itemId:row.id+1}),/請求編號/);
+  assert.equal(listGiftMail(db,2).length,1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("實體券出售：流水號再用不誤售新物品、舊回執重送及正券帳保留",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+  db.exec("INSERT INTO character_coupons VALUES(1,5)");
+  const send=(quantity,requestId,at)=>sendGift(db,1,{giftCoupon:true,quantity,recipientName:"收件人",requestId,now:at,couponTemplate});
+  const first=send(3,"physical_reuse_send_1",now);
+  const row=owned(db,2,first.giftSourceLine);
+  const old={sourceLine:row.source_line,itemId:row.id,requestId:"physical_reuse_sale_1",now:now+60000,couponTemplate};
+  assert.equal(sellReceivedCoupon(db,2,old).quantity,3);
+  assert.equal(owned(db,2,row.source_line),undefined);
+  const second=send(2,"physical_reuse_send_2",now+61000);
+  const next=owned(db,2,second.giftSourceLine);
+  assert.equal(next.source_line,row.source_line,"實際重用已刪除的物品流水號");
+  assert.notEqual(next.id,row.id,"正式 AUTOINCREMENT 身分不得重用");
+  assert.equal(next.durability,2);
+  // After receiving the physical row, a controlled positive active ledger coexists.
+  db.exec("INSERT INTO character_coupons VALUES(2,4),(3,7)");
+  const later=now+121000;
+  assert.throws(()=>sellReceivedCoupon(db,2,{...old,now:later,requestId:"physical_reuse_stale"}),/本人/);
+  assert.deepEqual(sellReceivedCoupon(db,2,{...old,now:later}),{itemId:row.id,sourceLine:row.source_line,quantity:3,price:0,replayed:true});
+  assert.throws(()=>sellReceivedCoupon(db,2,{...old,now:later,itemId:next.id}),/請求編號/);
+  assert.equal(owned(db,2,row.source_line).id,next.id);
+  assert.equal(getCouponBalance(db,2),4);
+  assert.equal(sellReceivedCoupon(db,2,{sourceLine:next.source_line,itemId:next.id,requestId:"physical_reuse_sale_2",now:later,couponTemplate}).quantity,2);
+  assert.equal(owned(db,2,next.source_line),undefined);
+  assert.equal(getCouponBalance(db,2),4);
+  assert.equal(getCouponBalance(db,3),7);
+  assert.equal(getCouponBalance(db,1),0);
+  assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,250000);
+  assert.equal(listGiftMail(db,2).length,2);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM physical_coupon_sales WHERE user_id=2").get().n,2);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{db.close();}
+});
+
+test("A13.35 原版同封一般禮品與 K 點：單一回執、兩側附件、資產與故障原子回滾",()=>{
+  const db=fixture();
+  try{
+    initPrivateMailTables(db);
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=CASE user_id WHEN 1 THEN 12 WHEN 2 THEN -4 ELSE 8 END");
+    seed(db,{category:"ギフト",durability:5});
+    const input={sourceLine:1000001,quantity:2,recipientName:"收件人",message:"兩種附件",requestId:"gift_kpoint_combo_01",now,kpointAmount:5};
+    const balances=()=>db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:13}),/不足/);
+    assert.equal(owned(db).durability,5);assert.deepEqual(balances(),[12,-4,8]);
+    assert.equal(db.prepare("SELECT count(*) n FROM gift_events").get().n,0);
+    db.exec("CREATE TRIGGER combo_reject_sent BEFORE INSERT ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'combo blocked'); END");
+    assert.throws(()=>sendGift(db,1,input),/combo blocked/);
+    assert.equal(owned(db).durability,5);assert.deepEqual(balances(),[12,-4,8]);
+    assert.deepEqual(listMailbox(db,2),[]);
+    db.exec("DROP TRIGGER combo_reject_sent");
+    const out=sendGift(db,1,input);
+    assert.equal(out.kpointAmount,5);assert.equal(out.replayed,false);
+    assert.equal(owned(db).durability,3);assert.equal(owned(db,2,out.giftSourceLine).durability,2);
+    assert.deepEqual(balances(),[7,1,8]);
+    for(const userId of [1,2]){
+      const [m]=listMailbox(db,userId);
+      assert.equal(m.type,"gift");assert.equal(m.kpointAmount,5);assert.equal(m.quantity,2);
+      assert.equal(m.giftName,"油取り紙");assert.equal(m.message,"兩種附件");
+    }
+    assert.equal(sendGift(db,1,input).replayed,true);
+    assert.equal(sendGift(db,1,input).kpointAmount,5);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:4}),/請求編號/);
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:0}),/請求編號/);
+    assert.deepEqual(balances(),[7,1,8]);assert.deepEqual(listMailbox(db,3),[]);
+    assert.equal(db.prepare("SELECT count(*) n FROM gift_events").get().n,1);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{db.close();}
+});
+test("A13.35 有效券帳＋K 點同封：點數不足不扣券；零列收件人與重送沿原權威",()=>{
+  const db=fixture();
+  try{
+    initPrivateMailTables(db);initCharacterEvents(db);
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=7 WHERE user_id=1");
+    db.exec("INSERT INTO character_coupons VALUES(1,4),(2,0)");
+    const couponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(new URL("../../dat_dir/prezento.cgi",import.meta.url))));
+    const input={giftCoupon:true,quantity:2,recipientName:"收件人",message:"券與 K 點",requestId:"coupon_kpoint_combo",now,kpointAmount:3,couponTemplate};
+    assert.throws(()=>sendGift(db,1,{...input,kpointAmount:8}),/不足/);
+    assert.equal(getCouponBalance(db,1),4);assert.equal(getCouponBalance(db,2),0);
+    assert.equal(sendGift(db,1,input).kpointAmount,3);
+    assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,2),2);
+    assert.equal(sendGift(db,1,input).replayed,true);
+    assert.equal(getCouponBalance(db,1),2);assert.equal(getCouponBalance(db,2),2);
+    assert.deepEqual(db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint),[4,3,0]);
+    assert.equal(listMailbox(db,2)[0].kpointAmount,3);
+    assert.equal(listMailbox(db,2)[0].giftName,"クーポン");
+  }finally{db.close();}
+});
+
+test("A13.36 原版寄禮 K 點跨稅級：星期一各本人結算及重送不重算",()=>{
+  // town_maker.cgi::login_view L235–254: first tax at the new balance;
+  // command.pl::mail_do transfers K before its return to the status screen.
+  const sunday="2026-11-22",monday="2026-11-23";
+  const sun=Date.parse(sunday+"T12:00:00+08:00"),mon=Date.parse(monday+"T12:00:00+08:00");
+  const maker=decodeLegacyText(readFileSync(new URL("../../town_maker.cgi",import.meta.url)));
+  assert.match(maker,/if\(\$kpoint < 25\)/);
+  assert.match(maker,/elsif\(\$kpoint < 1000\)/);
+  // At base 2,000,000 gross is 20,000. Test each exact boundary independently.
+  for(const [threshold,below,at] of [[25,20000,15000],[50,15000,13334],[100,13334,10000],[250,10000,6666],[500,6666,5000],[1000,5000,0]]){
+    for(const recipientAlreadySettled of [false,true]){
+      const db=fixture();try{
+        initPrivateMailTables(db);initBankTables(db);
+        db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0; ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 2000000;");
+        db.prepare("UPDATE characters SET money=0,kpoint=? WHERE user_id=1").run(threshold);
+        db.prepare("UPDATE characters SET money=0,kpoint=? WHERE user_id=2").run(threshold-1);
+        settleBankInterest(db,1,sunday,sun);settleBankInterest(db,2,sunday,sun);
+        if(recipientAlreadySettled)assert.equal(settleBankInterest(db,2,monday,mon).tax.due,below);
+        seed(db,{category:"ギフト",durability:1,purchasedAt:Math.floor(sun/1000)});
+        const body={sourceLine:1000001,quantity:1,recipientName:"收件人",message:"跨稅級",requestId:"gift_tax_boundary",now:mon,kpointAmount:1};
+        const result=sendGift(db,1,body);assert.equal(result.kpointAmount,1);
+        assert.equal(settleBankInterest(db,1,monday,mon).tax.due,below);
+        const next=settleBankInterest(db,2,monday,mon);
+        if(recipientAlreadySettled)assert.equal(next.applied,false);
+        else assert.equal(next.tax.due,at);
+        const before=[bankTaxOverview(db,1).lastAssessment,bankTaxOverview(db,2).lastAssessment];
+        assert.deepEqual(before.map(x=>x.kpoint),[threshold-1,recipientAlreadySettled?threshold-1:threshold]);
+        assert.deepEqual(before.map(x=>x.paid),[below,recipientAlreadySettled?below:at]);
+        assert.equal(sendGift(db,1,body).replayed,true);
+        assert.equal(settleBankInterest(db,1,monday,mon+1).applied,false);
+        assert.equal(settleBankInterest(db,2,monday,mon+1).applied,false);
+        assert.deepEqual([bankTaxOverview(db,1).lastAssessment,bankTaxOverview(db,2).lastAssessment],before);
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bank_tax_assessments").get().n,2);
+        assert.deepEqual(db.prepare("SELECT kpoint FROM characters WHERE user_id IN (1,2) ORDER BY user_id").all().map(x=>x.kpoint),[threshold-1,threshold]);
+      }finally{db.close();}
+    }
+  }
 });

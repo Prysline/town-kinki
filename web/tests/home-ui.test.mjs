@@ -162,7 +162,7 @@ test("地圖車站接回原版六組票價與真實跨城操作而非免費切�
 });
 test("原 CGI 建築代碼只連到 Web 真正已實作的設施入口",()=>{
   const expected={
-    "銀行":"bank-panel","株":"stock-panel","病院":"hospital-panel","温泉":"onsen-panel","職安":"jobs-panel",
+    "斡旋":"family-panel","役場":"town-news-panel","銀行":"bank-panel","株":"stock-panel","病院":"hospital-panel","温泉":"onsen-panel","競馬":"horse-race-panel","職安":"jobs-panel",
     "教室":"classroom-panel","食堂":"dining-panel","食堂２":"dining-panel",
     "デパ":"retail-panel","デパ2":"retail-panel","自販機":"vending-panel","装備屋":"equipment-panel","Ｂリーグ":"b-league-panel","キャラ":"c-league-panel","ギフト屋":"gift-panel","リサイ":"recycle-panel","クーポン":"event-panel","釣り":"fishing-panel","販売1":"fishing-panel","合成":"crafting-panel","ゲーセン":"arcade-dice-panel","おばちゃん":"osaka-panel","おばちゃん強":"osaka-panel","問屋":"wholesale-panel","建築":"housing-panel"
   };
@@ -668,7 +668,15 @@ test("原版右側物品頁籤保留保險、消耗品與使用紀錄，地圖�
   assert.match(right,/data-profile-view="attributes"/);
   assert.match(script,/const PROFILE_VIEWS = Object\.freeze\(\["status","inventory","attributes"\]\)/);
   assert.match(script,/inventory:"inventory-panel"/);
-  assert.match(script,/if\(target\.closest\("#inventory-panel"\)\)selectProfileView\("inventory"\)/);
+  // Explicit inventory gestures select the panel AND request the original exhausted-row cleanup.
+  assert.match(script,/if\(target\.closest\("#inventory-panel"\)\)\{selectProfileView\("inventory"\);openInventoryCouponLedger\(\);\}/);
+  assert.match(script,/if\(button\)\{selectProfileView\(button\.dataset\.profileView\);if\(button\.dataset\.profileView==="inventory"\)openInventoryCouponLedger\(\);\}/);
+  assert.match(script,/selectProfileView\(PROFILE_VIEWS\[next\],\{focus:true\}\);\s*if\(PROFILE_VIEWS\[next\]==="inventory"\)openInventoryCouponLedger\(\);/);
+  assert.match(script,/api\("inventory\/open",\{\}\)\.catch/);
+  const passiveView=script.slice(script.indexOf("function selectProfileView("),script.indexOf("const ABILITY_GROUPS"));
+  assert.ok(passiveView.startsWith("function selectProfileView("));
+  assert.match(passiveView,/el\(panelId\)\.hidden=!selected/);
+  assert.doesNotMatch(passiveView,/openInventoryCouponLedger|inventory\/open/);
   assert.match(html,/data-facility="inventory-panel"/);
   assert.match(script,/el\("facility-shortcuts"\)\.addEventListener\("click"/);
   assert.match(css,/\.profile-view-tabs\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
@@ -703,7 +711,7 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(html,/收件與寄件合計最多 50 封/);
   assert.match(script,/FACILITY_TAB_NAMES = Object\.freeze\(\[[^\]]*"mail"\]/);
   const mailboxView=readFileSync(new URL("../public/modules/mailbox-view.js",import.meta.url),"utf8");
-  assert.match(script,/createMailboxView\(\{getState:\(\)=>state,el,text,deleteMailboxMessage\}\)/);
+  assert.match(script,/createMailboxView\(\{getState:\(\)=>state,el,text,deleteMailboxMessage,mailActions:\(item,mail\)=>familyUI\.mailActions\(item,mail\)\}\)/);
   assert.match(mailboxView,/function renderMailbox\(\)/);
   assert.match(mailboxView,/state\.mailbox/);
   assert.match(mailboxView,/body\.textContent=mail\.message/);

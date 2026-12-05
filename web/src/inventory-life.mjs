@@ -52,14 +52,44 @@ export function heldInventoryRows(db,userId,now=Date.now()){
   ].join(" ")).all(userId):db.prepare(
     "SELECT * FROM legacy_inventory_items WHERE user_id=? ORDER BY source_line"
   ).all(userId);
-  return rows.filter(row=>inventoryLife(row,now).visible);
+  return withoutFamilyExhausted(db,rows).filter(row=>inventoryLife(row,now).visible);
+}
+
+// Feeding has immediate removal semantics, independent of the ordinary item-use timer.
+export function withoutFamilyExhausted(db,rows){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_food_exhausted'").get())return rows;
+  const retired=db.prepare("SELECT 1 FROM family_food_exhausted WHERE item_id=?");
+  return rows.filter(row=>!retired.get(row.id));
+}
+
+// Active coupon balance lives in the sole ledger, not a fabricated inventory row.
+// A positive original ギフト coupon row occupies exactly one purchased-gift slot.
+// Older isolated fixtures without the events schema have no active coupon row.
+export function activeCouponGiftSlots(db,userId){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_coupons'").get())return 0;
+  return db.prepare("SELECT 1 FROM character_coupons WHERE user_id=? AND quantity>0").get(userId)?1:0;
+}
+
+// basic.cgi::item L2222/L2366-2371 and item_do L2609/L2624 omit exhausted rows on writeback.
+// Frozen prezento coupon: zero interval, blank last-use date; original comparison is strict < time().
+// Caller owns the operation/transaction. Never call from snapshot, browsing or replay.
+export function clearExhaustedCouponRows(db,userId,now){
+  if(!Number.isSafeInteger(userId)||userId<1||!Number.isSafeInteger(now)||now<1000)
+    return {removed:false};
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_coupons'").get())return {removed:false};
+  return {removed:db.prepare("DELETE FROM character_coupons WHERE user_id=? AND quantity=0").run(userId).changes===1};
+}
+export function clearExhaustedCouponOnInventoryOpen(db,userId,now){
+  if(!Number.isSafeInteger(userId)||userId<1||!Number.isSafeInteger(now)||now<1000)
+    throw new Error("無效的持有物開啟請求");
+  return clearExhaustedCouponRows(db,userId,now);
 }
 
 // 單一資料來源：容量使用目前有效的持有格，不用原始封存筆數或前端前 50 筆。
 // 原版 town_ini.cgi: 一般物品 25、本人禮品 10、收到的禮品 10。
 // 同一物品最多 5 組是耐久合併限制，不是 5 個格位。
 export function inventorySlotUsage(db,userId,now=Date.now()){
-  const used={general:0,purchasedGift:0,receivedGift:0};
+  const used={general:0,purchasedGift:activeCouponGiftSlots(db,userId),receivedGift:0};
   for(const row of heldInventoryRows(db,userId,now)){
     if(inventoryLife(row,now).remaining<=0)continue;
     if(row.category==="ギフト")used.purchasedGift++;

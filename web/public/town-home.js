@@ -1,9 +1,12 @@
 // 依原始 unit.pl 與 town-map.mjs 的建築代碼導航，沒有移植的功能不冒充已支援。
 export const FACILITY_PANELS=Object.freeze({
+  "斡旋":"family-panel",
+  "役場":"town-news-panel",
   "銀行":"bank-panel",
   "株":"stock-panel",
   "病院":"hospital-panel",
   "温泉":"onsen-panel",
+  "競馬":"horse-race-panel",
   "職安":"jobs-panel",
   "教室":"classroom-panel",
   "食堂":"dining-panel",

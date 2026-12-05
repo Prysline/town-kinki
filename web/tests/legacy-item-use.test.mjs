@@ -1010,3 +1010,47 @@ test("白名單只承認原版日制寵物與信用卡的效果欄、間隔及�
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history").get().n,0);
   }finally{db.close();}
 });
+
+test("resale source price provenance supports exact random item but rejects counterfeit effects and archive price",()=>{
+ const db=createDb();try{
+  const raw=originalItem("薬","ランダム品");raw[17]="12345";raw[30]=String(Math.floor(NOW/1000)-100);
+  addItem(db,1,raw);
+  assert.equal(supportsLegacyItemUse(raw),false);
+  assert.equal(listLegacyItemActions(db,1,{...read(db),bodyEnergy:25,brainEnergy:35,lastMealAt:0},NOW).length,0);
+  db.prepare("UPDATE legacy_inventory_items SET original_id='__web_resale__',resale_source_price=2000000 WHERE user_id=1 AND source_line=1").run();
+  assert.equal(supportsLegacyItemUse(raw,{originalId:"__web_resale__",resaleSourcePrice:2000000}),true);
+  const bad=[...raw];bad[2]="500";
+  assert.equal(supportsLegacyItemUse(bad,{originalId:"__web_resale__",resaleSourcePrice:2000000}),false);
+  const res=useLegacyItem(db,1,1,"resale_random_01",NOW,()=>3);
+  assert.equal(res.changes.stats.kokugo,3);
+  assert.equal(JSON.parse(db.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE user_id=1 AND source_line=1").get().raw_fields_json)[17],"12345");
+ }finally{db.close();}
+});
+
+test("item_do 成功使用原子清掃本人零券帳；拒絕、重送、他人及交易失敗不清掃",()=>{
+  const db=createDb();
+  try{
+    db.exec("CREATE TABLE character_coupons(user_id INTEGER PRIMARY KEY REFERENCES users(id),quantity INTEGER NOT NULL CHECK(quantity>=0)); INSERT INTO character_coupons VALUES(1,0),(2,0)");
+    const ledger=()=>db.prepare("SELECT user_id,quantity FROM character_coupons ORDER BY user_id").all().map(x=>[x.user_id,x.quantity]);
+    addItem(db,1,archived({interval:0,durability:3}));
+    assert.throws(()=>use(db,99,"cleanup_missing"),/找不到/);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    const before=read(db);
+    db.exec("CREATE TRIGGER refuse_coupon_cleanup BEFORE DELETE ON character_coupons BEGIN SELECT RAISE(ABORT,'controlled cleanup failure'); END");
+    assert.throws(()=>use(db,1,"cleanup_atomic"),/controlled cleanup failure/);
+    assert.deepEqual(read(db),before);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_usage").get().n,0);
+    assert.equal(listLegacyItemUseHistory(db,1).length,0);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    db.exec("DROP TRIGGER refuse_coupon_cleanup");
+    assert.equal(use(db,1,"cleanup_atomic").replayed,false);
+    assert.deepEqual(ledger(),[[2,0]]);
+    db.exec("INSERT INTO character_coupons VALUES(1,0)");
+    assert.equal(use(db,1,"cleanup_atomic",NOW+1000).replayed,true);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    db.exec("UPDATE character_coupons SET quantity=2 WHERE user_id=1");
+    assert.equal(use(db,1,"cleanup_positive",NOW+1000).replayed,false);
+    assert.deepEqual(ledger(),[[1,2],[2,0]]);
+    assert.equal(listLegacyItemUseHistory(db,1).length,2);
+  }finally{db.close();}
+});

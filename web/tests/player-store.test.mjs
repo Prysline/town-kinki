@@ -6,9 +6,11 @@ import {decodeLegacyText} from "../src/engine.mjs";
 import {initHousingTables} from "../src/housing.mjs";
 import {initRoomsTables,setRoomSlots} from "../src/rooms.mjs";
 import {initBankTables} from "../src/banking.mjs";
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {initInventoryTables,insuranceCoverage} from "../src/inventory.mjs";
-import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
-import {parseWholesaleCatalog,initWholesaleTables,listShopInventory,defaultStorePrice,storePriceRange}
+import {initLegacyItemUseTables,supportsLegacyItemUse} from "../src/legacy-item-use.mjs";
+import {parseWholesaleCatalog,initWholesaleTables,listShopInventory,defaultStorePrice,storePriceRange,configurePlayerShop,returnWholesale}
   from "../src/wholesale.mjs";
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,buyPlayerStore,
   listPlayerShopSales,PLAYER_STORE_ORIGIN} from "../src/player-store.mjs";
@@ -218,4 +220,44 @@ test("店鋪未公開／類別移除後無法繞過路由出售，買家原版�
     assert.throws(()=>viewPlayerStore(db,2,1),/未公開/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM player_shop_sales").get().n,0);
   }finally{db.close();}
+});
+
+test("HS-04 generated product traverses existing shop, decimal calorie, real cash/stock, original return and category clearing",()=>{
+ const db=fixture({buyerHome:false});try{
+  const f=[...soap.fields];f[1]="製造用品 1";f[9]="無";f[17]="100";f[21]="2";f[22]="回";f[23]="10";f[24]="150";f[25]="0.5";f[27]="0";f[28]="0";
+  const sku="manufactured-1-1";
+  db.prepare("INSERT INTO player_manufactured_stock(owner_user_id,house_id,sku,category,name,unit_price,quantity,raw_fields_json,updated_at) VALUES(1,1,?,?,?,?,?,?,?)").run(sku,f[0],f[1],100,150,JSON.stringify(f),now);
+  assert.equal(listShopInventory(db,1,1).find(x=>x.sku===sku).quantity,150);
+  assert.equal(viewPlayerStore(db,2,1).items.find(x=>x.sku===sku).price,200);
+  assert.equal(supportsLegacyItemUse(f),true);
+  setPlayerStorePrice(db,1,{houseId:1,sku,price:150});
+  const sold=buyPlayerStore(db,2,params("generated_sale_01",{sku,quantity:1}));
+  assert.equal(sold.paid,150);
+  assert.equal(db.prepare("SELECT quantity FROM player_manufactured_stock WHERE sku=?").get(sku).quantity,149);
+  const held=JSON.parse(getItem(db).raw_fields_json);assert.equal(held[25],"0.5");
+  const refund=returnWholesale(db,1,{houseId:1,sku,quantity:120,requestId:"generated_return_01",now,hasBuilding:()=>true});
+  assert.equal(refund.amount,9000);
+  assert.equal(db.prepare("SELECT quantity FROM player_manufactured_stock WHERE sku=?").get(sku).quantity,29);
+  assert.throws(()=>configurePlayerShop(db,1,1,{category:"書籍",title:"更換"},now),/確認/);
+  configurePlayerShop(db,1,1,{category:"書籍",title:"更換",confirmClear:true},now);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM player_manufactured_stock").get().n,0);
+ }finally{db.close();}
+});
+
+test("住宅商店購買禮品同樣受本人有效券帳一格限制",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const gift=catalog.find(x=>x.category==="ギフト"&&x.basePrice>0&&x.basePrice<10000);assert.ok(gift);
+  seedStock(db,gift,12);
+  db.prepare("UPDATE characters SET money=10000000 WHERE user_id=2").run();
+  db.prepare("INSERT INTO character_coupons VALUES(2,3)").run();
+  for(let i=0;i<9;i++)buyPlayerStore(db,2,params("coupon_slot_player_"+i,{sku:gift.sku}));
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,10);
+  const last=params("coupon_slot_player_full",{sku:gift.sku});
+  assert.throws(()=>buyPlayerStore(db,2,last),/10 格/);
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=2").run();
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,9);
+  buyPlayerStore(db,2,last);
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,10);
+ }finally{db.close();}
 });

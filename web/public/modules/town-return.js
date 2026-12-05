@@ -6,7 +6,7 @@ export function shouldReturnToTown(path,data,result){
   return RETURNS.has(path)&&canReturnToTown(result);
 }
 export function canReturnToTown(result){
-  return Boolean(result?.character&&!result.onsen?.active&&!result.roadTravel?.pending);
+  return Boolean(result?.character&&!result.onsen?.active&&!result.roadTravel?.pending&&!result.horseRace?.active);
 }
 export function returnReceiptKey(path,data={},random=()=>crypto.randomUUID()){
   // Receipt IDs on previously idempotent actions stay stable across lost responses.
