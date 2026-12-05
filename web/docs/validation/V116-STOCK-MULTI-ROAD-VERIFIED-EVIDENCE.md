@@ -1,0 +1,20 @@
+# V116 — raw stock HTTP, multi-user road and candidate V48 retest evidence
+2026-12-05 UTC+8. Evidence only: no runtime/default tests/active workflow change. All isolation branches permanently DO NOT MERGE. Controlled/automated evidence is not human acceptance. [V115 full handoff](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7423553921) and [supplement](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7423642250) preserve prior pins and historical reds.
+
+## V114 formal BK-05 stock HTTP, raw verified
+Target 6242d4864717868d6567ca264c28ae51d2395348 / 79e33a7b8a655176a21679076b71cc3b12a8b3ff (#158 formal). Isolation df61c50bd02170608a91e5df532a0077894cbca0 / 50cb8535ade60b2f9882f4f5f201c44e9a1b58d4; script 8f0f9d2c4d335d11a640514cb798a9c33bf5ee92.
+- [47412086291/job145317991074](https://github.com/Prysline/town-kinki/actions/runs/47412086291/job/145317991074): raw 343 lines, actual target/tree marker, TAP 1/1, FNV32 73b8b5d7, fail/cancel/skip/todo=0. D/E denial 400, buy E cash0 bank100; partial E shares2 lastBuy170 basis460 invested440 recovered230 net-210 projectedNet250; clear460; actual process restart/replay, returnCount0.
+- Oracle frozen Perl segment plus approved D/E corrections; actual HTTP/SQLite, controlled prices/funds/expiry. Not natural market or human.
+- [47412085744/job145317988368](https://github.com/Prysline/town-kinki/actions/runs/47412085744/job/145317988368): raw6765, 1042/1042 unique1042 ordered FNV32 0a902a71, four nonpass zero, server/app syntax. Separate default regression. A notified [#158](https://github.com/Prysline/town-kinki/pull/158#issuecomment-7423272484).
+
+## V115 formal multi-user road, real wall clock and restart, raw verified
+Target 4804e5dbfefda59c1b5918906d9708ffa2d7b5a1 / 74ff7173e126bec0708c6c822fb7b7d9003c1412 (#286 formal). Isolation cca1ff66322c5db68a288ee522aaf2eb27959d43 / 9b253799722528af98bbfca85f33915bc3e4b3e0; script 6e28d0604e2903c51fb566241cef64d8578d733d, workflow cd58a4d937a6893a2e5f3dcaa115e0cc03689855.
+- [47418348335/job145339949587](https://github.com/Prysline/town-kinki/actions/runs/47418348335/job/145339949587): raw335, actual target/tree, TAP1/1 FNV32 70e83bee, four nonpass zero. Actual HTTP, two legal registered actors, same request ID separately, fares [500,500], cross-user arrival denied, unauthenticated denied, early denied, process restart, replay, real wall 5228ms. No data fixture/clock/RNG injection. Bus path does not require road RNG draw. Automated not human.
+- [47418348122/job145339948502](https://github.com/Prysline/town-kinki/actions/runs/47418348122/job/145339948502): raw6765, 1042/1042 unique1042 ordered FNV32 0a902a71, four nonpass zero; separate default regression.
+
+## M #218 original V48 reproduction — candidate only, not formal repair
+Target 9932eed7b06bb5f7564fcfa7ee674165e191cfc1 / 3a2f245bb706e97ab3a97bc45b5688d086b42968. Isolation 5316276ed54ba6ce238b773e33259efc6e0eed70 / 69e47579aaf1ce6560eb22c9a304a97cc9f42d9f, original V48 script 791dc658687af422c54172ec4ac64a0257121786.
+- [47413502721/job145323001441](https://github.com/Prysline/town-kinki/actions/runs/47413502721/job/145323001441): raw403, actual candidate checkout, 1/1 FNV32 a0d0d443, four nonpass zero. HTTP200, pending null, history1; destinationDisabled=false, vehicleDisabled=false, startDisabled=false, arriveDisabled=true; server/DB consistent. [M notification](https://github.com/Prysline/town-kinki/pull/218#issuecomment-7424385653).
+- Controlled original V48 scenario. Does not certify latest M candidate or formal repair. Formal V03/V48/V51 historical failures retained.
+
+No claim about the still-pending #277 postmerge dual raw, mobile wall-clock retest, dual-vehicle HTTP or natural coupon sampling. Natural coupon first run 47418681541/job145341125862 failed source assertion before sampling; frozen Perl L647–649 has int(rand(5))+1, harness omitted a closing parenthesis. Original red retained; corrected own isolation commit 3993c4e70e2339965fd4d5d98bf55b53fe8ddbab, not product repair. No natural/human acceptance closure.
