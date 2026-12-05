@@ -1,3 +1,6 @@
+import {recoverEnergy} from "../src/engine.mjs";
+import {createCharacterMutator} from "../src/character-mutation.mjs";
+import {createCharacterRoute} from "../src/routes/character.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -92,5 +95,131 @@ test("M50 角色儲存：保留唯一及外鍵拒絕、呼叫方交易提交與�
     db.exec("COMMIT");
     assert.equal(getCharacter(1).bank,123);
     assert.equal(getCharacter(2).name,"乙");
+  }finally{db.close();}
+});
+
+
+class TestHttpError extends Error {
+  constructor(status,message){super(message);this.status=status;}
+}
+
+test("M52 角色交易：原同步順序、能量情境、K點權威、回傳與同筆提交",()=>{
+  const db=fixture();
+  try{
+    const store=createCharacterStore(db);
+    store.addCharacter(1,make("甲"));store.addCharacter(2,make("乙"));
+    store.saveCharacter(1,{...store.getCharacter(1),bodyEnergy:0,brainEnergy:0});
+    const before=store.getCharacter(1),other=store.getCharacter(2),now=before.recoveredAt+600000,trace=[];
+    db.exec("CREATE TABLE audit (value TEXT NOT NULL)");
+    const mutate=createCharacterMutator({
+      db:{exec(sql){trace.push(sql);db.exec(sql);}},
+      getCharacter(id){trace.push("load:"+id);return store.getCharacter(id);},
+      saveCharacter(id,ch){trace.push("save:"+id);return store.saveCharacter(id,ch);},
+      recoverEnergy(ch,n,context){trace.push("recover:"+context);return recoverEnergy(ch,n,context);},
+      gameNow(){trace.push("clock");return now;},HttpError:TestHttpError
+    });
+    let returned;
+    const result=mutate(1,ch=>{
+      trace.push("callback");
+      assert.deepEqual(ch,recoverEnergy(before,now,"work"));
+      db.prepare("UPDATE characters SET kpoint=41 WHERE user_id=1").run();
+      db.prepare("INSERT INTO audit VALUES(?)").run("callback");
+      returned={character:{...ch,money:ch.money-321},marker:"original result"};
+      return returned;
+    },(...args)=>{
+      trace.push("afterSave");assert.deepEqual(args,[]);
+      assert.deepEqual(store.getCharacter(1),{...returned.character,kpoint:41});
+      db.prepare("INSERT INTO audit VALUES(?)").run("afterSave");
+    },"work");
+    assert.equal(result,returned);
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","load:1","clock","recover:work","callback","save:1","afterSave","COMMIT"]);
+    assert.deepEqual(store.getCharacter(1),{...returned.character,kpoint:41});
+    assert.deepEqual(store.getCharacter(2),other);
+    assert.deepEqual(db.prepare("SELECT value FROM audit ORDER BY rowid").all().map(r=>r.value),["callback","afterSave"]);
+    trace.length=0;const loaded=store.getCharacter(1);
+    mutate(1,ch=>{assert.deepEqual(ch,recoverEnergy(loaded,now,"resident"));return {character:ch};});
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","load:1","clock","recover:resident","save:1","COMMIT"]);
+  }finally{db.close();}
+});
+
+test("M52 角色交易：缺角色、回呼與保存與afterSave拒絕、回滾及既有交易所有權",()=>{
+  const db=fixture();
+  try{
+    const store=createCharacterStore(db);
+    store.addCharacter(1,make("甲"));
+    const before=store.getCharacter(1),trace=[];
+    db.exec("CREATE TABLE audit (value TEXT NOT NULL)");
+    const mutate=createCharacterMutator({...store,db:{exec(sql){trace.push(sql);db.exec(sql);}},
+      recoverEnergy,gameNow(){trace.push("clock");return 987654;},HttpError:TestHttpError});
+    const callbackError=new Error("callback rejection"),afterError=new Error("afterSave rejection");
+    const unchanged=()=>{
+      assert.deepEqual(store.getCharacter(1),before);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM audit").get().n,0);
+    };
+    assert.throws(()=>mutate(2,()=>assert.fail("missing actor callback"),()=>assert.fail("missing actor afterSave")),
+      {status:409,message:"請先建立角色"});
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","ROLLBACK"]);unchanged();
+    trace.length=0;
+    assert.throws(()=>mutate(1,ch=>{
+      db.prepare("INSERT INTO audit VALUES('callback')").run();
+      db.prepare("UPDATE characters SET kpoint=99 WHERE user_id=1").run();
+      throw callbackError;
+    },()=>assert.fail("rejected callback afterSave")),err=>err===callbackError);
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","clock","ROLLBACK"]);unchanged();
+    trace.length=0;
+    assert.throws(()=>mutate(1,ch=>{
+      db.prepare("INSERT INTO audit VALUES('save')").run();return {character:{...ch,money:null}};
+    },()=>assert.fail("failed save afterSave")),/NOT NULL constraint failed: characters.money/);
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","clock","ROLLBACK"]);unchanged();
+    trace.length=0;
+    assert.throws(()=>mutate(1,ch=>({character:{...ch,money:123}}),()=>{
+      assert.equal(store.getCharacter(1).money,123);
+      db.prepare("INSERT INTO audit VALUES('afterSave')").run();
+      throw afterError;
+    }),err=>err===afterError);
+    assert.deepEqual(trace,["BEGIN IMMEDIATE","clock","ROLLBACK"]);unchanged();
+    trace.length=0;
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare("INSERT INTO audit VALUES('caller')").run();
+    assert.throws(()=>mutate(1,()=>assert.fail("nested callback")),/within a transaction/);
+    assert.deepEqual(trace,["BEGIN IMMEDIATE"]);
+    assert.equal(db.prepare("SELECT value FROM audit").get().value,"caller");
+    db.exec("ROLLBACK");unchanged();
+    mutate(1,ch=>({character:{...ch,money:456}}));
+    assert.equal(store.getCharacter(1).money,456);
+  }finally{db.close();}
+});
+
+test("M52 建角介面：原驗證與拒絕順序、同一actor儲存、時鐘及snapshot回應",()=>{
+  const db=fixture();
+  try{
+    const store=createCharacterStore(db),trace=[],now=234567,res={},user={id:1};
+    const handler=createCharacterRoute({
+      getCharacter(id){trace.push("load:"+id);return store.getCharacter(id);},
+      addCharacter(id,c){trace.push("add:"+id);return store.addCharacter(id,c);},
+      createCharacterData(...args){trace.push("create");return createCharacterData(...args);},
+      gameNow(){trace.push("clock");return now;},
+      snapshot(u){trace.push("snapshot:"+u.id);return {character:store.getCharacter(u.id)};},
+      sendJson(r,status,value){assert.equal(r,res);trace.push("send:"+status);return value;},
+      HttpError:TestHttpError
+    });
+    assert.throws(()=>handler(res,user,{name:"<bad>",gender:"other"}),{status:400,message:"角色名稱或性別不符合格式"});
+    assert.throws(()=>handler(res,user,{name:"甲",gender:"bad"}),{status:400,message:"角色名稱或性別不符合格式"});
+    assert.deepEqual(trace,[]);
+    assert.throws(()=>handler(res,user,{name:"甲",gender:"other",stats:null}),{status:400,message:"請完整填寫初始能力值"});
+    assert.deepEqual(trace,["load:1","clock","create"]);assert.equal(store.getCharacter(1),null);
+    trace.length=0;
+    const response=handler(res,user,{name:" 甲 ",gender:"other",userId:2});
+    assert.deepEqual(response,{character:{...make("甲",now),kpoint:0}});
+    assert.deepEqual(trace,["load:1","clock","create","add:1","snapshot:1","send:200"]);
+    assert.equal(store.getCharacter(2),null);
+    trace.length=0;
+    assert.throws(()=>handler(res,user,{name:"乙",gender:"other",stats:null}),{status:409,message:"此帳號已有角色"});
+    assert.deepEqual(trace,["load:1"]);
+    trace.length=0;
+    assert.throws(()=>handler(res,{id:2},{name:"甲",gender:"other"}),/UNIQUE constraint failed: characters.name/);
+    assert.deepEqual(trace,["load:2","clock","create","add:2"]);
+    assert.equal(store.getCharacter(2),null);
+    assert.deepEqual(store.getCharacter(1),response.character);
   }finally{db.close();}
 });
