@@ -1175,11 +1175,17 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
       await until(chrome,"document.querySelector('#c-league-history details')?.open===true","C聯賽 "+width+"px 戰報");
       assert.ok(await evaluate(chrome,"document.querySelectorAll('#c-league-history ol li').length>0"));
     }
+    // Page.navigate may return before the new document is rendered. Missing nodes
+    // must not satisfy !node?.hidden, nor may a still-visible old page pass.
+    const oldDocument=await evaluate(chrome,"performance.timeOrigin");
     await web.stop();web=await startWeb(join(workspace,"sqlite"));
-    await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"!document.querySelector('#game')?.hidden||!document.querySelector('#solo-lobby')?.hidden","C重啟保留居民");
-    if(await evaluate(chrome,"!document.querySelector('#solo-lobby')?.hidden"))await click(chrome,"#solo-continue");
-    await until(chrome,"!document.querySelector('#game')?.hidden","C重啟主畫面");
+    const nav=await chrome.send("Page.navigate",{url:web.url});assert.ok(!nav.errorText,nav.errorText);
+    const newDocument="location.origin==="+JSON.stringify(new URL(web.url).origin)+"&&performance.timeOrigin!=="+JSON.stringify(oldDocument)+"&&document.readyState==='complete'";
+    const visible=selector=>`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.closest('[hidden]'))return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});})()`;
+    const gameReady=visible("#game"),lobbyReady=visible("#solo-lobby")+"&&"+visible("#solo-continue")+"&&!document.querySelector('#solo-continue').disabled";
+    await until(chrome,newDocument+"&&("+gameReady+"||("+lobbyReady+"))","C重啟保留居民（新文件及可見入口）");
+    if(await evaluate(chrome,lobbyReady))await click(chrome,"#solo-continue");
+    await until(chrome,newDocument+"&&"+gameReady,"C重啟主畫面");
     assert.deepEqual(await browserBattleState(chrome,"cLeague"),cCommitted);
     await click(chrome,"#home-c-league");
     assert.match(await evaluate(chrome,"document.querySelector('#c-league-history summary').textContent"),/模仿者/);
