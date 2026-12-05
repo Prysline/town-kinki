@@ -282,6 +282,40 @@ async function assertTownOverview(cdp){
   assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
   assert.equal(a.hint==="none",a.width>800);
 }
+// Existing status DOM only: verify the real server values and distinct cards.
+async function assertResidentCards(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),p=document.querySelector('#player-summary');
+    const format=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+    const value=id=>document.getElementById(id);
+    const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+    const card=id=>{const e=value(id),row=e.parentElement,r=rect(row),v=rect(e),c=getComputedStyle(row);
+      return {text:e.textContent,rect:r,display:c.display,radius:c.borderRadius,
+        visible:e.checkVisibility(),inside:v.left>=r.left-1&&v.right<=r.right+1,overflow:e.scrollWidth<=e.clientWidth+1}};
+    const cash=card('money'),bank=card('bank'),tabs=[...document.querySelectorAll('#profile-view-tabs button')];
+    const selected=tabs.find(e=>e.getAttribute('aria-selected')==='true');
+    return {cash,bank,panel:rect(p),expectedCash:format(s.character.money),expectedBank:format(s.character.bank),
+      columns:getComputedStyle(p.querySelector('.status-main')).gridTemplateColumns.split(' ').length,
+      tabs:tabs.map(e=>({height:rect(e).height,visible:e.checkVisibility()})),selected:selected?.id,
+      underline:getComputedStyle(selected).borderBottomWidth,
+      body:value('body-energy').textContent,brain:value('brain-energy').textContent,
+      expectedBody:s.character.bodyEnergy+' / '+s.maxBodyEnergy,
+      expectedBrain:s.character.brainEnergy+' / '+s.maxBrainEnergy,
+      count:['money','bank','body-energy','brain-energy'].map(id=>document.querySelectorAll('#'+id).length)};
+  })()`);
+  assert.equal(a.cash.text,a.expectedCash);assert.equal(a.bank.text,a.expectedBank);
+  assert.equal(a.body,a.expectedBody);assert.equal(a.brain,a.expectedBrain);
+  assert.deepEqual(a.count,[1,1,1,1],"single status data authority");
+  assert.equal(a.columns,2);
+  for(const c of [a.cash,a.bank]){
+    assert.ok(c.visible&&c.inside&&c.overflow&&c.rect.width>0&&c.rect.height>0,JSON.stringify(c));
+    assert.equal(c.display,"grid");assert.equal(c.radius,"7px");
+    assert.ok(c.rect.left>=a.panel.left&&c.rect.right<=a.panel.right+1);
+  }
+  assert.ok(Math.abs(a.cash.rect.top-a.bank.rect.top)<=1&&a.cash.rect.right<=a.bank.rect.left,"two original-style asset cards");
+  assert.equal(a.selected,"profile-tab-status");assert.equal(a.underline,"3px");
+  assert.equal(a.tabs.length,3);assert.ok(a.tabs.every(t=>t.visible&&t.height>=44));
+}
 async function capture(cdp,name,manifest){
   if(!CAPTURE)return;
   mkdirSync(CAPTURE,{recursive:true});
@@ -325,6 +359,12 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
       }
     }
     await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
+    if(screen==="game"){
+      if(VARIANT==="after")await assertResidentCards(cdp);
+      await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
+      await pause(250);
+      await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
+    }
   }
   await viewport(cdp,1440,900);
   await top(cdp);
@@ -482,7 +522,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();
