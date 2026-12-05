@@ -1,0 +1,39 @@
+/* U4a: original resident asset cards and tabs. No new data or energy authority. */
+#game #player-summary {
+  min-width: 0; padding: clamp(.75rem,1.5vw,1.15rem); border-radius: 12px;
+}
+#game #player-summary .status-main {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .45rem;
+  margin: .65rem 0;
+}
+#game #player-summary .status-main > div { grid-column: 1/-1; min-width: 0; }
+#game #player-summary .status-main > div:is(:has(> #money),:has(> #bank)) {
+  grid-column: auto; display: grid; align-content: start; gap: .3rem;
+  padding: .65rem .5rem; border: 1px solid var(--town-panel-border); border-radius: 7px;
+  background: color-mix(in srgb,var(--town-panel-bg) 91%,var(--town-panel-border));
+  color: var(--town-panel-ink);
+}
+#game #player-summary .status-main > div:is(:has(> #money),:has(> #bank)) > dt {
+  font-size: .8rem; white-space: normal;
+}
+#game #player-summary :is(#money,#bank) {
+  min-width: 0; margin: 0; text-align: start; font-size: clamp(1rem,1.5vw,1.22rem);
+  font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  color: var(--town-panel-ink);
+}
+#game #profile-view-tabs {
+  gap: .25rem; padding: 0; border-bottom: 1px solid var(--town-panel-border);
+  background: var(--town-panel-bg); border-radius: 7px 7px 0 0;
+}
+#game #profile-view-tabs button {
+  min-height: 44px; min-width: 0; border: 0; border-radius: 0;
+  border-bottom: 3px solid transparent; background: transparent;
+  color: var(--town-panel-ink); white-space: normal; overflow-wrap: anywhere;
+}
+#game #profile-view-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--town-action-bg); color: var(--town-action-bg); font-weight: 750;
+  background: transparent;
+}
+#game #profile-view-tabs button:focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: -3px;
+}
