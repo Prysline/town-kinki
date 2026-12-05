@@ -196,22 +196,30 @@
           <div class="heading"><div><div class="eyebrow">城鎮</div><h2>城鎮地圖</h2></div><span class="muted">原版 12×16 街區</span></div>
           
           
-          <h3 id="station-heading">車站 · 原版跨城電車</h3>
+          <details id="town-rail-options" class="town-options">
+            <summary>交通移動</summary>
+            <h3 id="station-heading">車站 · 原版跨城電車</h3>
+            <div class="towns" id="towns" aria-labelledby="station-heading"></div>
+          </details>
           <p class="small" id="station-status">票價將依目前所在城鎮計算；從現金扣款。</p>
-          <div class="towns" id="towns" aria-labelledby="station-heading"></div>
           <section id="road-travel-panel" class="road-travel-panel" aria-label="原版徒步、巴士、寶箱及百貨載具公路旅行">
             <details class="explain">
               <summary>公路移動：原版步行、500元巴士、腳踏車、寶箱與百貨載具</summary>
               <p class="small">第62階段依 town_ini.cgi／town_lib.pl／town_maker.cgi：原版徒步移動10秒，20種載具各有獨立秒數（例如腳踏車15秒、保時捷3秒、法拉利2秒、米格25零秒）。原版寶箱真正取得的載具、經正式事件券兌換且擁有本人兌換流水的五款25點券獎車（保時捷、法拉利、捷豹、凱迪拉克、Lotus Europa），及第66階段重新核對的18種原版百貨「交通工具／禮品」（含第65階段先開放的5種普通載具、6種標有「專賣店限定商品」的車與7種禮品類別車），在本人實際從兩間百貨購入、耐久尚在且購買流水與33欄原始資料相符時，才會出現在選單。原版「專賣店限定商品」備註針對「超市」進貨限制，不能誤當成百貨禁止上架；原版也明示公路交通不要求物品分類必為「交通工具」。載具每次旅行原版有1/10事故機率，事故扣該載具1點耐久；徒步與腳踏車可能鍛鍊體力、健康、速度、臂力及腿力。Web會真實儲存「出發→到期→抵達」兩階段，必須到達時間才能完成，不能同時搭電車。原版無序雜湊會任意挑第一輛車，Web改為使用者明確選車；事故在出發時原子扣耐久以免途中移轉物品漏扣。第63階段已依原版補上迷路與事故後改道：從編號3的和歌山島出發不會迷路，其他城出發若持有「三輪滑板車」必定迷路，否則有1/5機率迷路。只有「迷路且發生交通事故」才從四城重新抽選實際抵達城市；單純迷路時，原版雖額外抽一次亂數，卻沒有覆寫目的地，因此仍照原定城市抵達。Web在到站之前不提前公布迷路與事故結果，抵達後一併顯示原定／實際目的地；舊版持久旅程不重新抽號。第64階段新增原版 mati_idou2 巴士：從現金扣500元、5秒抵達、取消迷路且不會發生事故，也不增加徒步／腳踏車的能力。Web為避免負現金，額外限制現金不足500元不可上車；巴士與其他公路行程共用防重送、跨重啟抵達與電車互斥。第66階段僅擴充原版百貨真正購入的載具；現在另外核對五款本人事件券實際兌換所得載具。禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證，不能僅憑同名或「禮品」欄位冒用。</p>
             </details>
+            <details id="town-road-options" class="town-options">
+              <summary>公路交通 · 目的地與移動方式</summary>
             <div class="filters retail-filters">
               <label for="road-travel-to">公路目的地<select id="road-travel-to"></select></label>
               <label for="road-travel-vehicle">移動方式<select id="road-travel-vehicle"></select></label>
             </div>
+            <div class="actions">
+              <button id="road-travel-start" type="button" disabled>開始公路旅程</button>
+            </div>
+            </details>
             <p class="small" id="road-travel-status" role="status"></p>
             <p class="small" id="road-travel-quote"></p>
             <div class="actions">
-              <button id="road-travel-start" type="button" disabled>開始公路旅程</button>
               <button id="road-travel-arrive" type="button" disabled>已到時間，完成抵達</button>
             </div>
             <p class="small" id="road-travel-result" aria-live="polite"></p>
@@ -247,9 +255,12 @@
                 <label class="map-editor-switch">
                   <input type="checkbox" id="map-edit-toggle"> 開啟單機街區編輯模式
                 </label>
-                <label for="map-palette">選擇格子設施
-                  <select id="map-palette" disabled></select>
-                </label>
+                <details id="town-edit-options" class="town-options">
+                  <summary>街區編輯 · 選擇設施</summary>
+                  <label for="map-palette">選擇格子設施
+                    <select id="map-palette" disabled></select>
+                  </label>
+                </details>
               </div>
               <p class="small" id="map-edit-status">瀏覽模式｜點選格子可查看設施。</p>
               <p class="small map-edit-feedback" id="map-edit-feedback" role="status">修改只寫入 Web 資料庫，不會覆蓋原版 CGI。</p>

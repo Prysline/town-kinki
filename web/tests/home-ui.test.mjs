@@ -588,11 +588,15 @@ test("能力值位於右側角色資訊切換而非全寬設施分頁，三組�
   for(const id of ["insurance-buy-form","insurance-quantity","insurance-buy","insurance-purchases",
     "legacy-inventory-list","legacy-item-use-history"])
     assert.match(right,new RegExp('id="'+id+'"'));
-  assert.match(script,/const ABILITY_GROUPS =/);
-  assert.match(script,/label:"頭腦"/);
-  assert.match(script,/label:"身體"/);
-  assert.match(script,/label:"其他"/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/const ABILITY_GROUPS =/);
+  assert.match(characterView,/label:"頭腦"/);
+  assert.match(characterView,/label:"身體"/);
+  assert.match(characterView,/label:"其他"/);
+  assert.match(characterView,/function renderCharacterAbilities\(stats,\{el,labels\}\)/);
   assert.match(script,/function renderAbilities\(stats\)/);
+  assert.match(script,/renderCharacterAbilities\(stats,\{el,labels\}\)/);
+  assert.match(script,/import \{renderCharacterAbilities,renderCharacterCompactStatus\} from "\.\/modules\/character-view\.js"/);
   assert.match(script,/renderAbilities\(c\.stats\)/);
   assert.match(script,/function selectProfileView\(/);
   assert.match(script,/el\("profile-view-tabs"\)\.addEventListener\("keydown"/);
@@ -651,6 +655,9 @@ test("往下捲過地圖後顯示固定角色能量，返回上方、登出或�
   assert.match(script,/window\.addEventListener\("scroll",updateCompactVisibility,\{passive:true\}\)/);
   assert.match(script,/window\.addEventListener\("resize",updateCompactVisibility\)/);
   assert.match(script,/renderCompactStatus\(c\)/);
+  assert.match(script,/renderCharacterCompactStatus\(character,\{state,text,money,el\}\);\s*updateCompactVisibility\(\);/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/function renderCharacterCompactStatus\(character,\{state,text,money,el\}\)/);
   assert.match(script,/document\.body\.classList\.toggle\("compact-status-active",show\)/);
   assert.match(css,/\.compact-status\{position:fixed;left:50%;top:0/);
   assert.match(css,/body\.compact-status-active \.game-shell \.facility-tabs\{top:54px\}/);
@@ -763,8 +770,9 @@ test("電車、工作維持不同結果標題；非交易訊息不強制跳出�
 test("現金與普通存款同時出現在固定狀態列及銀行表單，交易回覆含最新餘額",()=>{
   for(const id of ["compact-money","compact-bank","bank-available-cash","bank-available-balance"])
     assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(script,/text\("compact-money",money\(character\.money\)\)/);
-  assert.match(script,/text\("compact-bank",money\(character\.bank\)\)/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/text\("compact-money",money\(character\.money\)\)/);
+  assert.match(characterView,/text\("compact-bank",money\(character\.bank\)\)/);
   assert.match(script,/text\("bank-available-cash",money\(state\.character\.money\)\)/);
   assert.match(script,/text\("bank-available-balance",money\(state\.character\.bank\)\)/);
   assert.match(script,/const result=state\.bankResult/);
