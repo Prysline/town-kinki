@@ -349,6 +349,42 @@ async function createResident(cdp,name){
   await closeResult(cdp);
   assert.equal((await state(cdp)).name,name);
 }
+// Native disclosure only: live journey and editing authorities are untouched.
+async function assertTownDisclosures(cdp,solo){
+  const groups=[
+    ["town-rail-options",["station-status"],["towns"]],
+    ["town-road-options",["road-travel-status","road-travel-quote","road-travel-arrive","road-travel-result"],["road-travel-to","road-travel-vehicle","road-travel-start"]],
+    ...(solo?[["town-edit-options",["map-edit-toggle","map-edit-status","map-edit-feedback"],["map-palette"]]]:[])
+  ];
+  for(const [width,height] of [[1440,900],[375,812]]){
+    await viewport(cdp,width,height);
+    for(const [id,always,controls] of groups){
+      const snapshot=()=>evaluate(cdp,`(()=>{const visible=id=>document.getElementById(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});return {open:document.getElementById(${JSON.stringify(id)}).open,always:${JSON.stringify(always)}.map(visible),controls:${JSON.stringify(controls)}.map(visible)}})()`);
+      const closed=await snapshot();
+      assert.equal(closed.open,false,"original default collapsed: "+id);
+      assert.ok(closed.always.every(Boolean)&&closed.controls.every(v=>!v),JSON.stringify(closed));
+      await click(cdp,"#"+id+">summary");
+      const opened=await snapshot();
+      assert.equal(opened.open,true);
+      assert.ok(opened.always.every(Boolean)&&opened.controls.every(Boolean),"planning controls accessible: "+id);
+      await click(cdp,"#"+id+">summary");
+      const again=await snapshot();
+      assert.equal(again.open,false);
+      assert.ok(again.always.every(Boolean)&&again.controls.every(v=>!v),"status remains visible when collapsed: "+id);
+    }
+    if(solo){
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"document.querySelector('#town-edit-options').open&&document.querySelector('#map-edit-status').textContent.includes('編輯中')"),"editing opens palette");
+      await click(cdp,"#town-edit-options>summary");
+      const active=await evaluate(cdp,`(()=>{const d=document.querySelector('#town-edit-options');return {closed:!d.open,editing:document.querySelector('#map-edit-toggle').checked,status:document.querySelector('#map-edit-status').textContent,visible:document.querySelector('#map-edit-status').checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
+      assert.ok(active.closed&&active.editing&&active.visible&&active.status.includes("編輯中"),JSON.stringify(active));
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"!document.querySelector('#town-edit-options').open&&!document.querySelector('#map-edit-toggle').checked&&document.querySelector('#map-edit-status').textContent.includes('瀏覽模式')"));
+    }else assert.equal(await evaluate(cdp,"document.querySelector('#map-editor').hidden"),true);
+  }
+  await viewport(cdp,1440,900);
+  await top(cdp);
+}
 async function bankTab(cdp){
   if(VARIANT==="after"){
     await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
@@ -386,6 +422,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     assert.equal((await state(chrome)).zone,"Asia/Taipei");
     await views(chrome,"solo","landing","night","#preview-map",manifest);
     await createResident(chrome,"U視覺居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,true);
     await assertTheme(chrome,"night","#town-map");
     // Real click and real POST; the initial isolated clock is intentionally
     // a few minutes before the original 07:00 transition.
@@ -432,6 +469,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await until(chrome,CREATE_FORM_READY_EXPRESSION,"multi registered");
     await closeResult(chrome);
     await createResident(chrome,"U多人居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,false);
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
     await top(chrome);await click(chrome,"#logout");
@@ -444,7 +482,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();

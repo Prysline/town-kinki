@@ -48,3 +48,19 @@
   #game #town-map-scroll-hint { display: block; }
   #game #facility-shortcuts { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
+
+/* U3b: native disclosure of planning controls; status and arrival stay outside. */
+#game #town-panel .town-options > summary {
+  min-height: 44px; padding: .65rem .7rem; cursor: pointer;
+  border: 1px solid var(--town-panel-border); border-radius: 7px;
+  background: var(--town-panel-bg); color: var(--town-panel-ink);
+  font-weight: 650; overflow-wrap: anywhere;
+}
+#game #town-panel .town-options > summary:focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+#game #town-panel .town-options[open] > summary { margin-bottom: .45rem; }
+#game #town-panel .town-options { min-width: 0; }
+
+#game #town-panel #town-edit-options { flex: 1 1 230px; max-width: 100%; }
+#game #town-panel #town-edit-options label[for="map-palette"] { width: 100%; }
