@@ -1,0 +1,42 @@
+name: V118 multi wall clock theme (isolated)
+on:
+  push:
+    branches: ['validation/v118-multi-wall-theme-20261205']
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        hour: [7, 22]
+    env:
+      V118_BOUNDARY: ${{ matrix.hour }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal multi wall boundary
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=434f343a3c16f37a82c536eff4aa8639a52aee1e
+          TREE=7d435910dc1fe1bce35b6501f88e93c1acb3c614
+          DIR="$RUNNER_TEMP/v118-multi-wall"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/time-theme.js)" = 102044e78cdf16ef635ab8417db66de5c9409a25
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = e6b6d1651938ecd27fd6b8bb239419e22bbe5d52
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = dbfdd53dc83958af17bbb1407d88ca8b12a16f03
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v118-multi-wall-theme.mjs
+          echo "V118_EXACT target=$TARGET tree=$TREE hour=$V118_BOUNDARY human=false"
+          cp web/scripts/v118-multi-wall-theme.mjs "$DIR/web/tests/v118-multi-wall-theme.mjs"
+          cd "$DIR/web"
+          node --check tests/v118-multi-wall-theme.mjs
+          node --test tests/v118-multi-wall-theme.mjs
