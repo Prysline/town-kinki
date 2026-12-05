@@ -1,7 +1,10 @@
 import {createCraftingRoutes} from "../src/routes/crafting.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
@@ -22,8 +25,8 @@ const goods=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",im
   }).filter(x=>x.length===33);
 const now=Date.parse("2026-11-21T10:00:00Z");
 let lineSequence=1000;
-function setup({building=true}={}){
-  const db=new DatabaseSync(":memory:");
+function setup({building=true,filename=":memory:"}={}){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -321,4 +324,45 @@ test("crafting output identity is not recycled after controlled removal; own rec
     assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2 AND source_line=?").get(other.sourceLine),otherRow);
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：合成保留本人已刪列、回滾、重開及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-craft-identity-"));
+  const filename=join(dir,"craft.sqlite");
+  let db;
+  try{
+    db=setup({filename});
+    // Controlled prior acquisition/removal, not a public cleanup operation.
+    for(const [userId,sourceLine] of [[1,9000000],[2,10000000]]){
+      const line=seed(db,"冷蔵庫",1,userId,{origin:"__web_coupon__"});
+      db.prepare("UPDATE legacy_inventory_items SET source_line=? WHERE user_id=? AND source_line=?").run(sourceLine,userId,line);
+      assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),sourceLine);
+    }
+    const fridge=seed(db,"冷蔵庫",2),coffee=seed(db,"コーヒー",2);
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_item_usage","legacy_inventory_identity","crafting_transactions"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    db.exec("CREATE TRIGGER reject_craft_identity BEFORE INSERT ON crafting_transactions BEGIN SELECT RAISE(ABORT,'craft identity fault'); END");
+    assert.throws(()=>make(db,"アイスコーヒー",1,"craft_cross_origin"),/craft identity fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_craft_identity");
+    const result=make(db,"アイスコーヒー",1,"craft_cross_origin");
+    assert.equal(result.sourceLine,9000001);
+    assert.equal(remaining(db,fridge),1);
+    assert.equal(remaining(db,coffee),1);
+    assert.equal(legacyInventorySeenLine(db,1),9000001);
+    assert.equal(legacyInventorySeenLine(db,2),10000000);
+    const row=crafted(db,"アイスコーヒー");
+    assert.equal(row.source_line,result.sourceLine);
+    assert.equal(row.durability,result.addedDurability);
+    assert.ok(["","0"].includes(JSON.parse(row.raw_fields_json)[31]));
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    const replay=make(db,"アイスコーヒー",1,"craft_cross_origin");
+    assert.equal(replay.sourceLine,result.sourceLine);
+    assert.equal(replay.replayed,true);
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

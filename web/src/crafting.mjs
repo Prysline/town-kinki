@@ -4,6 +4,7 @@ import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
 import {LEGACY_ITEM_FIELDS} from "./legacy-inventory.mjs";
 import {initLegacyItemUseTables} from "./legacy-item-use.mjs";
 import {readTownMap} from "./town-storage.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
 export const CRAFTING_SYMBOL="合成";
 export const CRAFTING_ITEM_ORIGIN="__web_crafting__";
@@ -124,7 +125,7 @@ function nextLine(db,userId){
     "UNION ALL SELECT source_line FROM crafting_transactions WHERE user_id=?",
     "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?)"
   ].join(" ")).get(userId,userId,userId).n;
-  const value=Math.max(CRAFTING_LINE_START,max+1);
+  const value=Math.max(CRAFTING_LINE_START,max+1,legacyInventorySeenLine(db,userId)+1);
   if(!Number.isSafeInteger(value))throw new Error("合成物品流水號超出安全範圍");
   return value;
 }
