@@ -1,4 +1,4 @@
-name: V117 post-M218 formal V48 exact recheck (DO NOT MERGE)
+name: V118 A165 candidate V51 exact recheck (DO NOT MERGE)
 on:
   push:
     branches: [validation/v103-formal-u-recheck-20261204]
@@ -13,10 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - subject: formal-post-m218-v48-original
-            sha: 8dbf3ab18eabc379f2d1e140df874efbc87920e3
-            tree: c0431b234166b6257f5551e1af9fc929ac7d3a54
-            kind: v48
+          - subject: candidate-a165-v51-original
+            sha: 67d4d27191d6d7b23ba1d22fb4813d27bf4da263
+            tree: 0bb1e68144f2b5c9ce4f237defb0f8ad8b4701b5
+            kind: v51
     steps:
       - uses: actions/checkout@v4
         with:
