@@ -7,6 +7,7 @@ import { renderCouponShopView } from "./modules/coupon-view.js";
 import { renderTowns as renderStationTowns } from "./modules/station-view.js";
 import { renderRoadTravelView } from "./modules/road-travel-view.js";
 import { townCellAction } from "./town-home.js";
+import {createHorseRaceUI} from "./modules/horse-race.js";
 import {createStockUI} from "./modules/stock.js";
 import {shouldReturnToTown,canReturnToTown,returnReceiptKey} from "./modules/town-return.js";
 import { displayLoto6DrawReason,formatLoto6DrawNotice } from "./loto6-display.js";
@@ -550,6 +551,7 @@ function renderTownMap() {
             if(cell.key==="リサイ")renderRecycle();
             if(cell.key==="問屋")renderWholesale();
             if(cell.key==="株")stockUI.open();
+            if(cell.key==="競馬")horseRaceUI.open();
           }
           else if(destination.kind==="station"){
             el("town-rail-options").open=true;
@@ -3533,6 +3535,12 @@ el("c-league-payment").addEventListener("change",cLeagueCost);
 el("c-league-play").onclick=()=>submitCLeague("play",{});
 el("c-league-open").onclick=()=>submitCLeague("open",{});
 
+const horseRaceUI=createHorseRaceUI({getState:()=>state,request:api,money,
+  applyState:next=>{
+    state=next;
+    if(next.horseRaceResult?.status==="completed")activeFacilityTab="games";
+    render();
+  }});
 let onsenBusy=false;
 let pendingOnsenEntry=null;
 function onsenDuration(seconds){
@@ -3647,7 +3655,9 @@ function render() {
   if(lobby)text("solo-character-name",state.character.name);
   el("landing").hidden=Boolean(state.character)&&!lobby;
   const bathing=Boolean(state.onsen?.active);
-  el("game").hidden = !state.character || lobby || bathing;
+  const racing=Boolean(state.horseRace?.active)&&!bathing;
+  el("game").hidden = !state.character || lobby || bathing || racing;
+  horseRaceUI.render(Boolean(state.character)&&!lobby&&!bathing);
   el("onsen-active-screen").hidden=!bathing||lobby||!state.character;
   el("logout").hidden = !state.user || lobby || (solo && !state.character);
   el("logout").textContent=solo?"離開遊戲":"登出";
@@ -3662,6 +3672,11 @@ function render() {
   }
   if(bathing){
     renderActiveOnsen();
+    updateCompactVisibility();
+    el("event-popup").hidden=true;
+    return;
+  }
+  if(racing){
     updateCompactVisibility();
     el("event-popup").hidden=true;
     return;
@@ -4219,6 +4234,9 @@ el("salary-payment").addEventListener("change",async()=>{
   catch (error) { notify("無法連線至遊戲伺服器：" + error.message, true); }
 })();
 setInterval(async () => {
-  if (!state?.character||onsenBusy||townReturnBusy||townReturnInFlight||stockUI.busy()) return;
-  try { state = await api("state"); render(); } catch {}
+  if (!state?.character||onsenBusy||townReturnBusy||townReturnInFlight||stockUI.busy()||horseRaceUI.isBusy()||state.horseRace?.active) return;
+  try {
+    const next=await api("state");
+    if(!horseRaceUI.isBusy()&&!state?.horseRace?.active&&!onsenBusy&&!townReturnBusy&&!townReturnInFlight&&!stockUI.busy()){state=next;render();}
+  } catch {}
 }, 30000);
