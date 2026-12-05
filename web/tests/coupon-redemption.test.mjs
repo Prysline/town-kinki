@@ -1,7 +1,12 @@
 import {createCouponRoutes} from "../src/routes/coupon.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {parseLegacyRetailCatalog} from "../src/retail.mjs";
+import {initGiftTables,convertToGift,sendGift} from "../src/gift-shop.mjs";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
@@ -9,7 +14,7 @@ import {parseLegacyCouponCatalog} from "../src/coupon-catalog.mjs";
 import {initCouponRedemptionTables,COUPON_ITEM_ORIGIN,COUPON_INVENTORY_LIMIT,
   listCouponRewards,listCouponRedemptions,redeemEventCoupon} from "../src/coupon-redemption.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
-import {initTownMapTable,storeTownMap} from "../src/town-storage.mjs";
+import {initTownMapTable,storeTownMap,readTownMap} from "../src/town-storage.mjs";
 import {listLegacyInventoryItems} from "../src/legacy-inventory.mjs";
 import {getCouponBalance} from "../src/events.mjs";
 
@@ -17,8 +22,8 @@ const catalog=parseLegacyCouponCatalog(decodeLegacyText(
   readFileSync(new URL("../../dat_dir/coupon.cgi",import.meta.url))));
 // 使用執行當下時間，避免「日」耐久獎品跨日後被當成過期物品。
 const now=Date.now();
-function fixture({balance=4,building=true}={}){
-  const db=new DatabaseSync(":memory:");
+function fixture({balance=4,building=true,filename=":memory:"}={}){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -307,4 +312,67 @@ test("普通持有物身份契約：已清空兌換獎品不重用本人歷史�
     assert.deepEqual({...db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2").get()},otherItem);
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   }finally{db.close();}
+});
+
+
+test("優惠券新列保留跨來源已刪禮品身份、本人隔離、重開與故障回滾",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-coupon-cross-source-"));
+  const filename=join(dir,"identity.sqlite");
+  let db;
+  try{
+    db=fixture({balance:4,filename});
+    db.exec("ALTER TABLE characters ADD COLUMN money INTEGER NOT NULL DEFAULT 250000");
+    initGiftTables(db);
+    const tiles=Array(192).fill("");tiles[0]="クーポン";tiles[1]="ギフト屋";
+    storeTownMap(db,0,{tiles},"web-edited");
+    const retail=parseLegacyRetailCatalog(decodeLegacyText(
+      readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+    const sample=retail.find(x=>x.name==="油取り紙"&&x.durabilityUnit==="回");
+    assert.ok(sample);
+    const fields=[...sample.rawFields];fields[30]=String(Math.floor(now/1000));
+    const oldLine=9000000,otherLine=10000000;
+    const insert=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_retail__',?,?,?,?,?,?,?,?,?)");
+    // Controlled pre-existing purchase rows; conversion and full send are real.
+    for(const [userId,line] of [[1,oldLine],[2,otherLine]])
+      insert.run(userId,line,fields[0],fields[1],fields[9],Number(fields[21]),fields[22],Number(fields[30]),0,JSON.stringify(fields));
+    const oldId=db.prepare("SELECT id FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(oldLine).id;
+    const converted=convertToGift(db,1,{sourceLine:oldLine,quantity:0,requestId:"coupon_cross_convert",now,
+      hasBuilding:(symbol,townId)=>readTownMap(db,townId).tiles.includes(symbol)});
+    assert.equal(converted.giftSourceLine,oldLine);
+    const sentArgs={sourceLine:oldLine,quantity:Number(fields[21]),recipientName:"其他角色",requestId:"coupon_cross_send",now};
+    const sent=sendGift(db,1,sentArgs);
+    assert.equal(sent.giftSourceLine,otherLine+1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_inventory_items WHERE user_id=1").get().n,0);
+    assert.equal(legacyInventorySeenLine(db,1),oldLine);
+    assert.equal(legacyInventorySeenLine(db,2),otherLine+1);
+    const history=()=>db.prepare("SELECT * FROM gift_events ORDER BY id").all().map(x=>({...x}));
+    const receipts=history();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initCouponRedemptionTables(db);
+    assert.equal(legacyInventorySeenLine(db,1),oldLine);
+    assert.equal(getCouponBalance(db,1),4);
+    db.exec("CREATE TRIGGER fail_cross_coupon BEFORE INSERT ON coupon_redemptions BEGIN SELECT RAISE(ABORT,'cross coupon fault'); END");
+    assert.throws(()=>redeem(db,"coupon_cross_redeem"),/cross coupon fault/);
+    assert.equal(getCouponBalance(db,1),4);
+    assert.equal(stored(db).length,0);
+    assert.equal(legacyInventorySeenLine(db,1),oldLine);
+    assert.deepEqual(history(),receipts);
+    db.exec("DROP TRIGGER fail_cross_coupon");
+    const result=redeem(db,"coupon_cross_redeem");
+    assert.equal(result.sourceLine,oldLine+1);
+    assert.equal(stored(db)[0].source_line,oldLine+1);
+    assert.notEqual(stored(db)[0].id,oldId);
+    assert.equal(legacyInventorySeenLine(db,1),oldLine+1);
+    assert.equal(legacyInventorySeenLine(db,2),otherLine+1);
+    assert.equal(getCouponBalance(db,1),3);
+    assert.deepEqual(redeem(db,"coupon_cross_redeem"),{...result,replayed:true});
+    const replay=sendGift(db,1,sentArgs);
+    assert.equal(replay.replayed,true);
+    assert.equal(replay.giftSourceLine,sent.giftSourceLine);
+    assert.equal(replay.sourceLine,oldLine);
+    assert.equal(replay.recipientUserId,2);
+    assert.deepEqual(history(),receipts);
+    assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

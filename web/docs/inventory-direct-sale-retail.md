@@ -134,3 +134,9 @@
 
 - 直接抽取 event.pl 的 get_itm/get_itm2、battle.cgi 的 otosi_item、obatyan.cgi 的 get_itm、town_lib.pl 的 item_get 與實際 syouhin_sprit/syouhin_temp，受控固定時間及獨立暫存 mono.cgi，不修改凍結原版；五種來源分別驗證同名同類兩列（含原零耐久）全原位累加、不同類同名不動、前後原列不動、無匹配 append 的33欄及全25原始列即使匹配仍拒絕。此為原版文件操作 oracle，不是完整 CGI 登入或玩家自然機率。
 - Web 事件目前以 heldInventoryRows/usage、鬥技場/大阪限制自身 origin 且 find 首筆，MB 空單位與大阪隔離契約仍保留。須新 CI 原始實證及後續真 Web 取得差分，不先放寬已核行序、分類、清掃或價格權威。
+
+
+### A13.66 優惠券分配接入本人跨來源身份保留（候選，待原始 CI）
+
+- A13.65 migration 216aced6 與 c8c205b0 的 Push/PR 原始雙 1082/1082 已重新核證。兌換新列在原 BEGIN IMMEDIATE 中合併本人現存／兌換／使用歷史與 legacyInventorySeenLine；不改券點、獎品原始欄、既有回執、排序或持有物權威。
+- 新回歸從受控既有高行號百貨列走真禮品轉換／全數寄送刪列，跨來源再真兌換，驗本人與對方高行號隔離、SQLite 重開、回執重送及故障時券點、持有物、身份上界一起回滾。既有購入列為 fixture，非真百貨購入或真人流程。僅優惠券分配器接線，不宣稱所有來源、普通出售或清掃完成。

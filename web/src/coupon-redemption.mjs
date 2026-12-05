@@ -2,6 +2,7 @@
 // 完整 33 欄獎品入庫。Web 此階段只扣 character_coupons 的「事件所得」點數；
 // 原始 mono.cgi 匯入券仍為唯讀封存，不合併或隱性扣除。
 import {initLegacyInventoryTables} from "./legacy-inventory.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 import {getCouponBalance} from "./events.mjs";
 import {requireLegacyCouponReward} from "./coupon-catalog.mjs";
 import {readTownMap} from "./town-storage.mjs";
@@ -115,7 +116,7 @@ export function redeemEventCoupon(db,userId,catalog,{
       "UNION ALL SELECT source_line FROM coupon_redemptions WHERE user_id=?",
       "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?)"
     ].join(" ")).get(userId,userId,userId).max_line;
-    const sourceLine=Math.max(PRIZE_START_LINE,max+1);
+    const sourceLine=Math.max(PRIZE_START_LINE,Math.max(max,legacyInventorySeenLine(db,userId))+1);
     if(!Number.isSafeInteger(sourceLine)||sourceLine<=0)
       throw new Error("獎品來源行號已超出安全範圍");
     const seconds=Math.floor(now/1000);
