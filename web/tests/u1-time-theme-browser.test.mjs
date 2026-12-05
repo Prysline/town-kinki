@@ -252,7 +252,35 @@ async function assertTheme(cdp,phase,mapSelector){
   assert.equal(actual.map,rgb(map));
   assert.ok(actual.mapImage.includes("/legacy-assets/"),"original map background retained");
   assert.equal(actual.cells,192);
-  if(mapSelector==="#town-map")assert.equal(actual.selected,rgb(action));
+  if(mapSelector==="#town-map"){
+    assert.equal(actual.selected,rgb(action));
+    if(VARIANT==="after")await assertTownOverview(cdp);
+  }
+}
+async function assertTownOverview(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json();
+    const heading=document.querySelector('#town-page-name'),clock=document.querySelector('#town-page-time');
+    const nav=document.querySelector('#facility-shortcuts'),map=document.querySelector('#town-map');
+    const buttons=[...nav.querySelectorAll('button')],r=nav.getBoundingClientRect();
+    const instant=Date.parse(clock.dateTime);
+    const format=new Intl.DateTimeFormat('zh-TW',{timeZone:s.gameTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    return {town:heading.textContent,expected:s.towns.find(t=>t.id===s.character.townId).name,clock:clock.textContent,
+      formatted:format.format(new Date(instant)),drift:Math.abs(s.gameTimeMs-instant),
+      width:innerWidth,columns:getComputedStyle(nav).gridTemplateColumns.split(' ').length,
+      controls:buttons.map(e=>({height:e.getBoundingClientRect().height,inside:e.getBoundingClientRect().left>=r.left-1&&e.getBoundingClientRect().right<=r.right+1,facility:e.dataset.facility})),
+      axes:map.querySelectorAll('.map-axis').length,cells:map.querySelectorAll('button.map-cell').length,
+      cellWidth:map.querySelector('button.map-cell').getBoundingClientRect().width,
+      hint:getComputedStyle(document.querySelector('#town-map-scroll-hint')).display};
+  })()`);
+  assert.equal(a.town,a.expected,"town heading uses live resident town");
+  assert.equal(a.clock,a.formatted,"heading uses server timezone, not browser timezone");
+  assert.ok(a.drift<10000,"heading clock must match server snapshot: "+JSON.stringify(a));
+  assert.equal(a.columns,a.width<=800?3:a.width<=1100?4:6);
+  assert.equal(a.controls.length,11);
+  assert.ok(a.controls.every(c=>c.height>=44&&c.inside&&c.facility),JSON.stringify(a.controls));
+  assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
+  assert.equal(a.hint==="none",a.width>800);
 }
 async function capture(cdp,name,manifest){
   if(!CAPTURE)return;
@@ -322,6 +350,10 @@ async function createResident(cdp,name){
   assert.equal((await state(cdp)).name,name);
 }
 async function bankTab(cdp){
+  if(VARIANT==="after"){
+    await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
+    await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","town shortcut opens existing bank pane");
+  }
   await click(cdp,"#facility-tab-bank");
   await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","bank pane reachable");
 }
@@ -412,7 +444,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();
