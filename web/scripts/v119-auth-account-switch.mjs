@@ -306,8 +306,12 @@ const sessionCookie=async(cdp,url)=>{const x=(await cdp.send("Network.getCookies
 async function assertActor(cdp,a,expected){
  const s=await state(cdp);assert.equal(s.user,a.username);assert.equal(s.name,a.name);if(expected){assert.equal(s.money,expected.money);assert.equal(s.bank,expected.bank);assert.deepEqual(s.ledger,expected.ledger);}return s;
 }
+async function resultDialog(cdp,message){
+ await until(cdp,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(message)+")","actual response dialog "+message);
+ await click(cdp,"#result-dialog-close");await until(cdp,"document.querySelector('#result-dialog')?.open===false","result dialog closed");
+}
 async function logout(cdp,web,cookie){
- await top(cdp);await click(cdp,"#logout");await until(cdp,authReady+"&&document.querySelector('#landing-login-link').getAttribute('aria-selected')==='true'","logout reset login");await closeResult(cdp);
+ await top(cdp);await click(cdp,"#logout");await until(cdp,authReady+"&&document.querySelector('#landing-login-link').getAttribute('aria-selected')==='true'","logout reset login");await resultDialog(cdp,"已登出多人模式帳號");
  assert.deepEqual(await tab(cdp),loginTab);assert.deepEqual(await state(cdp),{user:null,name:null,money:null,bank:null,ledger:[]});
  const revoked=await api(web,"state",undefined,cookie);assert.equal(revoked.status,200);assert.equal(revoked.result.user,null);assert.equal(revoked.result.character,null);
  assert.equal((await api(web,"bank",{action:"deposit",amount:1},cookie)).status,401);
@@ -330,14 +334,14 @@ test("V119 U290 actual deep-link registration, two account switches and revoked 
   for(const [i,a] of actors.entries()){
    if(i===1){await click(chrome,"#landing-register-link");await until(chrome,"document.activeElement.id==='register-form'","register focus");assert.deepEqual(await tab(chrome),registerTab);}
    for(const k of ["username","password"])await replaceInput(chrome,'#register-form [name="'+k+'"]',a[k]);
-   await click(chrome,'#register-form button[type="submit"]');await until(chrome,CREATE_FORM_READY_EXPRESSION,"actual new account");await closeResult(chrome);
+   await click(chrome,'#register-form button[type="submit"]');await until(chrome,CREATE_FORM_READY_EXPRESSION,"actual new account");await resultDialog(chrome,"帳號已建立，請建立角色");
    assert.equal((await state(chrome)).user,a.username);assert.equal((await state(chrome)).name,null);
-   await replaceInput(chrome,'#create-form [name="name"]',a.name);await wheelToControl(chrome,"#create-submit",{requireMovement:true});await click(chrome,"#create-submit");await until(chrome,gameReady,"actual new character");await closeResult(chrome);
+   await replaceInput(chrome,'#create-form [name="name"]',a.name);await wheelToControl(chrome,"#create-submit",{requireMovement:true});await click(chrome,"#create-submit");await until(chrome,gameReady,"actual new character");await resultDialog(chrome,"角色建立完成");
    const before=await assertActor(chrome,a);assert.ok(before.money>=a.deposit);assert.equal(before.bank,0);assert.deepEqual(before.ledger,[]);
    await click(chrome,"#facility-tab-bank");await until(chrome,"document.querySelector('#facility-pane-bank')?.hidden===false","actual bank pane");
    await replaceInput(chrome,'#bank-form [name="amount"]',String(a.deposit));await click(chrome,'#bank-form button[value="deposit"]');
    await until(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.character?.bank==="+a.deposit+"})()","actual deposited");
-   await closeResult(chrome);const after=await assertActor(chrome,a);assert.equal(after.money,before.money-a.deposit);assert.equal(after.bank,a.deposit);assert.equal(after.ledger.length,1);assert.equal(after.ledger[0].credit,a.deposit);assert.equal(after.ledger[0].balance,a.deposit);expected.push(after);
+   await resultDialog(chrome,"存款完成");const after=await assertActor(chrome,a);assert.equal(after.money,before.money-a.deposit);assert.equal(after.bank,a.deposit);assert.equal(after.ledger.length,1);assert.equal(after.ledger[0].credit,a.deposit);assert.equal(after.ledger[0].balance,a.deposit);expected.push(after);
    const cookie=await sessionCookie(chrome,web.url);await logout(chrome,web,cookie);assert.equal(inspect(dir).sessions,0);
   }
   const persisted=inspect(dir);assert.equal(persisted.players.length,2);assert.equal(persisted.ledger.length,2);
@@ -354,7 +358,7 @@ test("V119 U290 actual deep-link registration, two account switches and revoked 
     throw error;
    }
    console.log("V119_AUTH_SWITCH_STEP "+JSON.stringify({actor:a.username,trace:trace.slice(startTrace),runtime:runtime.slice(startRuntime)}));
-   await closeResult(chrome);await assertActor(chrome,a,expected[i]);
+   await resultDialog(chrome,"登入成功");await assertActor(chrome,a,expected[i]);
    const cookie=await sessionCookie(chrome,web.url);await logout(chrome,web,cookie);assert.deepEqual(inspect(dir),persisted);
   }
   console.log("V119_AUTH_SWITCH "+JSON.stringify({players:persisted.players,ledger:persisted.ledger,directRegisterHash:true,actualMobileChrome:true,actualRegister:2,actualLogin:2,wrongPasswordRejected:true,revokedSessions:4,bankMutationsByRevokedSessionDenied:4,actualDeposits:[11,22],identityAndLedgerIsolation:true,noCredentialOrTokenPrinted:true,noDatabaseWrites:true,human:false}));
