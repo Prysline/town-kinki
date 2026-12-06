@@ -920,8 +920,34 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     assert.deepEqual(await read(sender),sent);assert.deepEqual(await read(receiver),received);
     // Insufficient term funds are a real product refusal, not a fabricated success.
     await type(sender,'#term-deposit-form [name="units"]',"1");
-    await click(sender,'#term-deposit-form button[type="submit"]');
-    await rejected(sender,"現金餘額不足以存入定期存款");
+    // Observe the original single gesture without changing focus, layout, feedback or request.
+    // A prior rejection is above the term form; native change may clear it while clicking.
+    await evaluate(sender,`(()=>{
+      const form=document.querySelector('#term-deposit-form'),button=form.querySelector('button[type=submit]');
+      const entries=[];
+      const snapshot=event=>{
+        const r=button.getBoundingClientRect(),target=event?.target;
+        const x=event?.clientX,y=event?.clientY;
+        const hit=Number.isFinite(x)&&Number.isFinite(y)?document.elementFromPoint(x,y):null;
+        const label=e=>e?.tagName?{tag:e.tagName,id:e.id||'',name:e.name||'',form:e.form?.id||e.closest?.('form')?.id||''}:null;
+        return {type:event?.type||'snapshot',trusted:event?.isTrusted??null,target:label(target),
+          hit:label(hit),x:x??null,y:y??null,scrollY,button:{top:r.top,bottom:r.bottom,left:r.left,right:r.right,disabled:button.disabled},
+          active:label(document.activeElement),feedback:[...document.querySelectorAll('.operation-feedback')].map(e=>({text:e.textContent,top:e.getBoundingClientRect().top})),
+          units:form.elements.units.value};
+      };
+      const events=['pointerdown','pointerup','click','submit','change','focus','blur','invalid'];
+      const observe=event=>entries.push(snapshot(event));
+      for(const type of events)document.addEventListener(type,observe,true);
+      window.__u5bTermTrace={entries,finish(){for(const type of events)document.removeEventListener(type,observe,true);return {entries,final:snapshot()}}};
+      entries.push(snapshot());return true;
+    })()`);
+    try{
+      await click(sender,'#term-deposit-form button[type="submit"]');
+      await rejected(sender,"現金餘額不足以存入定期存款");
+    }finally{
+      const gesture=await evaluate(sender,"window.__u5bTermTrace.finish()");
+      console.log("U5B3_TERM_TRACE "+JSON.stringify({gesture,traffic:sender.bankTraffic(),human:false}));
+    }
     await checkTraffic(sender,"/api/bank/term",400,1);
     assert.deepEqual(await read(sender),sent);
     assert.equal(await evaluate(sender,"document.querySelector('#term-cancel').disabled"),true);
