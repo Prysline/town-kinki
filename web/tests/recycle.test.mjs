@@ -2,7 +2,10 @@ import test from "node:test";
 import {projectPurchasedDirectSale,listPurchasedDirectSaleProjections,projectRetailDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {createRecycleRoutes} from "../src/routes/recycle.mjs";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
@@ -14,8 +17,8 @@ import {
 const original=decodeLegacyText(readFileSync(new URL("../../recycle.cgi",import.meta.url)));
 const now=Date.parse("2026-11-20T12:00:00Z");
 const options=(requestId,extra={})=>({requestId,now,hasBuilding:()=>true,...extra});
-function fixture(){
-  const db=new DatabaseSync(":memory:");
+function fixture(filename=":memory:"){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -330,4 +333,58 @@ test("回收合法出售刪列與再次購入保持本人歷史身份，舊買�
     assert.equal(db.prepare("SELECT status FROM recycle_listings WHERE id=?").get(other.newListingId).status,"active");
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：回收買入、原貨架交易回滾、再售、重開及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-recycle-cross-"));
+  const filename=join(dir,"recycle.sqlite");
+  let db;
+  try{
+    db=fixture(filename);
+    seed(db,{userId:1,name:"回收來源",tanka:100000,durability:5});
+    const sale=sellToRecycle(db,1,{sourceLine:1000001,...options("recycle_cross_sale")});
+    assert.equal(sale.amount,200000);
+    // Controlled prior cross-origin rows, not public acquisition or cleanup.
+    for(const [userId,sourceLine] of [[2,9000000],[3,12000000]]){
+      seed(db,{userId,sourceLine,origin:"__web_gift__",name:"已刪身份"});
+      assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,sourceLine).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),sourceLine);
+    }
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_item_usage",
+      "legacy_inventory_identity","recycle_listings","recycle_transactions"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const purchase={listingId:sale.newListingId,...options("recycle_cross_buy")};
+    const before=snapshot();
+    db.exec("CREATE TRIGGER reject_cross_recycle BEFORE INSERT ON recycle_transactions BEGIN SELECT RAISE(ABORT,'recycle identity fault'); END");
+    assert.throws(()=>buyFromRecycle(db,2,purchase),/recycle identity fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_cross_recycle");
+    const bought=buyFromRecycle(db,2,purchase);
+    assert.equal(bought.sourceLine,9000001);
+    assert.equal(bought.amount,-160000);
+    const item=row(db,2,bought.sourceLine);
+    assert.equal(item.category,"リサイクル");
+    assert.equal(JSON.parse(item.raw_fields_json)[31],"32000");
+    assert.equal(projectPurchasedDirectSale(item,now+60000).price,160000);
+    assert.equal(legacyInventorySeenLine(db,2),9000001);
+    assert.equal(legacyInventorySeenLine(db,3),12000000);
+    const later=now+RECYCLE_WAIT_MS;
+    const again=sellToRecycle(db,2,{sourceLine:bought.sourceLine,...options("recycle_cross_resale",{now:later})});
+    assert.equal(again.amount,160000);
+    assert.equal(row(db,2,bought.sourceLine),undefined);
+    const rebought=buyFromRecycle(db,2,{listingId:again.newListingId,...options("recycle_cross_rebuy",{now:later})});
+    assert.equal(rebought.sourceLine,9000002);
+    assert.notEqual(row(db,2,rebought.sourceLine).id,item.id);
+    assert.equal(legacyInventorySeenLine(db,3),12000000);
+    const saved=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.deepEqual(buyFromRecycle(db,2,purchase),{...bought,replayed:true});
+    const repeatedSale=sellToRecycle(db,2,{sourceLine:bought.sourceLine,...options("recycle_cross_resale",{now:later})});
+    assert.equal(repeatedSale.replayed,true);
+    assert.equal(repeatedSale.sourceLine,bought.sourceLine);
+    assert.equal(repeatedSale.amount,again.amount);
+    assert.deepEqual(buyFromRecycle(db,2,{listingId:again.newListingId,...options("recycle_cross_rebuy",{now:later})}),{...rebought,replayed:true});
+    assert.deepEqual(snapshot(),saved);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
