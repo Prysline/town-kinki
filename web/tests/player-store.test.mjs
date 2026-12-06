@@ -274,8 +274,24 @@ test("ordered ordinary sale candidate cannot skip earlier held rows or substitut
     ensureRetailDay(db,[retailItem],day,()=>0);
     const retail=buyRetailItem(db,2,[retailItem],{shop:"depart1",sku:retailItem.sku,
       requestId:"store_order_sale_02",now:now+1000,day,hasBuilding:()=>true});
+    // Current real purchases reserve identities across origins; append order
+    // remains independently recorded. Recreate the old namespace only in this
+    // controlled historical counterexample, not as a current allocator result.
+    const [currentFirst,currentSecond]=heldInventoryRows(db,2,now+60000);
+    assert.equal(currentFirst.source_line,player.sourceLine);
+    assert.equal(currentSecond.source_line,retail.sourceLine);
+    assert.ok(retail.sourceLine>player.sourceLine);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[currentFirst.id,currentSecond.id]);
+    const purchase=db.prepare("SELECT id,source_line FROM retail_purchases WHERE user_id=2 AND request_id='store_order_sale_02'").get();
+    assert.equal(purchase.source_line,retail.sourceLine);
+    const historicalRetailLine=1000000+purchase.id;
+    assert.ok(historicalRetailLine<player.sourceLine);
+    assert.equal(db.prepare("UPDATE legacy_inventory_items SET source_line=? WHERE user_id=2 AND id=? AND source_line=?")
+      .run(historicalRetailLine,currentSecond.id,retail.sourceLine).changes,1);
+    assert.equal(db.prepare("UPDATE retail_purchases SET source_line=? WHERE id=? AND user_id=2")
+      .run(historicalRetailLine,purchase.id).changes,1);
     const [a,b]=heldInventoryRows(db,2,now+60000);
-    assert.equal(a.source_line,retail.sourceLine);
+    assert.equal(a.source_line,historicalRetailLine);
     assert.equal(b.source_line,player.sourceLine);
     assert.ok(a.id>b.id,"source line namespaces are not purchase chronology");
     // Actual player-store then retail append, independent of source namespaces.

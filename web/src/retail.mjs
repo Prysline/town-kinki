@@ -8,6 +8,7 @@ import { initInventoryTables,insuranceCoverage,DAY_MS } from "./inventory.mjs";
 import { VENDING_SHOP,VENDING_SYMBOL,ensureVendingRotation } from "./vending.mjs";
 import { supportsLegacyItemUse } from "./legacy-item-use.mjs";
 import { ordinaryReplenishedDurability, ordinaryReplenishmentAllowed } from "./purchase-replenishment.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
 export const RETAIL_SHOPS=Object.freeze({depart1:"デパ",depart2:"デパ2"});
 export const RETAIL_DAILY_LIMIT=110;
@@ -189,6 +190,22 @@ function ownedCategory(item){
   if(item.effect.includes("ファ"))return "ファーストフード";
   return item.category;
 }
+// New retail/vending identity, not mono.cgi order. Keep the old purchase-ID
+// namespace as a floor, never as a derivation of the actual item reference.
+// This runs within the existing purchase transaction after receipt insertion.
+function nextRetailSourceLine(db,userId,purchaseId){
+  const seen=db.prepare([
+    "SELECT COALESCE(MAX(line),0) n FROM (",
+    "SELECT source_line AS line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM retail_purchases WHERE user_id=?",
+    "UNION ALL SELECT card_source_line FROM retail_purchases WHERE user_id=? AND payment='bank'",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId,userId).n;
+  const next=Math.max(RETAIL_SOURCE_LINE+purchaseId,seen+1,legacyInventorySeenLine(db,userId)+1);
+  if(!Number.isSafeInteger(next)||next<=0)throw new Error("購物流水號超出範圍");
+  return next;
+}
 export function buyRetailItem(db,userId,catalog,{
   shop,sku,requestId,now,day,hasBuilding,quantity=1,payment="cash",cardSourceLine,
   timeZone="Asia/Taipei"
@@ -310,7 +327,7 @@ export function buyRetailItem(db,userId,catalog,{
     ].join(" ")).run(userId,shop,sku,item.name,total,requestId,now,
       quantity,payment,payment==="bank"?cardSourceLine:null,existing?1:0);
     const purchaseId=Number(insert.lastInsertRowid);
-    const sourceLine=existing?.source_line??RETAIL_SOURCE_LINE+purchaseId;
+    const sourceLine=existing?.source_line??nextRetailSourceLine(db,userId,purchaseId);
     if(!Number.isSafeInteger(sourceLine))throw new Error("購物流水號超出範圍");
     if(existing){
       let fields;

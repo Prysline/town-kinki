@@ -170,3 +170,8 @@
 ### A13.71 B聯賽與大阪跨來源身份接線（候選）
 
 - 真戰鬥獎品新列分配納入 legacyInventorySeenLine，保留9000000/10000000起始值、原戰鬥、原始/核准修正的獎品欄位、空白耐久單位、同名累加、容量判定、冷卻及回執。受控已刪列、高水位隔離、實際戰鬥原交易回滾、獎品重新分配及重啟重送；不改戰鬥公式、來源價格、原版行序或公開清掃。新CI待核。
+
+### A13.72 百貨／自販機共用新身份分配（候選）
+
+- 兩來源沿用 buyRetailItem 的既有 BEGIN IMMEDIATE；新列取原 1000000+purchaseId floor、本人現存、retail receipt 實際 source_line／bank card_source_line、使用歷史與跨來源 legacyInventorySeenLine 上界。purchaseId 保持原收據主鍵，不再作新物品身份等式；原位續購保留 source_line、id、冷卻、原33欄與原 f31 契約。舊收據不改寫；listRetailPurchases、road-travel 依本人實際 source_line/原來源欄，非 purchaseId 推算。正式 startup 原 receipt reservation 保留。
+- 受控兩帳號已刪跨來源列、舊收據/使用歷史、真百貨與自販機購買、原位續購、兩來源故障全表回滾、重開及重送。既有住宅店後百貨的低 namespace 反例明確改為歷史受控 fixture（先斷言當前真兩來源身份及 append order，再構造舊 namespace；所有原拒絕、等待及冷卻斷言保留）。非公開清掃／真人、不是完整原版行序或普通出售交易。新 CI 待核。

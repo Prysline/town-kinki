@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
+import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation} from "../src/vending.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-use.mjs";
@@ -10,8 +15,8 @@ import {parseLegacyRetailCatalog,retailItemDetails,initRetailTables,ensureRetail
 const original=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));
 const script=decodeLegacyText(readFileSync(new URL("../../command.pl",import.meta.url)));
 const catalog=parseLegacyRetailCatalog(original);
-function fixture(){
-  const db=new DatabaseSync(":memory:");
+function fixture(filename=":memory:"){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users (id INTEGER PRIMARY KEY);",
@@ -375,4 +380,89 @@ test("原版兩款空値万能商品的可觀察效果可用；移動說明不�
   assert.equal(retailItemDetails(vehicle).usage,"unsupported");
   assert.equal(retailItemDetails(alcohol).calories,-300);
   assert.equal(retailItemDetails(alcohol).usage,"supported");
+});
+
+test("百貨與自販機新身份：跨來源已刪列、本人歷史、原位續購、回滾、重開及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-retail-identity-")),filename=join(dir,"retail.sqlite");
+  let db;
+  try{
+    db=fixture(filename);initVendingTables(db);
+    const paper=catalog.find(x=>x.name==="油取り紙");
+    assert.ok(paper&&paper.durabilityUnit==="回");
+    const vendingCatalog=parseLegacyVendingCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/jihanki.cgi",import.meta.url))));
+    const drink=vendingCatalog.find(x=>x.name!==paper.name&&!x.effect.includes("ギフト")&&x.category!=="ギフト"&&x.unitPrice<=100000&&x.durabilityUnit==="回");
+    assert.ok(drink);
+    ensureRetailDay(db,[paper],day,randomIndex);
+    ensureVendingRotation(db,[drink],now,"Asia/Taipei",randomIndex);
+    // Controlled stock and past removed cross-origin rows, not public cleanup.
+    db.prepare("UPDATE retail_stock SET remaining=10").run();
+    db.prepare("UPDATE vending_stock SET remaining=10").run();
+    const insert=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_store__',?,?,?,?,?,?,?,?,?)");
+    const remove=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?");
+    function reserveRemoved(userId,line){
+      const fields=[...paper.rawFields];fields[30]=String(Math.floor(now/1000));fields[31]="1";
+      insert.run(userId,line,fields[0],fields[1],fields[9],paper.durability,"回",Number(fields[30]),0,JSON.stringify(fields));
+      assert.equal(remove.run(userId,line).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),line);
+    }
+    reserveRemoved(1,10000000);reserveRemoved(2,20000000);
+    const history=db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(?,?,?,?,?,?)");
+    history.run(1,11000000,"retail_cross_old_use","fixture","{}",now);
+    const oldReceipt=db.prepare("INSERT INTO retail_purchases(user_id,shop,sku,name,paid,source_line,request_id,created_at,payment,card_source_line) VALUES(1,'depart1','historical','fixture',1,?,'retail_cross_old',?,'bank',?)");
+    oldReceipt.run(12000000,now,13000000);
+    const tables=["characters","legacy_inventory_items","legacy_inventory_identity","legacy_mono_order","legacy_item_usage","legacy_item_use_history","retail_purchases","retail_day","retail_stock","vending_rotation","vending_stock","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const firstOpts=options("depart1",paper.sku,"retail_cross_first");
+    const fault=()=>db.exec("CREATE TRIGGER reject_retail_identity BEFORE UPDATE OF source_line ON retail_purchases BEGIN SELECT RAISE(ABORT,'retail identity fault'); END");
+    const clear=()=>db.exec("DROP TRIGGER reject_retail_identity");
+    let before=snapshot();fault();
+    assert.throws(()=>buyRetailItem(db,1,[paper],firstOpts),/retail identity fault/);
+    assert.deepEqual(snapshot(),before);clear();
+    const first=buyRetailItem(db,1,[paper],firstOpts);
+    assert.equal(first.sourceLine,13000001);
+    assert.equal(first.paid,paper.unitPrice);
+    const originalRow=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    const firstReceipt=db.prepare("SELECT id,source_line FROM retail_purchases WHERE user_id=1 AND request_id=?").get(firstOpts.requestId);
+    assert.equal(firstReceipt.source_line,first.sourceLine);
+    assert.notEqual(firstReceipt.id+1000000,first.sourceLine);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[originalRow.id]);
+    assert.equal(listRetailPurchases(db,1).find(r=>r.sourceLine===12000000).remaining,null);
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,?,?)").run(1,first.sourceLine,paper.durability,now-1000);
+    const renewalOpts=options("depart1",paper.sku,"retail_cross_renew");
+    const renewal=buyRetailItem(db,1,[paper],renewalOpts);
+    assert.equal(renewal.merged,true);assert.equal(renewal.sourceLine,first.sourceLine);
+    const renewed=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").get();
+    assert.equal(renewed.id,originalRow.id);
+    assert.equal(renewed.durability,paper.durability*2);
+    assert.equal(db.prepare("SELECT last_used_at_ms FROM legacy_item_usage WHERE user_id=1").get().last_used_at_ms,now-1000);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[originalRow.id]);
+    const vendingOpts=options("vending",drink.sku,"retail_cross_vending");
+    before=snapshot();fault();
+    assert.throws(()=>buyRetailItem(db,1,[drink],vendingOpts),/retail identity fault/);
+    assert.deepEqual(snapshot(),before);clear();
+    const vending=buyRetailItem(db,1,[drink],vendingOpts);
+    assert.equal(vending.sourceLine,first.sourceLine+1);
+    assert.equal(vending.paid,drink.unitPrice);
+    const vendingRow=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(vending.sourceLine);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[originalRow.id,vendingRow.id]);
+    assert.equal(JSON.parse(vendingRow.raw_fields_json)[31],String(Math.trunc(drink.unitPrice/drink.durability)));
+    const otherOpts=options("vending",drink.sku,"retail_cross_other");
+    const other=buyRetailItem(db,2,[drink],otherOpts);
+    assert.equal(other.sourceLine,20000001);
+    assert.equal(listRetailPurchases(db,2).length,1);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,9999999-2*paper.unitPrice-drink.unitPrice);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,9999999-drink.unitPrice);
+    assert.equal(db.prepare("SELECT remaining FROM retail_stock WHERE shop='depart1'").get().remaining,8);
+    assert.equal(db.prepare("SELECT remaining FROM vending_stock").get().remaining,8);
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    for(const [uid,goods,args,receipt] of [[1,[paper],firstOpts,first],[1,[paper],renewalOpts,renewal],[1,[drink],vendingOpts,vending],[2,[drink],otherOpts,other]]){
+      assert.deepEqual(buyRetailItem(db,uid,goods,args),{...receipt,replayed:true});
+    }
+    assert.deepEqual(snapshot(),committed);
+    assert.throws(()=>buyRetailItem(db,1,[paper],{...firstOpts,quantity:2}),/不同商品、數量/);
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
