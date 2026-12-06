@@ -1,0 +1,62 @@
+name: V124 M52 M53 original replay (isolated)
+on:
+  push:
+    branches: ['validation/v124-m52-m53-original-replay-20261206']
+permissions:
+  contents: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [m51, rebuild, monday]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal original assertions
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          TARGET=790acdff2d1ad7afb996d743bab357ca1f35b635
+          TREE=144e3331a27a411ae83171f0e509211023ed0df7
+          DIR="$RUNNER_TEMP/v124-exact"
+          git rev-parse HEAD HEAD^{tree}
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = 379fe9393ce5b042572c9001efb4f5c434730d02
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/character-mutation.mjs)" = 8649c25f340bb4fd59cc78efcbf2decd268bbc96
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/character.mjs)" = 46bf754d3760d4e8b1a00030aa9375e47e6449a6
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-resident-settlement.mjs)" = 2cf985914e53347bae0e443dc1c1cc6e6d5c48dc
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/resident-projection.mjs)" = a61b5618acd4ba8a50de75702868405673e0b37d
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/solo-character.mjs)" = 73fffdee2acc9ace2a7b435d01c4f66994577dae
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/character-store.mjs)" = 4bae6688cafe4d8d52db686cf0ee4c4a6bffcb7d
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = cfcdbf4800e7111708cba76653a41a24d668674c
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/onsen-monday-http.test.mjs)" = fc4084a36123bc6cbdc5e0242861c308543f89d0
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          echo "V124_EXACT target=$TARGET tree=$TREE case=$CASE human=false"
+          case "$CASE" in
+            m51)
+              test "$(git rev-parse HEAD:web/scripts/v122-m51.mjs)" = 0f6f3209cb38eb10e2a132bfcd868f1e38929127
+              cp web/scripts/v122-m51.mjs "$DIR/web/tests/v122-m51.mjs"
+              TEST=tests/v122-m51.mjs
+              ;;
+            rebuild)
+              test "$(git rev-parse HEAD:web/scripts/v119-solo-confirmed-rebuild.mjs)" = 57faa7cc23b7bae7a6020f650f392780a4b24aee
+              cp web/scripts/v119-solo-confirmed-rebuild.mjs "$DIR/web/tests/v119-solo-confirmed-rebuild.mjs"
+              TEST=tests/v119-solo-confirmed-rebuild.mjs
+              ;;
+            monday)
+              TEST=tests/onsen-monday-http.test.mjs
+              ;;
+          esac
+          cd "$DIR/web"
+          node --check "$TEST"
+          node --test "$TEST"
