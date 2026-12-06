@@ -321,8 +321,14 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
   try{
     for(const mode of ["solo","multi"]){
       web=await startWeb(join(root,mode),mode);chrome=await openChrome(join(root,mode+"-profile"));
-      const deletePosts=[];
+      const deletePosts=[],loginPosts=[];
       await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+      if(mode==="multi"){
+        await chrome.send("Network.enable");
+        chrome.onEvent("Network.requestWillBeSent",({request,requestId})=>{
+          if(request?.method==="POST"&&new URL(request.url).pathname==="/api/login")loginPosts.push(requestId);
+        });
+      }
       if(mode==="solo"){
         await chrome.send("Network.enable");
         chrome.onEvent("Network.requestWillBeSent",({request,requestId})=>{
@@ -438,7 +444,35 @@ test("U2a 真 Chrome：四城唯讀預覽、三視埠入口、手機地圖內捲
           await chrome.send("Input.insertText",{text:value});
           assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").value"),value);
         }
+        // Reproduce V120: an actual rejection, then a corrected focused
+        // password and one real pointer activation at the same coordinates.
+        const password='#login-form [name="password"]';
+        const retypePassword=async value=>{
+          await click(chrome,password);
+          for(const type of ["keyDown","keyUp"])await chrome.send("Input.dispatchKeyEvent",{type,key:"a",code:"KeyA",windowsVirtualKeyCode:65,modifiers:2});
+          await chrome.send("Input.insertText",{text:value});
+          assert.equal(await evaluate(chrome,"document.querySelector('#login-form [name=password]').value"),value);
+        };
+        await retypePassword("wrong-password-again");
         await click(chrome,'#login-form button[type="submit"]');
+        await until(chrome,"document.querySelector('#landing-login-panel .operation-feedback[role=alert]')?.textContent.includes('帳號或密碼錯誤')","actual second rejection");
+        assert.equal(await evaluate(chrome,"(async()=>!(await(await fetch('/api/state')).json()).user)()"),true);
+        await retypePassword("u2-test-password");
+        assert.equal(await evaluate(chrome,"document.activeElement.name"),"password");
+        assert.equal(await evaluate(chrome,"!!document.querySelector('#landing-login-panel .operation-feedback[role=alert]')"),true);
+        await capture(chrome,"multi-login-retry-375",manifest);
+        await evaluate(chrome,`(()=>{window.__uLoginGesture=[];for(const type of ['pointerdown','pointerup','click','submit'])document.addEventListener(type,e=>{
+          const button=e.target.closest?.('#login-form button[type=submit]');
+          if(button||e.target.id==='login-form')window.__uLoginGesture.push({type:e.type,trusted:e.isTrusted,button:!!button});
+        },{capture:true});return true;})()`);
+        const loginBefore=loginPosts.length;
+        await click(chrome,'#login-form button[type="submit"]');
+        await until(chrome,"document.querySelector('#game')?.hidden===false","single corrected login activation");
+        assert.equal(loginPosts.length,loginBefore+1,"exactly one real corrected login POST");
+        const gesture=await evaluate(chrome,"window.__uLoginGesture");
+        assert.deepEqual(gesture.map(x=>[x.type,x.trusted,x.button]),[["pointerdown",true,true],["pointerup",true,true],["click",true,true],["submit",true,false]]);
+        assert.equal(await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.user?.username})()"),"u2landing");
+        console.log("U_LOGIN_RETRY "+JSON.stringify({width:375,oneRealPost:true,trustedGesture:gesture,human:false}));
       }
       await until(chrome,"document.querySelector('#game')?.hidden===false","actual continue/login");await closeResult(chrome);
       const name=await evaluate(chrome,"(async()=>{const s=await(await fetch('/api/state')).json();return s.character?.name})()");
