@@ -1,0 +1,41 @@
+name: V123 AP05 controlled response boundary (isolated)
+on:
+  push:
+    branches: ['validation/v123-ap05-response-boundary-20261206']
+permissions:
+  contents: read
+jobs:
+  response-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [original-delay, synchronized-delay]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and controlled experiment
+        env:
+          V123_CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          TARGET=2f3cc93331b9edae835d84f7698cbbd5ba0c5143
+          TREE=ad8ebf2ebcd26c7d7911b3f75ffe1a269639950a
+          DIR="$RUNNER_TEMP/v123-exact"
+          git rev-parse HEAD HEAD^{tree}
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = 44cdca238529fe9d5a13d8000903ed2561810b68
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          git rev-parse HEAD:web/scripts/v123-ap05-response-boundary.mjs
+          echo "V123_EXACT target=$TARGET tree=$TREE case=$V123_CASE human=false controlledDelayMs=2500"
+          cp web/scripts/v123-ap05-response-boundary.mjs "$DIR/web/tests/v123-ap05-response-boundary.mjs"
+          cd "$DIR/web"
+          node --check tests/v123-ap05-response-boundary.mjs
+          node --test --test-name-pattern='Chrome AP-05：地圖溫泉' tests/v123-ap05-response-boundary.mjs
