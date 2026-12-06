@@ -510,6 +510,104 @@ async function jobOffice(cdp,mode,manifest){
   await until(cdp,"document.querySelector('#job-search').value===''&&document.querySelectorAll('#jobs .job').length>0","clear search restores jobs");
   await viewport(cdp,1440,900);await top(cdp);
 }
+// U5b: existing bank forms, state projection and native disclosure in both modes.
+async function bankOffice(cdp,mode,manifest){
+  const snapshot=()=>evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+    const format=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+    const panel=e('bank-panel'),adv=panel.querySelector('.bank-advanced');
+    const controls=[...panel.querySelectorAll('input,select,button,summary')].filter(x=>x.checkVisibility());
+    const bounds=panel.getBoundingClientRect();
+    const rows=(s.bankLedger||[]).filter(x=>e('bank-ledger-filter').value==='all'||x.type===e('bank-ledger-filter').value);
+    return {cash:s.character.money,bank:s.character.bank,shownCash:e('bank-available-cash').textContent,
+      shownBank:e('bank-available-balance').textContent,expectedCash:format(s.character.money),
+      expectedBank:format(s.character.bank),term:e('term-balance').textContent,
+      expectedTerm:'目前定期存款：'+format(s.bankAccount.termBalance),
+      transferHidden:e('bank-transfer-panel').hidden,termDisabled:e('term-cancel').disabled,
+      expectedTermDisabled:s.bankAccount.termBalance<=0,loanHidden:e('loan-borrow-form').hidden,
+      payoffHidden:e('loan-payoff').hidden,active:!!s.bankLoan?.active,
+      plans:[...e('loan-plan').options].map(x=>x.value),expectedPlans:(s.bankLoan?.plans||[]).map(x=>String(x.payments)),
+      rows:panel.querySelectorAll('.bank-ledger-list li').length,expectedRows:rows.length,
+      empty:e('bank-ledger-list').textContent.includes('目前沒有符合條件的銀行交易紀錄。'),
+      tax:e('bank-tax-status').textContent,interest:e('bank-interest-day').textContent,open:adv.open,
+      balanceRadius:getComputedStyle(panel.querySelector('.bank-current-balances>div')).borderRadius,
+      heights:controls.map(x=>x.getBoundingClientRect().height),
+      contained:controls.every(x=>{const r=x.getBoundingClientRect();return r.left>=bounds.left-1&&r.right<=bounds.right+1}),
+      overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};
+  })()`);
+  const check=async open=>{
+    const a=await snapshot();
+    assert.equal(a.shownCash,a.expectedCash);assert.equal(a.shownBank,a.expectedBank);
+    assert.equal(a.term,a.expectedTerm);assert.equal(a.transferHidden,mode!=='multi');
+    assert.equal(a.termDisabled,a.expectedTermDisabled);assert.equal(a.loanHidden,a.active);
+    assert.equal(a.payoffHidden,!a.active);assert.deepEqual(a.plans,a.expectedPlans);
+    assert.equal(a.rows,a.expectedRows);assert.equal(a.empty,a.expectedRows===0);
+    assert.equal(a.open,open);assert.ok(a.tax&&a.interest);
+    if(VARIANT==="after"){
+      assert.equal(a.balanceRadius,"7px");
+      assert.ok(a.heights.length>=4&&a.heights.every(h=>h>=44)&&a.contained&&!a.overflow,JSON.stringify(a));
+    }
+    return a;
+  };
+  const disclosure="#bank-panel .bank-advanced>summary";
+  const amount='#bank-form [name="amount"]';
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    await check(false);
+    await evaluate(cdp,"document.querySelector('#bank-panel .bank-current-balances').scrollIntoView({behavior:'instant',block:'center'});true");
+    await pause(250);await capture(cdp,mode+"-bank-"+width,manifest);
+    await click(cdp,disclosure);await check(true);
+    await capture(cdp,mode+"-bank-advanced-"+width,manifest);
+    await click(cdp,disclosure);await check(false);
+  }
+  // Controlled real player form at the narrow viewport, not a direct API mutation.
+  const before=await check(false);
+  assert.ok(before.cash>=100,"new resident has funds for ordinary deposit");
+  await type(cdp,amount,"100");
+  await click(cdp,'#bank-form button[value="deposit"]');
+  await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('存款完成')","real bank deposit receipt");
+  await closeResult(cdp);await bankTab(cdp);
+  const deposited=await check(false);
+  assert.equal(deposited.cash,before.cash-100);assert.equal(deposited.bank,before.bank+100);
+  // The form may retain its amount after rendering: use a real keyboard replacement.
+  await click(cdp,amount);
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.insertText",{text:"100"});
+  assert.equal(await evaluate(cdp,"document.querySelector('#bank-form [name=amount]').value"),"100");
+  await click(cdp,'#bank-form button[value="withdraw"]');
+  await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('提款完成')","real bank withdrawal receipt");
+  await closeResult(cdp);await bankTab(cdp);
+  const withdrawn=await check(false);
+  assert.equal(withdrawn.cash,before.cash);assert.equal(withdrawn.bank,before.bank);
+  await click(cdp,disclosure);
+  const ledger=await check(true);assert.ok(ledger.rows>=2,"real ordinary ledger records");
+  await evaluate(cdp,"document.querySelector('#bank-ledger-filter').scrollIntoView({behavior:'instant',block:'center'});true");
+  await pause(250);await capture(cdp,mode+"-bank-ledger-375",manifest);
+  // Use the native select with real Chrome keyboard events; do not assign its value
+  // or dispatch a synthetic change event. Focus is checked before operating it.
+  const filter='#bank-ledger-filter';
+  await evaluate(cdp,"document.querySelector('#bank-ledger-filter').focus({preventScroll:true});true");
+  assert.equal(await evaluate(cdp,"document.activeElement.id"),"bank-ledger-filter");
+  const choose=async(key,code,value)=>{
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#bank-ledger-filter').value==="+JSON.stringify(value),"native bank ledger filter "+value);
+    const result=await check(true);
+    assert.equal(result.cash,before.cash);assert.equal(result.bank,before.bank);
+    return result;
+  };
+  const ordinary=await choose("ArrowDown",40,"ordinary");
+  assert.ok(ordinary.rows>=2,"ordinary deposit and withdrawal remain visible");
+  assert.ok(await evaluate(cdp,"[...document.querySelectorAll('#bank-ledger-list li')].every(e=>e.textContent.includes('｜普通存款｜'))"));
+  const term=await choose("End",35,"term");
+  assert.equal(term.rows,0);assert.equal(term.empty,true);assert.equal(term.expectedTermDisabled,true);
+  await capture(cdp,mode+"-bank-ledger-term-empty-375",manifest);
+  const restored=await choose("Home",36,"all");
+  assert.equal(restored.rows,ledger.rows);assert.equal(restored.empty,false);
+  await click(cdp,disclosure);await check(false);
+  await viewport(cdp,1440,900);await top(cdp);
+}
 async function bankTab(cdp){
   if(VARIANT==="after"){
     await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
@@ -560,6 +658,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     await views(chrome,"solo","game","morning","#town-map",manifest);
     await bankTab(chrome);
+    await bankOffice(chrome,"solo",manifest);
     await jobOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
@@ -598,6 +697,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     if(VARIANT==="after")await assertTownDisclosures(chrome,false);
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
+    await bankOffice(chrome,"multi",manifest);
     await jobOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
