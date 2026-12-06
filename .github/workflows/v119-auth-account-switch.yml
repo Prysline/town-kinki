@@ -19,13 +19,18 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=606299a59c5eef8e3a11d96bd4f26766cc5bafe2
-          TREE=b224f6147cadef9c43c29a34c87a612881982562
+          TARGET=2b373c7b0a3dfb9ae47ee56e2708b45a56152875
+          TREE=e244939a70c4d0073cd1ff5ecbfc97b930c967da
           DIR="$RUNNER_TEMP/v119-auth-switch"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
           test "$(git -C "$DIR" rev-parse HEAD:web/public/modules/landing-auth-tabs.js)" = 047af5e34d44ce807efa8dbbf90ee7d2ad53b405
-          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = 01d2bd72f8776a1432b9dff5cf7951cab0dacbad
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = b8e88a065c9b6d61f868ef0d02de579d6a21c03a
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = c079a6156cbaf22dbc9fd9adc13eaece55879519
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = 379fe9393ce5b042572c9001efb4f5c434730d02
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/ui-bank.css)" = d337f980b5c433e95c6c44173168415f694a1d39
+          test "$(git rev-parse HEAD:web/scripts/v119-auth-account-switch.mjs)" = 2eda3c216776407924b9ff5f87fb88f77a6b25ec
           git -C "$DIR" rev-parse HEAD HEAD^{tree}
           git rev-parse HEAD:web/scripts/v119-auth-account-switch.mjs
           echo "V119_EXACT target=$TARGET tree=$TREE human=false"
