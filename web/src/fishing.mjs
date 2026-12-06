@@ -4,6 +4,7 @@
 import {randomInt} from "node:crypto";
 import {LEGACY_ITEM_FIELDS,initLegacyInventoryTables} from "./legacy-inventory.mjs";
 import {initLegacyItemUseTables} from "./legacy-item-use.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 import {readTownMap} from "./town-storage.mjs";
 
 export const FISHING_SYMBOL="釣り";
@@ -175,7 +176,7 @@ function sourceLine(db,userId){
     "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
     ")"
   ].join(" ")).get(userId,userId,userId,userId,userId).n;
-  const next=Math.max(FISH_LINE_START,n+1);
+  const next=Math.max(FISH_LINE_START,n+1,legacyInventorySeenLine(db,userId)+1);
   if(!Number.isSafeInteger(next))throw new Error("漁獲流水號超出安全整數範圍");
   return next;
 }

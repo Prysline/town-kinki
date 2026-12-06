@@ -1,7 +1,10 @@
 import {createFishingRoutes} from "../src/routes/fishing.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {execFileSync} from "node:child_process";
 import {heldInventoryRows} from "../src/inventory-life.mjs";
 import {projectPurchasedDirectSale,listPurchasedDirectSaleProjections} from "../src/inventory-direct-sale-retail.mjs";
@@ -19,8 +22,8 @@ const source=parseOriginalFishing(
 );
 const now=Date.parse("2026-11-21T10:00:00Z");
 const day="2026-11-21";
-function setup({tiles=["販売1","釣り"],money=100000}={}){
-  const db=new DatabaseSync(":memory:");
+function setup({tiles=["販売1","釣り"],money=100000,filename=":memory:"}={}){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -399,4 +402,70 @@ test("釣魚買餌、出釣及漁獲回執身份：受控刪列後不重用、�
     assert.equal(db.prepare("SELECT source_line FROM legacy_inventory_items WHERE user_id=2").get().source_line,other.sourceLine);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：買餌與漁獲新列、原交易回滾、重開及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-fishing-identity-"));
+  const filename=join(dir,"fishing.sqlite");
+  let db;
+  try{
+    db=setup({filename});
+    const sku=source.bait.find(x=>x.name==="小エビ").sku;
+    const other=buyFishingBait(db,2,source,{sku,requestId:"fish_cross_other",now,day});
+    const otherRow=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=2").get();
+    // Controlled prior cross-origin rows, not a public acquisition or cleanup.
+    const insert=db.prepare([
+      "INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,",
+      "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ].join(" "));
+    const remove=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?");
+    function reserveRemoved(userId,line){
+      insert.run(userId,"__web_retail__",line,otherRow.category,otherRow.original_name,
+        otherRow.effect,otherRow.durability,otherRow.durability_unit,otherRow.purchased_at,
+        otherRow.last_used_at,otherRow.raw_fields_json);
+      assert.equal(remove.run(userId,line).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),line);
+    }
+    reserveRemoved(1,9000000);reserveRemoved(2,12000000);
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_item_usage",
+      "legacy_inventory_identity","fishing_transactions","fishing_stock_day",
+      "fishing_bait_stock","fishing_cooldown"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const fail=()=>db.exec("CREATE TRIGGER reject_cross_fish BEFORE INSERT ON fishing_transactions BEGIN SELECT RAISE(ABORT,'fish identity fault'); END");
+    const clear=()=>db.exec("DROP TRIGGER reject_cross_fish");
+    const beforeBuy=snapshot();fail();
+    assert.throws(()=>buy(db,sku,"fish_cross_buy"),/fish identity fault/);
+    assert.deepEqual(snapshot(),beforeBuy);clear();
+    const bait=buy(db,sku,"fish_cross_buy");
+    assert.equal(bait.sourceLine,9000001);
+    assert.equal(balance(db),99900);
+    assert.equal(JSON.parse(held(db)[0].raw_fields_json)[31],"100");
+    // Another source is acquired/removed between the bait purchase and the cast.
+    reserveRemoved(1,10000000);
+    const beforeCast=snapshot();fail();
+    assert.throws(()=>cast(db,bait.sourceLine,"fish_cross_cast"),/fish identity fault/);
+    assert.deepEqual(snapshot(),beforeCast);clear();
+    const caught=cast(db,bait.sourceLine,"fish_cross_cast");
+    assert.equal(caught.caught,true);
+    assert.equal(caught.catchSourceLine,10000001);
+    assert.equal(legacyInventorySeenLine(db,1),10000001);
+    assert.equal(legacyInventorySeenLine(db,2),12000000);
+    const fish=heldInventoryRows(db,1,now).find(x=>x.source_line===caught.catchSourceLine);
+    assert.ok(fish);
+    assert.equal(JSON.parse(fish.raw_fields_json)[31],"");
+    assert.equal(projectPurchasedDirectSale(fish,now+60000),null);
+    const sold=sell(db,caught.catchSourceLine,"fish_cross_sell");
+    assert.equal(sold.paid,51);
+    assert.equal(balance(db),99951);
+    assert.equal(db.prepare("SELECT source_line FROM legacy_inventory_items WHERE user_id=2").get().source_line,other.sourceLine);
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    const noRng=()=>{throw Error("unexpected RNG on replay");};
+    assert.deepEqual(buy(db,sku,"fish_cross_buy",now+100000),{...bait,replayed:true});
+    assert.deepEqual(cast(db,bait.sourceLine,"fish_cross_cast",now+100000,noRng),{...caught,replayed:true});
+    assert.deepEqual(sell(db,caught.catchSourceLine,"fish_cross_sell",now+100000,noRng),{...sold,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
