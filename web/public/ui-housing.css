@@ -1,0 +1,89 @@
+/* U5d: ordinary housing quote and ownership presentation.
+   Map, catalog, transactions, prices, images and permissions keep their current authority. */
+#game #housing-panel { min-width: 0; overflow-wrap: anywhere; }
+#game #housing-panel .heading { align-items: baseline; flex-wrap: wrap; }
+#game #housing-panel .heading h2 { margin-bottom: .35rem; }
+#game #housing-panel #house-count {
+  padding: .45rem .65rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink);
+  background: color-mix(in srgb,var(--town-panel-bg) 93%,var(--town-panel-border));
+  font-variant-numeric: tabular-nums;
+}
+#game #housing-panel :is(.explain,.history-details) {
+  border: 1px solid var(--town-panel-border); border-radius: 8px;
+  padding: 0 .65rem; min-width: 0;
+}
+#game #housing-panel :is(.explain,.history-details)>summary {
+  display: list-item; min-height: 44px; padding: .7rem 0; line-height: 1.5;
+  color: var(--town-panel-ink);
+}
+#game #housing-panel #house-target {
+  border-left: 3px solid var(--town-panel-border); padding: .65rem;
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  color: var(--town-panel-ink); line-height: 1.55;
+}
+#game #housing-panel .housing-form {
+  gap: .7rem; border: 1px solid var(--town-panel-border); border-radius: 8px;
+  padding: .8rem; background: var(--town-panel-bg); min-width: 0;
+}
+#game #housing-panel .house-preview-row {
+  min-width: 0; border-color: var(--town-panel-border); color: var(--town-panel-ink);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  align-items: center; gap: .65rem; padding: .65rem; border-radius: 7px;
+}
+#game #housing-panel .house-preview-row img { flex: none; width: 56px; height: 56px; }
+#game #housing-panel .house-preview-row>div { min-width: 0; line-height: 1.5; }
+#game #housing-panel #house-quote {
+  min-width: 0; padding: .65rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #housing-panel #house-quote>div {
+  min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr);
+  gap: .55rem; padding: .45rem 0; border-color: var(--town-panel-border);
+}
+#game #housing-panel #house-quote>div:nth-child(4) {
+  border-top: 2px solid var(--town-panel-border); font-weight: 750;
+}
+#game #housing-panel #house-quote :is(dt,dd) {
+  min-width: 0; color: var(--town-panel-ink); overflow-wrap: anywhere;
+  line-height: 1.45; font-variant-numeric: tabular-nums;
+}
+#game #housing-panel :is(button,input,select) {
+  min-height: 44px; min-width: 0; max-width: 100%; border-radius: 7px;
+}
+#game #housing-panel :is(input,select) {
+  color: var(--town-panel-ink); background: var(--town-panel-bg);
+  border-color: var(--town-panel-border);
+}
+#game #housing-panel button { white-space: normal; }
+#game #housing-panel #house-submit { width: 100%; justify-self: stretch; min-width: 0; }
+#game #housing-panel .owned-houses {
+  grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); gap: .7rem;
+}
+#game #housing-panel .owned-house {
+  min-width: 0; gap: .45rem; border-radius: 8px;
+  background: var(--town-panel-bg); border-color: var(--town-panel-border);
+  color: var(--town-panel-ink);
+}
+#game #housing-panel .owned-houses>p {
+  padding: .65rem; border: 1px dashed var(--town-panel-border); border-radius: 7px;
+}
+#game #housing-panel .house-remodel-form {
+  min-width: 0; border-color: var(--town-panel-border); gap: .65rem;
+}
+#game #housing-panel .house-sale-info {
+  padding: .55rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; width: 100%;
+}
+#game #housing-panel .house-event-list {
+  padding-inline-start: 1.3rem; overflow-wrap: anywhere; line-height: 1.65;
+}
+#game #housing-panel :is(button,input,select,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+@media(max-width:520px) {
+  #game #housing-panel .housing-form { grid-template-columns: minmax(0,1fr); padding: .65rem; }
+  #game #housing-panel #house-count { width: 100%; }
+  #game #housing-panel .owned-houses { grid-template-columns: minmax(0,1fr); }
+}

@@ -460,6 +460,96 @@ async function assertTownDisclosures(cdp,solo){
   await viewport(cdp,1440,900);
   await top(cdp);
 }
+// U5d: existing house catalog and selected real map lot, with native controls.
+// No manufactured house or balance. Build/remodel/sale authority and previous tests stay intact.
+async function housingOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-house");
+  await until(cdp,"!document.querySelector('#facility-pane-house').hidden&&document.querySelector('#house-design').options.length>0","actual housing catalog");
+  const choose=async(selector,key,code,value)=>{
+    await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),selector.slice(1));
+    for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector("+JSON.stringify(selector)+").value==="+JSON.stringify(value),"native housing selection "+selector);
+  };
+  const check=async(lot=null)=>{
+    const a=await evaluate(cdp,`(async()=>{
+      const s=await(await fetch('/api/state')).json(),c=s.houseCatalog,e=id=>document.getElementById(id);
+      const panel=e('housing-panel'),money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+      const design=c.designs.find(x=>x.id===e('house-design').value),rank=c.interiorOptions.find(x=>String(x.rank)===e('house-interior').value);
+      const total=design?.supported&&rank?(c.landWan+design.priceWan+rank.priceWan)*10000:null;
+      const p=e('house-payment').value,bounds=panel.getBoundingClientRect();
+      const rows=[...e('house-quote').querySelectorAll('div')].map(x=>[x.querySelector('dt').textContent,x.querySelector('dd').textContent]);
+      const expected=[['城鎮地價',money(c.landWan*10000)],['房屋外觀',design?.supported?money(design.priceWan*10000):'不支援'],['室內等級',rank?money(rank.priceWan*10000):'請選擇'],['建造總額',total===null?'無法計算':money(total)]];
+      const lot=${JSON.stringify(lot)};
+      if(lot&&c.canBuild&&total!==null){
+        const available=p==='cash'?s.character.money:s.character.bank;
+        expected.push(['可用餘額',money(available)]);
+        if(available<total)expected.push(['付款狀態','餘額不足']);
+      }
+      const controls=[...panel.querySelectorAll('button,select,input,summary')].filter(x=>x.checkVisibility());
+      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.length+' / '+c.maxNormalHouses,
+        designs:[...e('house-design').options].map(x=>({id:x.value,disabled:x.disabled})),
+        expectedDesigns:c.designs.map(x=>({id:x.id,disabled:!x.supported})),
+        ranks:[...e('house-interior').options].map(x=>x.value),expectedRanks:c.interiorOptions.map(x=>String(x.rank)),
+        rows,expected,target:e('house-target').textContent,disabled:e('house-submit').disabled,
+        expectedDisabled:!c.canBuild||!lot||total===null,
+        preview:e('house-preview').getAttribute('src'),expectedPreview:design?.supported?'/legacy-assets/'+design.image:null,
+        radius:getComputedStyle(e('house-quote')).borderRadius,
+        controls:controls.map(x=>{const r=x.getBoundingClientRect();return {height:r.height,inside:r.left>=bounds.left-1&&r.right<=bounds.right+1}}),
+        owned:e('owned-houses').querySelectorAll('.owned-house').length,expectedOwned:s.houses.length,
+        history:e('house-events').querySelectorAll('li').length,expectedHistory:(s.houseEvents||[]).length,
+        remodel:e('house-remodel-events').querySelectorAll('li').length,expectedRemodel:(s.houseRemodelEvents||[]).length,
+        overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};
+    })()`);
+    assert.equal(a.count,a.expectedCount);assert.deepEqual(a.designs,a.expectedDesigns);
+    assert.deepEqual(a.ranks,a.expectedRanks);assert.deepEqual(a.rows,a.expected);
+    assert.equal(a.disabled,a.expectedDisabled);assert.equal(a.owned,a.expectedOwned);
+    assert.equal(a.history,a.expectedHistory);assert.equal(a.remodel,a.expectedRemodel);
+    if(a.expectedPreview)assert.equal(a.preview,a.expectedPreview);
+    assert.ok(a.target);
+    if(lot)assert.ok(a.target.includes(lot),"actual chosen lot "+a.target);
+    if(VARIANT==="after"){
+      assert.equal(a.radius,"7px");assert.ok(!a.overflow&&a.controls.length>=5&&a.controls.every(x=>x.height>=44&&x.inside),JSON.stringify(a.controls));
+    }
+  };
+  const choices=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),c=s.houseCatalog;
+    const lots=s.map.cells.map((x,i)=>({raw:x.raw,index:i})).filter(x=>['空地','空地2','空地3','空地4'].includes(x.raw));
+    return {lot:lots[0]?.index??null,ranks:c.interiorOptions.map(x=>String(x.rank)),designs:c.designs.filter(x=>x.supported).map(x=>x.id)};
+  })()`);
+  assert.ok(choices.ranks.length>=2&&choices.designs.length>0);
+  await check();
+  let lot=null;
+  if(choices.lot!==null){
+    lot="ABCDEFGHIJKL"[Math.floor(choices.lot/16)]+(choices.lot%16+1);
+    await click(cdp,"#town-map button.map-cell:nth-of-type("+(choices.lot+1)+")");
+    await until(cdp,"!document.querySelector('#facility-pane-house').hidden&&document.querySelector('#house-target').textContent.includes("+JSON.stringify(lot)+")","real map lot");
+  }
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    await choose("#house-interior","Home",36,choices.ranks[0]);
+    await choose("#house-payment","Home",36,"cash");
+    await check(lot);
+    await evaluate(cdp,"document.querySelector('#house-preview').scrollIntoView({behavior:'instant',block:'center'});true");
+    await until(cdp,"document.querySelector('#house-preview').complete&&document.querySelector('#house-preview').naturalWidth>0","original house image decoded");
+    await capture(cdp,mode+"-housing-quote-"+width,manifest);
+    await choose("#house-interior","End",35,choices.ranks.at(-1));
+    await choose("#house-payment","End",35,"bank");
+    await check(lot);
+    await evaluate(cdp,"document.querySelector('#house-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-housing-bank-quote-"+width,manifest);
+  }
+  const history="#housing-panel .history-details>summary";
+  await click(cdp,history);
+  assert.ok(await evaluate(cdp,"document.querySelector('#housing-panel .history-details').open&&document.querySelector('#house-events').checkVisibility()&&document.querySelector('#house-remodel-events').checkVisibility()"));
+  await check(lot);
+  await click(cdp,history);
+  assert.equal(await evaluate(cdp,"document.querySelector('#housing-panel .history-details').open"),false);
+  await choose("#house-payment","Home",36,"cash");
+  await choose("#house-interior","Home",36,choices.ranks[0]);await check(lot);
+  console.log("U5D_HOUSING "+JSON.stringify({mode,lot,realCatalog:true,designs:choices.designs.length,quote:true,history:true,widths:[1440,768,375],human:false,transactions:false}));
+  await viewport(cdp,1440,900);await top(cdp);
+}
 // U5c: compare the real two daily menus with the server DTO, including
 // unavailable reasons. Use native select keys and the original disclosure.
 // The existing meal purchase/stock/cooldown/reload browser test stays intact.
@@ -708,6 +798,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankOffice(chrome,"solo",manifest);
     await jobOffice(chrome,"solo",manifest);
     await diningOffice(chrome,"solo",manifest);
+    await housingOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
@@ -748,6 +839,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankOffice(chrome,"multi",manifest);
     await jobOffice(chrome,"multi",manifest);
     await diningOffice(chrome,"multi",manifest);
+    await housingOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
