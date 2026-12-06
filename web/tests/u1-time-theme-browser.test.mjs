@@ -819,11 +819,20 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
       term:s.bankAccount.termBalance,loan:s.bankLoan,ledger:s.bankLedger};
   })()`);
+  const ensureAdvanced=async cdp=>{
+    if(!await evaluate(cdp,"document.querySelector('#bank-panel .bank-advanced').open"))
+      await click(cdp,"#bank-panel .bank-advanced>summary");
+    assert.equal(await evaluate(cdp,"document.querySelector('#bank-panel .bank-advanced').open"),true);
+  };
   const checkShown=async(cdp,s)=>{
+    await ensureAdvanced(cdp);
     const x=await evaluate(cdp,`(()=>({cash:document.querySelector('#bank-available-cash').textContent,
       bank:document.querySelector('#bank-available-balance').textContent,
       term:document.querySelector('#term-balance').textContent,
-      rows:[...document.querySelectorAll('#bank-ledger-list li')].map(x=>x.textContent)}))()`);
+      rows:[...document.querySelectorAll('#bank-ledger-list li')].map(x=>x.textContent),
+      visible:[...document.querySelectorAll('#bank-ledger-list li')].every(x=>x.checkVisibility()),
+      width:innerWidth}))()`);
+    assert.equal(x.width,375);assert.equal(x.visible,true);
     const fmt=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
     assert.equal(x.cash,fmt(s.cash));assert.equal(x.bank,fmt(s.bank));
     assert.equal(x.term,"目前定期存款："+fmt(s.term));assert.equal(x.rows.length,s.ledger.length);
@@ -844,8 +853,9 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
   const register=async(cdp,user,name)=>{
     await cdp.send("Page.enable");await cdp.send("Runtime.enable");
     await cdp.trackBank();
-    await viewport(cdp,375,812);await navigate(cdp,web.url);
+    await viewport(cdp,1440,900);await navigate(cdp,web.url);
     await until(cdp,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","actual multiplayer preview");
+    await viewport(cdp,375,812);
     if(await evaluate(cdp,"document.querySelector('#auth').dataset.authTabs==='true'"))
       await click(cdp,"#landing-register-link");
     await type(cdp,'#register-form [name="username"]',user);
@@ -854,8 +864,7 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     await until(cdp,CREATE_FORM_READY_EXPRESSION,"real registered actor");
     await closeResult(cdp);await createResident(cdp,name);
     await bankTab(cdp);
-    await click(cdp,"#bank-panel .bank-advanced>summary");
-    assert.equal(await evaluate(cdp,"document.querySelector('#bank-panel .bank-advanced').open"),true);
+    await ensureAdvanced(cdp);
   };
   const entry=(s,action,debit,credit,balance)=>{
     const rows=s.ledger.filter(x=>x.action===action);
@@ -903,6 +912,7 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     await bankTab(receiver);
     assert.deepEqual(await read(receiver),received);
     assert.ok((await checkShown(receiver,received)).some(x=>x.includes("收到轉帳："+a0.name)&&x.includes("入帳 111 元")));
+    await ensureAdvanced(sender);
     await type(sender,rec,a0.name);await type(sender,amt,"1");
     await confirmClick(sender,transfer,"給「"+a0.name+"」");
     await rejected(sender,"不能轉帳給自己的角色");
@@ -941,6 +951,7 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     await navigate(sender,web.url);
     await until(sender,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","sender real reload");
     await bankTab(sender);assert.deepEqual(await read(sender),paid);
+    assert.ok((await checkShown(sender,paid)).some(x=>x.includes("住宅貸款一次清償")));
     assert.deepEqual(await read(receiver),received);
     console.log("U5B3_BANK "+JSON.stringify({width:375,realActors:2,transfer:{amount:111,sender:sent.bank,receiver:received.bank},loan:{principal:quote.maxPrincipal,repayment:plan.totalRepayment,balance:paid.bank},selfTransferRejected:true,termInsufficientRejected:true,reload:true,traffic:sender.bankTraffic(),human:false}));
   }finally{
