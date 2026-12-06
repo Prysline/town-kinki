@@ -680,7 +680,19 @@ test("原版右側物品頁籤保留保險、消耗品與使用紀錄，地圖�
   assert.match(script,/if\(button\)\{selectProfileView\(button\.dataset\.profileView\);if\(button\.dataset\.profileView==="inventory"\)openInventoryCouponLedger\(\);\}/);
   assert.match(script,/selectProfileView\(PROFILE_VIEWS\[next\],\{focus:true\}\);\s*if\(PROFILE_VIEWS\[next\]==="inventory"\)openInventoryCouponLedger\(\);/);
   assert.match(script,/api\("inventory\/open",\{\}\)\.catch/);
-  const passiveView=script.slice(script.indexOf("function selectProfileView("),script.indexOf("const ABILITY_GROUPS"));
+  // M48 moved ABILITY_GROUPS into character-view.js. Bound the actual passive function.
+  const passiveStart=script.indexOf("function selectProfileView(");
+  const passiveEnd=script.indexOf("\nfunction renderAbilities(",passiveStart);
+  assert.ok(passiveStart>=0&&passiveEnd>passiveStart,"passive selection function boundary must exist");
+  const passiveView=script.slice(passiveStart,passiveEnd);
+  assert.match(passiveView,/return true;\s*\}\s*$/);
+  const renderStart=script.indexOf("function render() {");
+  assert.ok(renderStart>=0);
+  const renderEnd=script.indexOf("\n}",renderStart);
+  assert.ok(renderEnd>renderStart);
+  const passiveRender=script.slice(renderStart,renderEnd);
+  assert.match(passiveRender,/selectProfileView\(activeProfileView\);/);
+  assert.doesNotMatch(passiveRender,/openInventoryCouponLedger|inventory\/open/);
   assert.ok(passiveView.startsWith("function selectProfileView("));
   assert.match(passiveView,/el\(panelId\)\.hidden=!selected/);
   assert.doesNotMatch(passiveView,/openInventoryCouponLedger|inventory\/open/);
