@@ -121,6 +121,11 @@ async function openChrome(browserDataDir){
       });
       let lastId=0;
       const pending=new Map();
+      // Only a test that explicitly arms a native confirmation can accept it.
+      let confirmSlot=null;
+      const bankTraffic=[];
+      const bankPosts=new Map();
+      let trackBank=false;
       const rejectPending=message=>{
         for(const slot of pending.values()){clearTimeout(slot.timer);slot.fail(Error(message));}
         pending.clear();
@@ -128,6 +133,25 @@ async function openChrome(browserDataDir){
       ws.addEventListener("close",()=>rejectPending("Chrome CDP 連線中斷"));
       ws.addEventListener("message",event=>{
         const message=JSON.parse(event.data);
+        if(message.method==="Page.javascriptDialogOpening"&&confirmSlot){
+          const slot=confirmSlot;confirmSlot=null;clearTimeout(slot.timer);
+          const valid=message.params.type==="confirm"&&message.params.message.includes(slot.expected);
+          send("Page.handleJavaScriptDialog",{accept:valid}).then(()=>{
+            if(valid)slot.ok(message.params.message);
+            else slot.fail(Error("Unexpected native confirmation: "+message.params.message));
+          },slot.fail);
+        }
+        if(trackBank&&message.method==="Network.requestWillBeSent"){
+          const p=message.params,u=new URL(p.request.url);
+          if(p.request.method==="POST"&&/^\/api\/bank(?:\/|$)/.test(u.pathname)){
+            const entry={path:u.pathname,body:JSON.parse(p.request.postData||"{}"),status:null};
+            bankPosts.set(p.requestId,entry);bankTraffic.push(entry);
+          }
+        }
+        if(trackBank&&message.method==="Network.responseReceived"){
+          const entry=bankPosts.get(message.params.requestId);
+          if(entry)entry.status=message.params.response.status;
+        }
         if(!message.id)return;
         const slot=pending.get(message.id);
         if(!slot)return;
@@ -144,7 +168,20 @@ async function openChrome(browserDataDir){
         catch(e){pending.delete(id);clearTimeout(timer);fail(e);}
       });
       if(attempt>1)console.log("Chrome startup recovered on attempt "+attempt);
-      return {send,async stop(){rejectPending("Chrome 已關閉");ws.close();await stopChromeProcess(child);await pause(500);}};
+      return {send,
+        expectConfirm(expected){
+          assert.equal(confirmSlot,null,"one native confirmation at a time");
+          return new Promise((ok,fail)=>{
+            const timer=setTimeout(()=>{confirmSlot=null;fail(Error("Native confirmation not opened: "+expected));},15000);
+            confirmSlot={expected,ok,fail,timer};
+          });
+        },
+        async trackBank(){trackBank=true;await send("Network.enable");},
+        bankTraffic(){return structuredClone(bankTraffic);},
+        async stop(){
+          if(confirmSlot){clearTimeout(confirmSlot.timer);confirmSlot.fail(Error("Chrome closed during confirmation"));confirmSlot=null;}
+          rejectPending("Chrome 已關閉");ws.close();await stopChromeProcess(child);await pause(500);
+        }};
     }catch(e){
       if(ws&&ws.readyState!==WebSocket.CLOSED)ws.close();
       await stopChromeProcess(child);
@@ -762,6 +799,153 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();
+    if(web)await web.stop();
+    rmSync(root,{recursive:true,force:true});
+  }
+});
+
+ 
+// U5b.3: real newly registered actors, independent browser sessions and
+// actual native confirmation. No balance seeding or mocked POST/receipt.
+// This is automation evidence, not a human/long-run acceptance claim.
+test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不足額",{
+  timeout:180000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u5b3-bank-"));
+  let web=null,sender=null,receiver=null;
+  const read=cdp=>evaluate(cdp,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json();
+    return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
+      term:s.bankAccount.termBalance,loan:s.bankLoan,ledger:s.bankLedger};
+  })()`);
+  const checkShown=async(cdp,s)=>{
+    const x=await evaluate(cdp,`(()=>({cash:document.querySelector('#bank-available-cash').textContent,
+      bank:document.querySelector('#bank-available-balance').textContent,
+      term:document.querySelector('#term-balance').textContent,
+      rows:[...document.querySelectorAll('#bank-ledger-list li')].map(x=>x.textContent)}))()`);
+    const fmt=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+    assert.equal(x.cash,fmt(s.cash));assert.equal(x.bank,fmt(s.bank));
+    assert.equal(x.term,"目前定期存款："+fmt(s.term));assert.equal(x.rows.length,s.ledger.length);
+    return x.rows;
+  };
+  const confirmClick=async(cdp,selector,text)=>{
+    const native=cdp.expectConfirm(text);
+    await Promise.all([native,click(cdp,selector)]);
+  };
+  const receipt=async(cdp,text)=>{
+    await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(text)+")",text);
+    await closeResult(cdp);
+  };
+  const rejected=async(cdp,text)=>{
+    await until(cdp,"[...document.querySelectorAll('#bank-panel .operation-feedback.error,#result-dialog.error[open] #result-dialog-message')].some(x=>x.textContent.includes("+JSON.stringify(text)+"))",text);
+    await closeResult(cdp);
+  };
+  const register=async(cdp,user,name)=>{
+    await cdp.send("Page.enable");await cdp.send("Runtime.enable");
+    await cdp.trackBank();
+    await viewport(cdp,375,812);await navigate(cdp,web.url);
+    await until(cdp,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","actual multiplayer preview");
+    if(await evaluate(cdp,"document.querySelector('#auth').dataset.authTabs==='true'"))
+      await click(cdp,"#landing-register-link");
+    await type(cdp,'#register-form [name="username"]',user);
+    await type(cdp,'#register-form [name="password"]',"u5b3-test-password");
+    await click(cdp,'#register-form button[type="submit"]');
+    await until(cdp,CREATE_FORM_READY_EXPRESSION,"real registered actor");
+    await closeResult(cdp);await createResident(cdp,name);
+    await bankTab(cdp);
+    await click(cdp,"#bank-panel .bank-advanced>summary");
+    assert.equal(await evaluate(cdp,"document.querySelector('#bank-panel .bank-advanced').open"),true);
+  };
+  const entry=(s,action,debit,credit,balance)=>{
+    const rows=s.ledger.filter(x=>x.action===action);
+    assert.equal(rows.length,1,action);
+    assert.deepEqual({type:rows[0].type,debit:rows[0].debit,credit:rows[0].credit,balance:rows[0].balance},
+      {type:"ordinary",debit,credit,balance});
+  };
+  const checkTraffic=async(cdp,path,status,count)=>{
+    await until(cdp,"true","browser event queue");
+    const matches=cdp.bankTraffic().filter(x=>x.path===path);
+    assert.equal(matches.length,count,path);assert.equal(matches.at(-1).status,status,path);
+    return matches.at(-1).body;
+  };
+  try{
+    web=await startWeb(join(root,"multi"),"multi");
+    sender=await openChrome(join(root,"sender"));
+    receiver=await openChrome(join(root,"receiver"));
+    await register(sender,"u5b3sender","U匯款居民");
+    await register(receiver,"u5b3receiver","U收款居民");
+    const a0=await read(sender),b0=await read(receiver);
+    assert.equal(a0.name,"U匯款居民");assert.equal(b0.name,"U收款居民");
+    assert.ok(a0.cash>=10000&&a0.cash<1000000);
+    assert.equal(a0.term,0);assert.equal(b0.term,0);
+    await type(sender,'#bank-form [name="amount"]',"10000");
+    await click(sender,'#bank-form button[value="deposit"]');
+    await receipt(sender,"存款完成");
+    const funded=await read(sender);
+    assert.equal(funded.cash,a0.cash-10000);assert.equal(funded.bank,a0.bank+10000);
+    entry(funded,"存入",0,10000,funded.bank);
+    const rec='#bank-transfer-form [name="recipientName"]',amt='#bank-transfer-form [name="amount"]';
+    const transfer='#bank-transfer-form button[type="submit"]';
+    await type(sender,rec,b0.name);await type(sender,amt,"111");
+    await confirmClick(sender,transfer,"給「"+b0.name+"」");
+    await receipt(sender,"成功轉帳");
+    const sent=await read(sender),received=await read(receiver);
+    assert.equal(sent.cash,funded.cash);assert.equal(sent.bank,funded.bank-111);
+    assert.equal(received.cash,b0.cash);assert.equal(received.bank,b0.bank+111);
+    entry(sent,"轉帳給："+b0.name,111,0,sent.bank);
+    entry(received,"收到轉帳："+a0.name,0,111,received.bank);
+    const tx=await checkTraffic(sender,"/api/bank/transfer",200,1);
+    assert.equal(tx.recipientName,b0.name);assert.equal(tx.amount,111);assert.ok(tx.requestId);
+    assert.ok((await checkShown(sender,sent)).some(x=>x.includes("轉帳給："+b0.name)&&x.includes("支出 111 元")));
+    await navigate(receiver,web.url);
+    await until(receiver,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","receiver real reload");
+    await bankTab(receiver);
+    assert.deepEqual(await read(receiver),received);
+    assert.ok((await checkShown(receiver,received)).some(x=>x.includes("收到轉帳："+a0.name)&&x.includes("入帳 111 元")));
+    await type(sender,rec,a0.name);await type(sender,amt,"1");
+    await confirmClick(sender,transfer,"給「"+a0.name+"」");
+    await rejected(sender,"不能轉帳給自己的角色");
+    await checkTraffic(sender,"/api/bank/transfer",400,2);
+    assert.deepEqual(await read(sender),sent);assert.deepEqual(await read(receiver),received);
+    // Insufficient term funds are a real product refusal, not a fabricated success.
+    await type(sender,'#term-deposit-form [name="units"]',"1");
+    await click(sender,'#term-deposit-form button[type="submit"]');
+    await rejected(sender,"現金餘額不足以存入定期存款");
+    await checkTraffic(sender,"/api/bank/term",400,1);
+    assert.deepEqual(await read(sender),sent);
+    assert.equal(await evaluate(sender,"document.querySelector('#term-cancel').disabled"),true);
+    const quote=sent.loan,plan=quote.plans.find(x=>x.payments===12);
+    assert.ok(!quote.active&&quote.maxPrincipal>0&&plan&&sent.bank+quote.maxPrincipal>=plan.totalRepayment);
+    assert.equal(await evaluate(sender,"document.querySelector('#loan-plan').value"),"12");
+    await confirmClick(sender,"#loan-borrow","確定借入");
+    await receipt(sender,"貸款已撥入普通帳戶");
+    const borrowed=await read(sender);
+    assert.equal(borrowed.cash,sent.cash);assert.equal(borrowed.bank,sent.bank+quote.maxPrincipal);
+    assert.equal(borrowed.loan.active,true);assert.equal(borrowed.loan.originalPrincipal,quote.maxPrincipal);
+    assert.equal(borrowed.loan.remainingPayments,plan.payments);
+    assert.equal(borrowed.loan.totalOutstanding,plan.totalRepayment);
+    entry(borrowed,"住宅貸款撥款",0,quote.maxPrincipal,borrowed.bank);
+    assert.equal((await checkTraffic(sender,"/api/bank/loan/borrow",200,1)).payments,12);
+    assert.equal(await evaluate(sender,"document.querySelector('#loan-borrow-form').hidden"),true);
+    assert.equal(await evaluate(sender,"document.querySelector('#loan-payoff').hidden"),false);
+    await confirmClick(sender,"#loan-payoff","確定從普通存款一次支付");
+    await receipt(sender,"剩餘貸款已全額清償");
+    const paid=await read(sender);
+    assert.equal(paid.cash,sent.cash);assert.equal(paid.bank,borrowed.bank-plan.totalRepayment);
+    assert.equal(paid.loan.active,false);assert.equal(paid.loan.totalOutstanding,0);
+    entry(paid,"住宅貸款一次清償",plan.totalRepayment,0,paid.bank);
+    await checkTraffic(sender,"/api/bank/loan/payoff",200,1);
+    assert.equal(await evaluate(sender,"document.querySelector('#loan-payoff').hidden"),true);
+    assert.ok((await checkShown(sender,paid)).some(x=>x.includes("住宅貸款一次清償")));
+    await navigate(sender,web.url);
+    await until(sender,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","sender real reload");
+    await bankTab(sender);assert.deepEqual(await read(sender),paid);
+    assert.deepEqual(await read(receiver),received);
+    console.log("U5B3_BANK "+JSON.stringify({width:375,realActors:2,transfer:{amount:111,sender:sent.bank,receiver:received.bank},loan:{principal:quote.maxPrincipal,repayment:plan.totalRepayment,balance:paid.bank},selfTransferRejected:true,termInsufficientRejected:true,reload:true,traffic:sender.bankTraffic(),human:false}));
+  }finally{
+    if(receiver)await receiver.stop();
+    if(sender)await sender.stop();
     if(web)await web.stop();
     rmSync(root,{recursive:true,force:true});
   }
