@@ -1,3 +1,5 @@
+import {createCharacterMutator} from "./character-mutation.mjs";
+import {createCharacterRoute} from "./routes/character.mjs";
 import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
 import {createCharacterStore} from "./character-store.mjs";
 import { createServer } from "node:http";
@@ -290,22 +292,6 @@ function clearSession(req, res) {
 
 const {getCharacter,saveCharacter,addCharacter} = createCharacterStore(db);
 
-function mutateCharacter(userId, callback, afterSave, energyContext="resident") {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const old = getCharacter(userId);
-    if (!old) throw new HttpError(409, "請先建立角色");
-    const result = callback(recoverEnergy(old,gameNow(),energyContext));
-    saveCharacter(userId, result.character);
-    afterSave?.();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 function snapshot(user) {
   const now = gameNow();
   const today = calendarDay(now, GAME_TIMEZONE);
@@ -559,6 +545,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const mutateCharacter=createCharacterMutator({db,getCharacter,saveCharacter,recoverEnergy,gameNow,HttpError});
+
 const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
 const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
@@ -602,7 +590,7 @@ async function readBody(req) {
 }
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
-const safeCharacterName = str => typeof str === "string" && /^[\p{L}\p{N}_ ]{1,18}$/u.test(str.trim());
+const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
 const safePassword = str => typeof str === "string" && str.length >= 8 && str.length <= 128;
 
 function safeFile(res, dir, requestPath, prefix) {
@@ -774,17 +762,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),timeAdvance:advanced});
     }
 
-    if (path === "/api/character") {
-      if (!safeCharacterName(data.name) || !["male","female","other"].includes(data.gender)) {
-        throw new HttpError(400, "角色名稱或性別不符合格式");
-      }
-      if (getCharacter(user.id)) throw new HttpError(409, "此帳號已有角色");
-      let character;
-      try { character = createCharacterData(data.name.trim(), data.gender, gameNow(), data.stats); }
-      catch (error) { throw new HttpError(400, error.message); }
-      addCharacter(user.id, character);
-      return sendJson(res, 200, snapshot(user));
-    }
+    if (path === "/api/character") return handleCharacter(res,user,data);
 
     if (path === "/api/events/cockroach/claim") {
       let result;
