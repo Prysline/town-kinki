@@ -1,3 +1,6 @@
+import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
+import {createCharacterMutator} from "./character-mutation.mjs";
+import {createCharacterRoute} from "./routes/character.mjs";
 import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
 import {createCharacterStore} from "./character-store.mjs";
 import { createServer } from "node:http";
@@ -290,22 +293,6 @@ function clearSession(req, res) {
 
 const {getCharacter,saveCharacter,addCharacter} = createCharacterStore(db);
 
-function mutateCharacter(userId, callback, afterSave, energyContext="resident") {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const old = getCharacter(userId);
-    if (!old) throw new HttpError(409, "請先建立角色");
-    const result = callback(recoverEnergy(old,gameNow(),energyContext));
-    saveCharacter(userId, result.character);
-    afterSave?.();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 function snapshot(user) {
   const now = gameNow();
   const today = calendarDay(now, GAME_TIMEZONE);
@@ -321,23 +308,7 @@ function snapshot(user) {
       character,onsen,maxBodyEnergy:onsen.active.entry.maxima.body,
       maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
   }
-  if (user) settleBankInterest(db,user.id,today,now);
-  const character = user ? getCharacter(user.id) : null;
-  let updated = character ? recoverEnergy(character, now) : null;
-  if (updated) {
-    updated = settleDailyHealth(updated,today,maxBodyEnergy(updated.stats),
-      maxBrainEnergy(updated.stats),now).character;
-    // 舊 Web 存檔可能高於更正後的一般上限，即使未滿十秒也須保存夾限結果。
-    if (updated.bodyEnergy !== character.bodyEnergy || updated.brainEnergy !== character.brainEnergy ||
-        updated.recoveredAt !== character.recoveredAt ||
-        updated.lastHealthDay !== character.lastHealthDay ||
-        updated.healthIndex !== character.healthIndex) saveCharacter(user.id,updated);
-    // 原版 event_happen 會在主畫面隨機抽取，Web 每日只抽一次。
-    if ((updated.lastEventDay??"")<today) {
-      settleDailyIllnessEvent(db,user.id,today,now,Math.random,MODE);
-      updated = getCharacter(user.id);
-    }
-  }
+  const updated = settleSnapshotResident({db,getCharacter,saveCharacter,settleBankInterest,recoverEnergy,settleDailyHealth,maxBodyEnergy,maxBrainEnergy,settleDailyIllnessEvent,MODE},user,today,now);
   // 每間食堂使用原版兩份食品來源；本遊戲伺服器上的所有玩家共用同一份
   // SQLite 菜單與剩餘份數，避免每次查看時重新抽選或單人買光不影響別人。
   let dailyMeals=[];
@@ -559,6 +530,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const mutateCharacter=createCharacterMutator({db,getCharacter,saveCharacter,recoverEnergy,gameNow,HttpError});
+
 const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
 const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
@@ -602,7 +575,7 @@ async function readBody(req) {
 }
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
-const safeCharacterName = str => typeof str === "string" && /^[\p{L}\p{N}_ ]{1,18}$/u.test(str.trim());
+const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
 const safePassword = str => typeof str === "string" && str.length >= 8 && str.length <= 128;
 
 function safeFile(res, dir, requestPath, prefix) {
@@ -774,17 +747,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),timeAdvance:advanced});
     }
 
-    if (path === "/api/character") {
-      if (!safeCharacterName(data.name) || !["male","female","other"].includes(data.gender)) {
-        throw new HttpError(400, "角色名稱或性別不符合格式");
-      }
-      if (getCharacter(user.id)) throw new HttpError(409, "此帳號已有角色");
-      let character;
-      try { character = createCharacterData(data.name.trim(), data.gender, gameNow(), data.stats); }
-      catch (error) { throw new HttpError(400, error.message); }
-      addCharacter(user.id, character);
-      return sendJson(res, 200, snapshot(user));
-    }
+    if (path === "/api/character") return handleCharacter(res,user,data);
 
     if (path === "/api/events/cockroach/claim") {
       let result;
