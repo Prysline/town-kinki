@@ -6,6 +6,7 @@ import {diseaseFromIndex} from "./health.mjs";
 import {readTownMap} from "./town-storage.mjs";
 import {heldInventoryRows,inventoryLife} from "./inventory-life.mjs";
 import {initLegacyItemUseTables} from "./legacy-item-use.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
 export const TREASURE_SYMBOL="ゲーセン";
 export const TREASURE_ORIGIN="__web_treasure__";
@@ -265,7 +266,7 @@ function grantInventory(db,userId,item,now){
     "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
     ")"
   ].join(" ")).get(userId,userId,userId).n;
-  const sourceLine=Math.max(3_000_000,max+1);
+  const sourceLine=Math.max(3_000_000,max+1,legacyInventorySeenLine(db,userId)+1);
   if(!Number.isSafeInteger(sourceLine))throw new Error("寶箱物品行號超出安全範圍");
   const fields=[...item.rawFields];
   fields[0]=category;

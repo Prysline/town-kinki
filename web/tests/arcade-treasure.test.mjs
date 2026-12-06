@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {execFileSync} from "node:child_process";
 import {projectPurchasedDirectSale,listPurchasedDirectSaleProjections} from "../src/inventory-direct-sale-retail.mjs";
 import {DatabaseSync} from "node:sqlite";
@@ -21,8 +24,8 @@ const dat=decodeLegacyText(readFileSync(new URL("../../dat_dir/otakara.cgi",impo
 const ini=decodeLegacyText(readFileSync(new URL("../../town_ini.cgi",import.meta.url)));
 const source=parseOriginalTreasure(gamerand,original,dat,ini);
 const NOW=Date.parse("2026-11-22T12:00:00Z");
-function setup({money=100000000,building=true,health=-12}={}){
-  const db=new DatabaseSync(":memory:");
+function setup({money=100000000,building=true,health=-12,filename=":memory:"}={}){
+  const db=new DatabaseSync(filename);
   db.exec([
     "PRAGMA foreign_keys=ON;",
     "CREATE TABLE users(id INTEGER PRIMARY KEY);",
@@ -413,4 +416,55 @@ test("寶箱已提交回執與本人使用歷史保留身份，刪除後新獎�
     assert.equal(inventory(db,2,NOW+600000)[0].source_line,other.sourceLine);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：寶箱保留本人已刪列、回滾、重開與重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-treasure-identity-"));
+  const filename=join(dir,"treasure.sqlite");
+  let db;
+  try{
+    db=setup({filename});
+    const other=open(db,{userId:2,requestId:"treasure_cross_other"});
+    const otherRow=inventory(db,2)[0];
+    // Controlled previously acquired and removed rows, not a public cleanup API.
+    const insert=db.prepare([
+      "INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,",
+      "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ].join(" "));
+    for(const [userId,line] of [[1,9000000],[2,10000000]]){
+      insert.run(userId,"__web_retail__",line,otherRow.category,otherRow.original_name,
+        otherRow.effect,otherRow.durability,otherRow.durability_unit,otherRow.purchased_at,
+        otherRow.last_used_at,otherRow.raw_fields_json);
+      assert.equal(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?").run(userId,line).changes,1);
+      assert.equal(legacyInventorySeenLine(db,userId),line);
+    }
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_item_usage",
+      "legacy_inventory_identity","arcade_treasure_rounds"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    db.exec("CREATE TRIGGER reject_treasure_identity BEFORE INSERT ON arcade_treasure_rounds BEGIN SELECT RAISE(ABORT,'treasure identity fault'); END");
+    assert.throws(()=>open(db,{requestId:"treasure_cross_self"}),/treasure identity fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_treasure_identity");
+    const result=open(db,{requestId:"treasure_cross_self"});
+    assert.equal(result.sourceLine,9000001);
+    assert.equal(result.price,500);
+    assert.equal(funds(db).money,99999500);
+    assert.equal(legacyInventorySeenLine(db,1),9000001);
+    assert.equal(legacyInventorySeenLine(db,2),10000000);
+    assert.equal(inventory(db,2)[0].source_line,other.sourceLine);
+    const row=inventory(db)[0];
+    assert.equal(row.source_line,result.sourceLine);
+    assert.equal(JSON.parse(row.raw_fields_json)[31],String(Math.floor(source.pools.copper[0].price/source.pools.copper[0].durability)));
+    const next=open(db,{requestId:"treasure_cross_stack",now:NOW+300000});
+    assert.equal(next.sourceLine,result.sourceLine);
+    assert.equal(inventory(db,1,NOW+300000)[0].durability,row.durability*2);
+    assert.equal(legacyInventorySeenLine(db,1),9000001);
+    const committed=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.deepEqual(open(db,{requestId:"treasure_cross_self",now:NOW+301000}),{...result,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
