@@ -468,6 +468,61 @@ async function assertTownDisclosures(cdp,solo){
   await viewport(cdp,1440,900);
   await top(cdp);
 }
+// U5c: compare the real two daily menus with the server DTO, including
+// unavailable reasons. Use native select keys and the original disclosure.
+// The existing meal purchase/stock/cooldown/reload browser test stays intact.
+async function diningOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-dining");
+  await until(cdp,"!document.querySelector('#facility-pane-dining').hidden&&document.querySelectorAll('#meal-list .training-tile').length>0","actual dining menu");
+  const menu="#meal-menu",summary="#dining-panel .explain>summary";
+  const select=async(key,code,value)=>{
+    await evaluate(cdp,"document.querySelector('#meal-menu').focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),"meal-menu");
+    for(const type of ["keyDown","keyUp"])
+      await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#meal-menu').value==="+JSON.stringify(value),"native dining menu "+value);
+  };
+  const check=async menuName=>{
+    const a=await evaluate(cdp,`(async()=>{
+      const s=await(await fetch('/api/state')).json(),panel=document.querySelector('#dining-panel');
+      const rows=[...panel.querySelectorAll('#meal-list .training-tile')];
+      const money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+      const expected=s.meals.filter(x=>x.menu===document.querySelector('#meal-menu').value);
+      const bounds=panel.getBoundingClientRect();
+      const buttons=rows.map(x=>x.querySelector('button'));
+      return {menu:document.querySelector('#meal-menu').value,
+        day:document.querySelector('#meal-menu-day').textContent,expectedDay:s.mealMenuDay,
+        status:document.querySelector('#meal-status').textContent,
+        rows:rows.map(x=>({name:x.querySelector('strong').textContent,
+          desc:x.querySelector('p.small').textContent,disabled:x.querySelector('button').disabled,
+          reason:x.querySelector('.training-blocked')?.textContent||""})),
+        expected:expected.map(x=>({name:x.name,
+          desc:'餐費：'+money(x.price)+'，熱量：'+x.calories+'，體重預計增加 '+(x.calories/1000).toFixed(2)+' 公斤，剩餘 '+x.stock+' 份',
+          disabled:!!x.reason,reason:x.reason||""})),
+        heights:[document.querySelector('#meal-menu'),panel.querySelector('.explain>summary'),...buttons].map(x=>x.getBoundingClientRect().height),
+        radius:rows.length?getComputedStyle(rows[0]).borderRadius:"",
+        contained:buttons.every(x=>{const r=x.getBoundingClientRect();return r.left>=bounds.left-1&&r.right<=bounds.right+1})};
+    })()`);
+    assert.equal(a.menu,menuName);assert.ok(a.expected.length>0&&a.expected.length<=30);
+    assert.deepEqual(a.rows,a.expected);assert.ok(a.day.startsWith(a.expectedDay)&&a.status);
+    if(VARIANT==="after"){
+      assert.equal(a.radius,"8px");assert.ok(a.heights.every(h=>h>=44)&&a.contained,JSON.stringify(a.heights));
+    }
+  };
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    await select("Home",36,"main");await check("main");
+    await evaluate(cdp,"document.querySelector('#dining-panel #meal-menu').scrollIntoView({behavior:'instant',block:'center'});true");
+    await pause(250);await capture(cdp,mode+"-dining-main-"+width,manifest);
+    await select("End",35,"second");await check("second");
+    await evaluate(cdp,"document.querySelector('#dining-panel #meal-menu').scrollIntoView({behavior:'instant',block:'center'});true");
+    await pause(250);await capture(cdp,mode+"-dining-second-"+width,manifest);
+  }
+  await click(cdp,summary);assert.equal(await evaluate(cdp,"document.querySelector('#dining-panel .explain').open"),true);
+  await click(cdp,summary);assert.equal(await evaluate(cdp,"document.querySelector('#dining-panel .explain').open"),false);
+  await select("Home",36,"main");await check("main");
+  await viewport(cdp,1440,900);await top(cdp);
+}
 // U5a: real job office filter/disclosure, live server eligibility and touch controls.
 // No synthetic job/actor or application; the existing work/HTTP tests remain intact.
 async function jobOffice(cdp,mode,manifest){
@@ -660,6 +715,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankTab(chrome);
     await bankOffice(chrome,"solo",manifest);
     await jobOffice(chrome,"solo",manifest);
+    await diningOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
@@ -699,6 +755,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankTab(chrome);
     await bankOffice(chrome,"multi",manifest);
     await jobOffice(chrome,"multi",manifest);
+    await diningOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);

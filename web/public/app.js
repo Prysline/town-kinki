@@ -134,6 +134,12 @@ function rememberFeedbackOrigin(event){
     event.target.closest("button,a,[role=button]");
   if(!target)return;
   feedbackOrigin=target;
+  // A login field's native change can fire between pointerdown and pointerup
+  // when the password loses focus. Removing the preceding rejection note
+  // then shrinks the mobile page and can move the submit button off the pointer.
+  // Keep that login feedback until the next explicit click/submit instead.
+  if(event.type==="change"&&target.closest("#login-form")&&
+      inlineFeedback?.previousElementSibling===target.closest("#login-form"))return;
   clearInlineFeedback();
 }
 document.addEventListener("click",rememberFeedbackOrigin,true);
