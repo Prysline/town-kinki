@@ -1,4 +1,4 @@
-name: V118 A165 candidate V51 exact recheck (DO NOT MERGE)
+name: V125 formal 298 V03 original recheck (DO NOT MERGE)
 on:
   push:
     branches: [validation/v103-formal-u-recheck-20261204]
@@ -13,10 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - subject: candidate-a165-v51-original
-            sha: 67d4d27191d6d7b23ba1d22fb4813d27bf4da263
-            tree: 0bb1e68144f2b5c9ce4f237defb0f8ad8b4701b5
-            kind: v51
+          - subject: formal-298-v03-original
+            sha: 75c68888930a2f1acf0d434f97147f8de120204c
+            tree: 64f1c7788d765755611007ed731270bbdae87c5f
+            kind: v03
     steps:
       - uses: actions/checkout@v4
         with:
