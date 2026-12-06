@@ -1,0 +1,82 @@
+/* U4a: original resident asset cards and tabs. No new data or energy authority. */
+#game #player-summary {
+  min-width: 0; padding: clamp(.75rem,1.5vw,1.15rem); border-radius: 12px;
+}
+#game #player-summary .status-main {
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .45rem;
+  margin: .65rem 0;
+}
+#game #player-summary .status-main > div { grid-column: 1/-1; min-width: 0; }
+#game #player-summary .status-main > div:is(:has(> #money),:has(> #bank)) {
+  grid-column: auto; display: grid; align-content: start; gap: .3rem;
+  padding: .65rem .5rem; border: 1px solid var(--town-panel-border); border-radius: 7px;
+  background: color-mix(in srgb,var(--town-panel-bg) 91%,var(--town-panel-border));
+  color: var(--town-panel-ink);
+}
+#game #player-summary .status-main > div:is(:has(> #money),:has(> #bank)) > dt {
+  font-size: .8rem; white-space: normal;
+}
+#game #player-summary :is(#money,#bank) {
+  min-width: 0; margin: 0; text-align: start; font-size: clamp(1rem,1.5vw,1.22rem);
+  font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  color: var(--town-panel-ink);
+}
+#game #profile-view-tabs {
+  gap: .25rem; padding: 0; border-bottom: 1px solid var(--town-panel-border);
+  background: var(--town-panel-bg); border-radius: 7px 7px 0 0;
+}
+#game #profile-view-tabs button {
+  min-height: 44px; min-width: 0; border: 0; border-radius: 0;
+  border-bottom: 3px solid transparent; background: transparent;
+  color: var(--town-panel-ink); white-space: normal; overflow-wrap: anywhere;
+}
+#game #profile-view-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--town-action-bg); color: var(--town-action-bg); font-weight: 750;
+  background: transparent;
+}
+#game #profile-view-tabs button:focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: -3px;
+}
+
+/* U4b: preserve live job, physique, health and cooldown information; presentation only. */
+#game #player-summary #job-level-progress {
+  padding: .65rem 0; border: 0; border-top: 1px solid var(--town-panel-border);
+  border-radius: 0; background: transparent;
+}
+#game #player-summary #job-level-bar {
+  height: 8px; border-radius: 8px; accent-color: var(--town-action-bg);
+}
+#game #player-summary .job-level-progress-heading {
+  font-size: .83rem; line-height: 1.5;
+}
+#game #player-summary .physique-summary {
+  margin: .65rem 0; padding: .65rem .55rem; border-radius: 7px;
+  border-color: var(--town-panel-border);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #player-summary .physique-summary h3 { color: var(--town-panel-ink); font-size: .9rem; }
+#game #player-summary .status-details > summary,
+#game #player-summary #solo-time-panel > details > summary {
+  min-height: 44px; padding: .65rem .6rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink); background: var(--town-panel-bg);
+  cursor: pointer; font-weight: 650; overflow-wrap: anywhere;
+}
+#game #player-summary .player-actions { gap: .4rem; margin-top: .65rem; }
+#game #player-summary .player-actions > #work {
+  grid-column: 1/-1; min-height: 44px; background: var(--town-action-bg); color: #fff;
+}
+#game #player-summary .player-actions > p { grid-column: 1/-1; margin: 0; overflow-wrap: anywhere; }
+#game #player-summary .player-actions > p:empty { display: none; }
+#game #player-summary .player-actions > button,
+#game #player-summary #solo-time-panel button[data-advance] { min-height: 44px; border-radius: 7px; }
+#game #player-summary #solo-time-panel {
+  margin-top: .65rem; padding: .65rem 0 0; border: 0;
+  border-top: 1px solid var(--town-panel-border); background: transparent;
+}
+#game #player-summary #solo-time-panel > strong { color: var(--town-panel-ink); font-size: .92rem; }
+#game #player-summary #solo-time-panel button[data-advance] {
+  border-color: var(--town-panel-border); background: var(--town-panel-bg); color: var(--town-panel-ink);
+}
+#game #player-summary :is(button,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}

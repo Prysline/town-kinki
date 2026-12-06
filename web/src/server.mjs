@@ -1,3 +1,8 @@
+import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
+import {createCharacterMutator} from "./character-mutation.mjs";
+import {createCharacterRoute} from "./routes/character.mjs";
+import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
+import {createCharacterStore} from "./character-store.mjs";
 import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname, extname, sep } from "node:path";
@@ -312,63 +317,7 @@ function clearSession(req, res) {
   res.setHeader("Set-Cookie", COOKIE + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + (COOKIE_SECURE ? "; Secure" : ""));
 }
 
-function characterFromRow(row) {
-  if (!row) return null;
-  return {
-    name: row.name, gender: row.gender, townId: row.town_id,
-    money: row.money, bank: row.bank, bodyEnergy: row.body_energy,
-    brainEnergy: row.brain_energy, recoveredAt: row.recovered_at,
-    jobId: row.job_id, salaryPayment:row.salary_payment, workProgress: row.work_progress,
-    lastWorkAt: row.last_work_at, workCount: row.work_count,
-    height: row.height, weight: row.weight, bmi: row.bmi,
-    jobExperience: row.job_experience, jobWorkCount: row.job_work_count,
-    masteredJob: row.mastered_job, stats: JSON.parse(row.stats_json),
-    lastSchoolDay: row.last_school_day, lastGymAt: row.last_gym_at,
-    gymReadyAt: row.gym_ready_at, classroomReadyAt:row.classroom_ready_at,
-    lastMealAt: row.last_meal_at,
-    healthIndex: row.health_index, lastHealthDay: row.last_health_day,
-    lastEventDay: row.last_event_day,
-    kpoint: row.kpoint
-  };
-}
-
-function getCharacter(userId) {
-  return characterFromRow(db.prepare("SELECT * FROM characters WHERE user_id=?").get(userId));
-}
-
-function saveCharacter(userId, c) {
-  db.prepare("UPDATE characters SET town_id=?,money=?,bank=?,body_energy=?,brain_energy=?,recovered_at=?,job_id=?,work_progress=?,last_work_at=?,work_count=?,height=?,bmi=?,stats_json=?,weight=?,job_experience=?,job_work_count=?,mastered_job=?,last_school_day=?,last_gym_at=?,gym_ready_at=?,last_meal_at=?,health_index=?,last_health_day=?,last_event_day=?,classroom_ready_at=?,salary_payment=? WHERE user_id=?")
-    .run(c.townId, c.money, c.bank, c.bodyEnergy, c.brainEnergy, c.recoveredAt,
-      c.jobId, c.workProgress, c.lastWorkAt, c.workCount, c.height, c.bmi,
-      JSON.stringify(c.stats), c.weight, c.jobExperience, c.jobWorkCount, c.masteredJob,
-      c.lastSchoolDay, c.lastGymAt, c.gymReadyAt, c.lastMealAt ?? 0,
-      c.healthIndex ?? 50,c.lastHealthDay ?? "",c.lastEventDay ?? "",c.classroomReadyAt ?? 0,c.salaryPayment??"cash",userId);
-}
-
-function addCharacter(userId, c) {
-  db.prepare("INSERT INTO characters(user_id,name,gender,town_id,money,bank,body_energy,brain_energy,recovered_at,job_id,work_progress,last_work_at,work_count,height,bmi,stats_json,weight,job_experience,job_work_count,mastered_job,last_school_day,last_gym_at,gym_ready_at,created_at,last_meal_at,health_index,last_health_day,last_event_day) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .run(userId,c.name,c.gender,c.townId,c.money,c.bank,c.bodyEnergy,c.brainEnergy,
-      c.recoveredAt,c.jobId,c.workProgress,c.lastWorkAt,c.workCount,c.height,
-      c.bmi,JSON.stringify(c.stats),c.weight,c.jobExperience,c.jobWorkCount,c.masteredJob,
-      c.lastSchoolDay,c.lastGymAt,c.gymReadyAt,c.recoveredAt,c.lastMealAt ?? 0,
-      c.healthIndex ?? 50,c.lastHealthDay ?? "",c.lastEventDay ?? "");
-}
-
-function mutateCharacter(userId, callback, afterSave, energyContext="resident") {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const old = getCharacter(userId);
-    if (!old) throw new HttpError(409, "請先建立角色");
-    const result = callback(recoverEnergy(old,gameNow(),energyContext));
-    saveCharacter(userId, result.character);
-    afterSave?.();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
+const {getCharacter,saveCharacter,addCharacter} = createCharacterStore(db);
 
 function snapshot(user) {
   const now = gameNow();
@@ -385,23 +334,7 @@ function snapshot(user) {
       character,onsen,maxBodyEnergy:onsen.active.entry.maxima.body,
       maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
   }
-  if (user) settleBankInterest(db,user.id,today,now);
-  const character = user ? getCharacter(user.id) : null;
-  let updated = character ? recoverEnergy(character, now) : null;
-  if (updated) {
-    updated = settleDailyHealth(updated,today,maxBodyEnergy(updated.stats),
-      maxBrainEnergy(updated.stats),now).character;
-    // 舊 Web 存檔可能高於更正後的一般上限，即使未滿十秒也須保存夾限結果。
-    if (updated.bodyEnergy !== character.bodyEnergy || updated.brainEnergy !== character.brainEnergy ||
-        updated.recoveredAt !== character.recoveredAt ||
-        updated.lastHealthDay !== character.lastHealthDay ||
-        updated.healthIndex !== character.healthIndex) saveCharacter(user.id,updated);
-    // 原版 event_happen 會在主畫面隨機抽取，Web 每日只抽一次。
-    if ((updated.lastEventDay??"")<today) {
-      settleDailyIllnessEvent(db,user.id,today,now,Math.random,MODE);
-      updated = getCharacter(user.id);
-    }
-  }
+  const updated = settleSnapshotResident({db,getCharacter,saveCharacter,settleBankInterest,recoverEnergy,settleDailyHealth,maxBodyEnergy,maxBrainEnergy,settleDailyIllnessEvent,MODE},user,today,now);
   // 每間食堂使用原版兩份食品來源；本遊戲伺服器上的所有玩家共用同一份
   // SQLite 菜單與剩餘份數，避免每次查看時重新抽選或單人買光不影響別人。
   let dailyMeals=[];
@@ -486,10 +419,7 @@ function snapshot(user) {
   }
   // 最後才保存本次主畫面結束後的資產基準，讓下個徵稅日使用前次存檔值。
   if(updated) refreshBankTaxSnapshot(db,user.id,today);
-  const residents = updated
-    ? db.prepare("SELECT name FROM characters WHERE town_id=? AND user_id<>? ORDER BY name LIMIT 50")
-      .all(updated.townId, user.id).map(row => row.name)
-    : [];
+  const residents = updated ? listOtherTownResidents(db,updated.townId,user.id) : [];
   return {
     mode: MODE,
     gameTimeMs: now,
@@ -506,13 +436,7 @@ function snapshot(user) {
       maxAmount: BANK_TRANSFER_LIMIT, newMemberDays: NEW_MEMBER_DAYS,
       newMemberMaxExclusive: NEW_MEMBER_TRANSFER_LIMIT
     } : null,
-    currentJob: currentJob ? {
-      key:currentJob.key,name:currentJob.name,salary:currentJob.salary,
-      payEvery:currentJob.payEvery,
-      workProgress:updated.jobWorkCount % currentJob.payEvery,
-      worksUntilPayday:currentJob.payEvery-
-        (updated.jobWorkCount % currentJob.payEvery)
-    } : null,
+    currentJob: projectResidentJob(currentJob,updated),
     condition: updated ? conditionWithIllness(deriveCondition(updated,
       maxBodyEnergy(updated.stats),maxBrainEnergy(updated.stats),now),updated) : null,
     health: updated ? healthStatus(updated) : null,
@@ -638,6 +562,8 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const mutateCharacter=createCharacterMutator({db,getCharacter,saveCharacter,recoverEnergy,gameNow,HttpError});
+
 const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
 
 const {handleMailSend,handleMailDelete}=createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError});
@@ -681,7 +607,7 @@ async function readBody(req) {
 }
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
-const safeCharacterName = str => typeof str === "string" && /^[\p{L}\p{N}_ ]{1,18}$/u.test(str.trim());
+const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
 const safePassword = str => typeof str === "string" && str.length >= 8 && str.length <= 128;
 
 function safeFile(res, dir, requestPath, prefix) {
@@ -881,17 +807,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),timeAdvance:advanced});
     }
 
-    if (path === "/api/character") {
-      if (!safeCharacterName(data.name) || !["male","female","other"].includes(data.gender)) {
-        throw new HttpError(400, "角色名稱或性別不符合格式");
-      }
-      if (getCharacter(user.id)) throw new HttpError(409, "此帳號已有角色");
-      let character;
-      try { character = createCharacterData(data.name.trim(), data.gender, gameNow(), data.stats); }
-      catch (error) { throw new HttpError(400, error.message); }
-      addCharacter(user.id, character);
-      return sendJson(res, 200, snapshot(user));
-    }
+    if (path === "/api/character") return handleCharacter(res,user,data);
 
     if (path === "/api/events/cockroach/claim") {
       let result;

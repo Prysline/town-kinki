@@ -252,7 +252,112 @@ async function assertTheme(cdp,phase,mapSelector){
   assert.equal(actual.map,rgb(map));
   assert.ok(actual.mapImage.includes("/legacy-assets/"),"original map background retained");
   assert.equal(actual.cells,192);
-  if(mapSelector==="#town-map")assert.equal(actual.selected,rgb(action));
+  if(mapSelector==="#town-map"){
+    assert.equal(actual.selected,rgb(action));
+    if(VARIANT==="after")await assertTownOverview(cdp);
+  }
+}
+async function assertTownOverview(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json();
+    const heading=document.querySelector('#town-page-name'),clock=document.querySelector('#town-page-time');
+    const nav=document.querySelector('#facility-shortcuts'),map=document.querySelector('#town-map');
+    const buttons=[...nav.querySelectorAll('button')],r=nav.getBoundingClientRect();
+    const instant=Date.parse(clock.dateTime);
+    const format=new Intl.DateTimeFormat('zh-TW',{timeZone:s.gameTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    return {town:heading.textContent,expected:s.towns.find(t=>t.id===s.character.townId).name,clock:clock.textContent,
+      formatted:format.format(new Date(instant)),drift:Math.abs(s.gameTimeMs-instant),
+      width:innerWidth,columns:getComputedStyle(nav).gridTemplateColumns.split(' ').length,
+      familyExpected:Boolean(s.mode==="multi"&&s.character&&s.enterpriseReceiptScope),
+      controls:buttons.map(e=>({height:e.getBoundingClientRect().height,inside:e.getBoundingClientRect().left>=r.left-1&&e.getBoundingClientRect().right<=r.right+1,facility:e.dataset.facility,visible:e.checkVisibility()})),
+      axes:map.querySelectorAll('.map-axis').length,cells:map.querySelectorAll('button.map-cell').length,
+      cellWidth:map.querySelector('button.map-cell').getBoundingClientRect().width,
+      hint:getComputedStyle(document.querySelector('#town-map-scroll-hint')).display};
+  })()`);
+  assert.equal(a.town,a.expected,"town heading uses live resident town");
+  assert.equal(a.clock,a.formatted,"heading uses server timezone, not browser timezone");
+  assert.ok(a.drift<10000,"heading clock must match server snapshot: "+JSON.stringify(a));
+  assert.equal(a.columns,a.width<=800?3:a.width<=1100?4:6);
+  const originalControls=a.controls.filter(c=>c.facility!=="family-panel");
+  assert.equal(originalControls.length,11);
+  assert.deepEqual(originalControls.map(c=>c.facility),["jobs-panel","inventory-panel","bank-panel","mail-panel","hospital-panel","dining-panel","housing-panel","school-panel","gym-panel","street-fight-panel","c-league-panel"]);
+  assert.ok(originalControls.every(c=>c.visible&&c.height>=44&&c.inside&&c.facility),JSON.stringify(a.controls));
+  const familyControls=a.controls.filter(c=>c.facility==="family-panel");
+  assert.equal(familyControls.length,1);
+  assert.equal(familyControls[0].visible,a.familyExpected,"家庭入口符合實際多人及角色權限範圍");
+  if(a.familyExpected)assert.ok(familyControls[0].height>=44&&familyControls[0].inside,JSON.stringify(familyControls));
+  assert.equal(a.controls.filter(c=>c.visible).length,11+Number(a.familyExpected));
+  assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
+  assert.equal(a.hint==="none",a.width>800);
+}
+// Existing status DOM only: verify the real server values and distinct cards.
+async function assertResidentCards(cdp){
+  const a=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),p=document.querySelector('#player-summary');
+    const format=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+    const value=id=>document.getElementById(id);
+    const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}};
+    const card=id=>{const e=value(id),row=e.parentElement,r=rect(row),v=rect(e),c=getComputedStyle(row);
+      return {text:e.textContent,rect:r,display:c.display,radius:c.borderRadius,
+        visible:e.checkVisibility(),inside:v.left>=r.left-1&&v.right<=r.right+1,overflow:e.scrollWidth<=e.clientWidth+1}};
+    const cash=card('money'),bank=card('bank'),tabs=[...document.querySelectorAll('#profile-view-tabs button')];
+    const selected=tabs.find(e=>e.getAttribute('aria-selected')==='true');
+    return {cash,bank,panel:rect(p),expectedCash:format(s.character.money),expectedBank:format(s.character.bank),
+      columns:getComputedStyle(p.querySelector('.status-main')).gridTemplateColumns.split(' ').length,
+      tabs:tabs.map(e=>({height:rect(e).height,visible:e.checkVisibility()})),selected:selected?.id,
+      underline:getComputedStyle(selected).borderBottomWidth,
+      body:value('body-energy').textContent,brain:value('brain-energy').textContent,
+      expectedBody:s.character.bodyEnergy+' / '+s.maxBodyEnergy,
+      expectedBrain:s.character.brainEnergy+' / '+s.maxBrainEnergy,
+      count:['money','bank','body-energy','brain-energy'].map(id=>document.querySelectorAll('#'+id).length)};
+  })()`);
+  assert.equal(a.cash.text,a.expectedCash);assert.equal(a.bank.text,a.expectedBank);
+  assert.equal(a.body,a.expectedBody);assert.equal(a.brain,a.expectedBrain);
+  assert.deepEqual(a.count,[1,1,1,1],"single status data authority");
+  assert.equal(a.columns,2);
+  for(const c of [a.cash,a.bank]){
+    assert.ok(c.visible&&c.inside&&c.overflow&&c.rect.width>0&&c.rect.height>0,JSON.stringify(c));
+    assert.equal(c.display,"grid");assert.equal(c.radius,"7px");
+    assert.ok(c.rect.left>=a.panel.left&&c.rect.right<=a.panel.right+1);
+  }
+  assert.ok(Math.abs(a.cash.rect.top-a.bank.rect.top)<=1&&a.cash.rect.right<=a.bank.rect.left,"two original-style asset cards");
+  assert.equal(a.selected,"profile-tab-status");assert.equal(a.underline,"3px");
+  assert.equal(a.tabs.length,3);assert.ok(a.tabs.every(t=>t.visible&&t.height>=44));
+}
+// All information remains on the existing status panel, with only native disclosure.
+async function assertResidentDetails(cdp){
+  const snapshot=()=>evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+    const visible=id=>e(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});
+    const d=document.querySelector('#player-summary .status-details'),work=e('work'),r=work.getBoundingClientRect();
+    const action=work.parentElement.getBoundingClientRect();
+    const xp=s.currentJob?Math.max(0,s.character.jobExperience??0)%100:0;
+    const f=[...e('solo-time-panel').querySelectorAll('button[data-advance]')];
+    return {open:d.open,measure:visible('measurements'),physique:visible('physique-status'),
+      measurements:e('measurements').textContent,expectedMeasurements:s.character.height+' 公分／'+s.character.weight+' 公斤',
+      detail:visible('health-status'),health:e('health-status').textContent,
+      expectedHealth:(s.health?.name??'未知')+(s.health?'（指數 '+s.health.index+'）':''),
+      progress:e('job-level-progress').hidden,hasJob:!!s.currentJob,xp:e('job-level-bar').value,expectedXp:xp,
+      workHeight:r.height,full:Math.abs(r.width-action.width)<=1,
+      cooldown:visible('cooldown'),salary:visible('work-payday-status'),
+      order:!!(work.compareDocumentPosition(e('measurements'))&Node.DOCUMENT_POSITION_FOLLOWING),
+      solo:s.mode==='solo',timeHidden:e('solo-time-panel').hidden,
+      advances:f.map(b=>({key:b.dataset.advance,height:b.getBoundingClientRect().height,visible:b.checkVisibility()}))};
+  })()`);
+  const a=await snapshot();
+  assert.ok(!a.open&&a.measure&&a.physique&&!a.detail&&a.cooldown&&a.salary&&a.order,JSON.stringify(a));
+  assert.equal(a.measurements,a.expectedMeasurements);assert.equal(a.health,a.expectedHealth);
+  assert.equal(a.progress,!a.hasJob);assert.equal(a.xp,a.expectedXp);
+  assert.ok(a.workHeight>=44&&a.full,JSON.stringify(a));
+  assert.equal(a.timeHidden,!a.solo);assert.deepEqual(a.advances.map(b=>b.key),["5m","30m","1h","1d"]);
+  assert.ok(a.advances.every(b=>a.solo?b.visible&&b.height>=44:!b.visible));
+  await click(cdp,"#player-summary .status-details>summary");
+  const b=await snapshot();
+  assert.ok(b.open&&b.detail&&b.measure&&b.physique&&b.cooldown&&b.salary,JSON.stringify(b));
+  assert.equal(b.health,b.expectedHealth);
+  await click(cdp,"#player-summary .status-details>summary");
+  const c=await snapshot();
+  assert.ok(!c.open&&!c.detail&&c.measure&&c.physique&&c.cooldown&&c.salary,JSON.stringify(c));
 }
 async function capture(cdp,name,manifest){
   if(!CAPTURE)return;
@@ -276,13 +381,33 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
         const radius=await evaluate(cdp,"getComputedStyle(document.querySelector('.town-home')).borderRadius");
         assert.equal(radius,"12px");
         if(mode==="multi"){
-          const controls=await evaluate(cdp,`[...document.querySelectorAll('#auth input,#auth button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+          const enhanced=await evaluate(cdp,"document.querySelector('#auth').dataset.authTabs==='true'");
+          let controls=[];
+          if(enhanced){
+            // Keep every original size/radius assertion; open both real panels.
+            for(const [link,id] of [["#landing-login-link","login-form"],["#landing-register-link","register-form"]]){
+              await click(cdp,link);
+              const visible=await evaluate(cdp,`[...document.getElementById(${JSON.stringify(id)}).querySelectorAll('input,button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+              assert.equal(visible.length,3);
+              controls.push(...visible);
+            }
+            await click(cdp,"#landing-login-link");
+            await top(cdp);
+          }else{
+            controls=await evaluate(cdp,`[...document.querySelectorAll('#auth input,#auth button[type=submit]')].map(e=>({height:e.getBoundingClientRect().height,radius:getComputedStyle(e).borderRadius}))`);
+          }
           assert.equal(controls.length,6);
           for(const c of controls){assert.ok(c.height>=44);assert.equal(c.radius,"7px");}
         }
       }
     }
     await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
+    if(screen==="game"){
+      if(VARIANT==="after"){await assertResidentCards(cdp);await assertResidentDetails(cdp);}
+      await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
+      await pause(250);
+      await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
+    }
   }
   await viewport(cdp,1440,900);
   await top(cdp);
@@ -307,7 +432,89 @@ async function createResident(cdp,name){
   await closeResult(cdp);
   assert.equal((await state(cdp)).name,name);
 }
+// Native disclosure only: live journey and editing authorities are untouched.
+async function assertTownDisclosures(cdp,solo){
+  const groups=[
+    ["town-rail-options",["station-status"],["towns"]],
+    ["town-road-options",["road-travel-status","road-travel-quote","road-travel-arrive","road-travel-result"],["road-travel-to","road-travel-vehicle","road-travel-start"]],
+    ...(solo?[["town-edit-options",["map-edit-toggle","map-edit-status","map-edit-feedback"],["map-palette"]]]:[])
+  ];
+  for(const [width,height] of [[1440,900],[375,812]]){
+    await viewport(cdp,width,height);
+    for(const [id,always,controls] of groups){
+      const snapshot=()=>evaluate(cdp,`(()=>{const visible=id=>document.getElementById(id).checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});return {open:document.getElementById(${JSON.stringify(id)}).open,always:${JSON.stringify(always)}.map(visible),controls:${JSON.stringify(controls)}.map(visible)}})()`);
+      const closed=await snapshot();
+      assert.equal(closed.open,false,"original default collapsed: "+id);
+      assert.ok(closed.always.every(Boolean)&&closed.controls.every(v=>!v),JSON.stringify(closed));
+      await click(cdp,"#"+id+">summary");
+      const opened=await snapshot();
+      assert.equal(opened.open,true);
+      assert.ok(opened.always.every(Boolean)&&opened.controls.every(Boolean),"planning controls accessible: "+id);
+      await click(cdp,"#"+id+">summary");
+      const again=await snapshot();
+      assert.equal(again.open,false);
+      assert.ok(again.always.every(Boolean)&&again.controls.every(v=>!v),"status remains visible when collapsed: "+id);
+    }
+    if(solo){
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"document.querySelector('#town-edit-options').open&&document.querySelector('#map-edit-status').textContent.includes('編輯中')"),"editing opens palette");
+      await click(cdp,"#town-edit-options>summary");
+      const active=await evaluate(cdp,`(()=>{const d=document.querySelector('#town-edit-options');return {closed:!d.open,editing:document.querySelector('#map-edit-toggle').checked,status:document.querySelector('#map-edit-status').textContent,visible:document.querySelector('#map-edit-status').checkVisibility({contentVisibilityAuto:true,visibilityProperty:true})}})()`);
+      assert.ok(active.closed&&active.editing&&active.visible&&active.status.includes("編輯中"),JSON.stringify(active));
+      await click(cdp,"#map-edit-toggle");
+      assert.ok(await evaluate(cdp,"!document.querySelector('#town-edit-options').open&&!document.querySelector('#map-edit-toggle').checked&&document.querySelector('#map-edit-status').textContent.includes('瀏覽模式')"));
+    }else assert.equal(await evaluate(cdp,"document.querySelector('#map-editor').hidden"),true);
+  }
+  await viewport(cdp,1440,900);
+  await top(cdp);
+}
+// U5a: real job office filter/disclosure, live server eligibility and touch controls.
+// No synthetic job/actor or application; the existing work/HTTP tests remain intact.
+async function jobOffice(cdp,mode,manifest){
+  await click(cdp,'#facility-shortcuts button[data-facility="jobs-panel"]');
+  await until(cdp,"document.querySelector('#jobs-panel').checkVisibility()&&document.querySelectorAll('#jobs .job').length>0","real job office");
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    const result=await evaluate(cdp,`(async()=>{const s=await(await fetch('/api/state')).json();
+      const rows=[...document.querySelectorAll('#jobs .job')],r=e=>e.getBoundingClientRect(),
+      controls=['job-search','job-filter','salary-payment'].map(id=>r(document.getElementById(id)).height);
+      return {count:rows.length,expected:s.jobs.length,controls,
+        disabled:rows.map(x=>x.querySelector('button').disabled),
+        expectedDisabled:s.jobs.map(j=>!!j.reason||j.key===s.character.jobId),
+        names:rows.map(x=>x.querySelector('.job-main > span').textContent),
+        expectedNames:s.jobs.map(j=>j.name+(j.rank>1?'*'.repeat(j.rank-1):'')+(j.translated?'':'（未翻譯）')),
+        firstHeight:r(rows[0].querySelector('button')).height,
+        summaryHeight:r(rows[0].querySelector('summary')).height,
+        radius:getComputedStyle(rows[0]).borderRadius,
+        salary:document.querySelector('#salary-payment').value,expectedSalary:s.character.salaryPayment==='bank'?'bank':'cash'};
+    })()`);
+    assert.equal(result.count,result.expected);assert.deepEqual(result.disabled,result.expectedDisabled);
+    assert.deepEqual(result.names,result.expectedNames);assert.equal(result.salary,result.expectedSalary);
+    if(VARIANT==="after"){
+      assert.ok(result.controls.every(h=>h>=44)&&result.firstHeight>=44&&result.summaryHeight>=44,JSON.stringify(result.controls));
+      assert.equal(result.radius,"8px");
+    }
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.ok(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open&&document.querySelector('#jobs .job:first-child .job-finance').checkVisibility()"));
+    await capture(cdp,mode+"-jobs-"+width,manifest);
+    await click(cdp,"#jobs .job:first-child summary");
+    assert.equal(await evaluate(cdp,"document.querySelector('#jobs .job:first-child details').open"),false);
+  }
+  await type(cdp,"#job-search","U5A_NO_MATCH_94AC");
+  await until(cdp,"document.querySelector('#jobs').textContent.includes('沒有符合條件的職業。')","real search empty");
+  assert.equal(await evaluate(cdp,"document.querySelectorAll('#jobs .job').length"),0);
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"a",code:"KeyA",modifiers:2,windowsVirtualKeyCode:65});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Backspace",code:"Backspace",windowsVirtualKeyCode:8});
+  await until(cdp,"document.querySelector('#job-search').value===''&&document.querySelectorAll('#jobs .job').length>0","clear search restores jobs");
+  await viewport(cdp,1440,900);await top(cdp);
+}
 async function bankTab(cdp){
+  if(VARIANT==="after"){
+    await click(cdp,'#facility-shortcuts button[data-facility="bank-panel"]');
+    await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","town shortcut opens existing bank pane");
+  }
   await click(cdp,"#facility-tab-bank");
   await until(cdp,"document.querySelector('#facility-pane-bank')?.hidden===false","bank pane reachable");
 }
@@ -340,6 +547,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     assert.equal((await state(chrome)).zone,"Asia/Taipei");
     await views(chrome,"solo","landing","night","#preview-map",manifest);
     await createResident(chrome,"U視覺居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,true);
     await assertTheme(chrome,"night","#town-map");
     // Real click and real POST; the initial isolated clock is intentionally
     // a few minutes before the original 07:00 transition.
@@ -352,6 +560,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     await views(chrome,"solo","game","morning","#town-map",manifest);
     await bankTab(chrome);
+    await jobOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
@@ -372,6 +581,8 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await until(chrome,"document.querySelector('#auth')?.hidden===false&&document.querySelectorAll('#preview-map .preview-cell').length===192","multi public preview");
     await views(chrome,"multi","landing",await assertMultiClock(chrome),"#preview-map",manifest);
     // Use actual keyboard Tab from username to password and verify focus.
+    if(await evaluate(chrome,"document.querySelector('#auth').dataset.authTabs==='true'"))
+      await click(chrome,"#landing-register-link");
     await click(chrome,'#register-form [name="username"]');
     await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
     await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
@@ -384,8 +595,10 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await until(chrome,CREATE_FORM_READY_EXPRESSION,"multi registered");
     await closeResult(chrome);
     await createResident(chrome,"U多人居民");
+    if(VARIANT==="after")await assertTownDisclosures(chrome,false);
     await views(chrome,"multi","game",await assertMultiClock(chrome),"#town-map",manifest);
     await bankTab(chrome);
+    await jobOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -396,7 +609,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await closeResult(chrome);
     assert.equal((await state(chrome)).name,"U多人居民");
     await assertTheme(chrome,await assertMultiClock(chrome),"#town-map");
-    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,screenshots:manifest,human:false}));
+    console.log("U1_VISUAL "+JSON.stringify({variant:VARIANT,solo:true,multi:true,widths:[1440,768,375],phases:Object.keys(THEMES),actualFastForward:true,keyboardFocus:true,townOverview:VARIANT==="after",townDisclosures:VARIANT==="after",residentCards:VARIANT==="after",residentDetails:VARIANT==="after",screenshots:manifest,human:false}));
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:manifest,human:false},null,2));
     if(chrome)await chrome.stop();

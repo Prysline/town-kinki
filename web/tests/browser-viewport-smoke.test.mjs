@@ -270,6 +270,14 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       "document.querySelector('#current-job')?.textContent?.length>0","工作已可操作");
     await click(chrome,"#work");
     await until(chrome,"parseInt(document.querySelector('#work-count')?.textContent||'0',10)>=1","實際工作完成");
+    const jobStatus=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json(),e=id=>document.getElementById(id);
+      return {xp:e('job-level-bar').value,expected:s.character.jobExperience%100,
+        progress:!e('job-level-progress').hidden,workDisabled:e('work').disabled,
+        cooldownVisible:e('cooldown').checkVisibility(),salaryVisible:e('work-payday-status').checkVisibility(),
+        cooldown:e('cooldown').textContent,salary:e('work-payday-status').textContent,cooldownMs:s.workCooldownMs};})()`);
+    assert.equal(jobStatus.xp,jobStatus.expected);
+    assert.ok(jobStatus.progress&&jobStatus.workDisabled&&jobStatus.cooldownVisible&&jobStatus.salaryVisible&&jobStatus.cooldownMs>0,JSON.stringify(jobStatus));
+    assert.match(jobStatus.cooldown,/距離下次工作/);assert.ok(jobStatus.salary.length>0);
     await click(chrome,"#solo-starter-create");
     await until(chrome,"document.querySelector('#solo-starter-town')?.hidden===true","試玩街區完成");
     await until(chrome,"document.querySelector('#solo-play-guide')?.hidden===false",
@@ -413,6 +421,9 @@ test("Chrome：桌面→768px平板→375px手機，操作真實建角／工作�
       assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+").disabled"),false);
       assert.match(await evaluate(chrome,"document.querySelector("+JSON.stringify(selector)+"+' small').textContent"),new RegExp(fareText));
     }
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-rail-options').open"),false);
+    await click(chrome,"#town-rail-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-rail-options').open"),true);
     await click(chrome,selector);
     await until(chrome,"document.querySelector('#towns button.active span')?.textContent==="+JSON.stringify(destination.name),"真正電車到站及更新當前城鎮");
     const stationAfter=await evaluate(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return {townId:s.character.townId,money:s.character.money};})()`);
@@ -629,7 +640,9 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(await evaluate(chrome,
       "document.querySelector("+JSON.stringify(otherSelector+" .inventory-road-link")+")===null"),
       true,"非載具福引券不可誤顯示公路捷徑");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
     await click(chrome,vehicleSelector+" .inventory-road-link");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),true,"背包捷徑展開既有公路選車");
     assert.equal(await evaluate(chrome,"document.activeElement?.id"),"road-travel-panel");
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle')?.value"),String(line));
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start')?.disabled"),false);
@@ -651,6 +664,10 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-to').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start').disabled"),true);
+    // The planning controls can be collapsed during a real pending journey.
+    await click(chrome,"#town-road-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
+    assert.ok(await evaluate(chrome,"document.querySelector('#road-travel-status').checkVisibility()&&document.querySelector('#road-travel-arrive').checkVisibility()"));
     // V48: after real arrival the same rendered controls must accept a new route,
     // without reload, refresh, or a synthetic DOM reset.
     await until(chrome,"document.querySelector('#road-travel-arrive')?.disabled===false","真公路倒數完成");
@@ -671,6 +688,10 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(arrived.town,finished.toTownId);
     assert.equal(arrived.money,before.money);
     assert.equal(arrived.coupons,0);
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
+    await click(chrome,"#town-road-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),true);
+    assert.ok(await evaluate(chrome,"document.querySelector('#road-travel-to').checkVisibility()&&document.querySelector('#road-travel-vehicle').checkVisibility()&&document.querySelector('#road-travel-start').checkVisibility()"));
     const nextTown=(arrived.town+1)%4;
     await evaluate(chrome,`(()=>{const d=document.querySelector('#road-travel-to'),v=document.querySelector('#road-travel-vehicle');d.value="${nextTown}";v.value="walk";d.dispatchEvent(new Event('change',{bubbles:true}));v.dispatchEvent(new Event('change',{bubbles:true}));return true;})()`);
     await click(chrome,"#road-travel-start");
@@ -749,7 +770,9 @@ test("Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→�
     assert.match(await evaluate(chrome,
       "document.querySelector("+JSON.stringify(selector)+")?.textContent"),/可用於公路旅行/);
     const goto=selector+" button";
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),false);
     await click(chrome,goto);
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-road-options').open"),true,"背包捷徑展開既有公路選車");
     assert.equal(await evaluate(chrome,"document.activeElement?.id"),"road-travel-panel");
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-vehicle')?.value"),String(line));
     assert.equal(await evaluate(chrome,"document.querySelector('#road-travel-start')?.disabled"),false);
@@ -1165,11 +1188,17 @@ test("Chrome C 聯賽：實際培育、模仿者比賽、戰報與手機視窗",
       await until(chrome,"document.querySelector('#c-league-history details')?.open===true","C聯賽 "+width+"px 戰報");
       assert.ok(await evaluate(chrome,"document.querySelectorAll('#c-league-history ol li').length>0"));
     }
+    // Page.navigate may return before the new document is rendered. Missing nodes
+    // must not satisfy !node?.hidden, nor may a still-visible old page pass.
+    const oldDocument=await evaluate(chrome,"performance.timeOrigin");
     await web.stop();web=await startWeb(join(workspace,"sqlite"));
-    await chrome.send("Page.navigate",{url:web.url});
-    await until(chrome,"document.querySelector('#game')?.hidden===false||Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)","C重啟保留居民");
-    if(await evaluate(chrome,"Boolean(document.querySelector('#solo-continue')?.getBoundingClientRect().height)"))await click(chrome,"#solo-continue");
-    await until(chrome,"document.querySelector('#game')?.hidden===false","C重啟主畫面");
+    const nav=await chrome.send("Page.navigate",{url:web.url});assert.ok(!nav.errorText,nav.errorText);
+    const newDocument="location.origin==="+JSON.stringify(new URL(web.url).origin)+"&&performance.timeOrigin!=="+JSON.stringify(oldDocument)+"&&document.readyState==='complete'";
+    const visible=selector=>`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.closest('[hidden]'))return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.checkVisibility({contentVisibilityAuto:true,visibilityProperty:true});})()`;
+    const gameReady=visible("#game"),lobbyReady=visible("#solo-lobby")+"&&"+visible("#solo-continue")+"&&!document.querySelector('#solo-continue').disabled";
+    await until(chrome,newDocument+"&&("+gameReady+"||("+lobbyReady+"))","C重啟保留居民（新文件及可見入口）");
+    if(await evaluate(chrome,lobbyReady))await click(chrome,"#solo-continue");
+    await until(chrome,newDocument+"&&"+gameReady,"C重啟主畫面");
     assert.deepEqual(await browserBattleState(chrome,"cLeague"),cCommitted);
     await click(chrome,"#home-c-league");
     assert.match(await evaluate(chrome,"document.querySelector('#c-league-history summary').textContent"),/模仿者/);
@@ -1416,7 +1445,7 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').nextElementSibling.classList.contains('map-scroll')"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-palette').disabled"),true);
     await click(chrome,"#map-edit-toggle");
-    await until(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')&&!document.querySelector('#map-palette').disabled","編輯模式已啟用");
+    await until(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')&&!document.querySelector('#map-palette').disabled&&document.querySelector('#town-edit-options').open","編輯模式已啟用且展開工具");
     await evaluate(chrome,`(()=>{const real=window.fetch.bind(window),scroll=Element.prototype.scrollIntoView;
       window.mapEditTrace={requests:[],feedbackScrolls:0};
       Element.prototype.scrollIntoView=function(...args){if(this.matches(".operation-feedback,#map-edit-feedback"))window.mapEditTrace.feedbackScrolls++;return scroll.apply(this,args);};
@@ -1453,6 +1482,9 @@ test("Chrome 街區編輯：1440/768/375 工具列緊鄰地圖、連續儲存不
       assert.equal(observed.feedbackScrolls,0);
     }
     const trace=await evaluate(chrome,"window.mapEditTrace");assert.equal(trace.requests.length,edits.length);
+    await click(chrome,"#town-edit-options>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#town-edit-options').open"),false);
+    assert.ok(await evaluate(chrome,"document.querySelector('#map-edit-feedback').checkVisibility()&&document.querySelector('#map-edit-feedback').textContent.includes('已儲存')"));
     await click(chrome,"#map-edit-toggle");
     assert.equal(await evaluate(chrome,"document.querySelector('#map-palette').disabled"),true);
     assert.equal(await evaluate(chrome,"document.querySelector('#map-editor').classList.contains('is-editing')"),false);
