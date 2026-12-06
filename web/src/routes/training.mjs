@@ -1,7 +1,7 @@
 // Training HTTP adapter: keep the character transaction and bank settlement owners.
 import {calendarDay,performTraining} from "../training.mjs";
 import {requireClassroomCreditCard} from "../legacy-credit.mjs";
-import {settleBankInterest,recordBankEntry,refreshBankTaxSnapshot} from "../banking.mjs";
+import {settleBankInterest,settleActorBankInterestInTransaction,recordBankEntry,refreshBankTaxSnapshot} from "../banking.mjs";
 
 export function createTrainingRoutes({db,trainingByKey,GAME_TIMEZONE,gameNow,mutateCharacter,snapshot,sendJson,HttpError}){
   function handleTrain(res,user,data){
@@ -29,7 +29,13 @@ export function createTrainingRoutes({db,trainingByKey,GAME_TIMEZONE,gameNow,mut
               ({school:"學校",gym:"健身房",classroom:"教室"})[lesson.type]+"信用付款（受講料）",
               lesson.price,0,trained.character.bank,now);
           return trained;
-        },()=>refreshBankTaxSnapshot(db,user.id,today));
+        },()=>{
+          // Cash training returns to the resident view after deducting the lesson fee.
+          // Settle the previous saved tax base before advancing it, inside the
+          // character transaction. Credit retains its existing pre-payment settlement.
+          if(payment==="cash")settleActorBankInterestInTransaction(db,user.id,today,now);
+          refreshBankTaxSnapshot(db,user.id,today);
+        });
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),trainingResult:{
         name:result.lesson,gained:result.gained,paid:result.paid,
