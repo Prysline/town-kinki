@@ -1,3 +1,4 @@
+import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
 import {createCharacterMutator} from "./character-mutation.mjs";
 import {createCharacterRoute} from "./routes/character.mjs";
 import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
@@ -307,23 +308,7 @@ function snapshot(user) {
       character,onsen,maxBodyEnergy:onsen.active.entry.maxima.body,
       maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
   }
-  if (user) settleBankInterest(db,user.id,today,now);
-  const character = user ? getCharacter(user.id) : null;
-  let updated = character ? recoverEnergy(character, now) : null;
-  if (updated) {
-    updated = settleDailyHealth(updated,today,maxBodyEnergy(updated.stats),
-      maxBrainEnergy(updated.stats),now).character;
-    // 舊 Web 存檔可能高於更正後的一般上限，即使未滿十秒也須保存夾限結果。
-    if (updated.bodyEnergy !== character.bodyEnergy || updated.brainEnergy !== character.brainEnergy ||
-        updated.recoveredAt !== character.recoveredAt ||
-        updated.lastHealthDay !== character.lastHealthDay ||
-        updated.healthIndex !== character.healthIndex) saveCharacter(user.id,updated);
-    // 原版 event_happen 會在主畫面隨機抽取，Web 每日只抽一次。
-    if ((updated.lastEventDay??"")<today) {
-      settleDailyIllnessEvent(db,user.id,today,now,Math.random,MODE);
-      updated = getCharacter(user.id);
-    }
-  }
+  const updated = settleSnapshotResident({db,getCharacter,saveCharacter,settleBankInterest,recoverEnergy,settleDailyHealth,maxBodyEnergy,maxBrainEnergy,settleDailyIllnessEvent,MODE},user,today,now);
   // 每間食堂使用原版兩份食品來源；本遊戲伺服器上的所有玩家共用同一份
   // SQLite 菜單與剩餘份數，避免每次查看時重新抽選或單人買光不影響別人。
   let dailyMeals=[];
