@@ -576,6 +576,27 @@ async function bankOffice(cdp,mode,manifest){
   const ledger=await check(true);assert.ok(ledger.rows>=2,"real ordinary ledger records");
   await evaluate(cdp,"document.querySelector('#bank-ledger-filter').scrollIntoView({behavior:'instant',block:'center'});true");
   await pause(250);await capture(cdp,mode+"-bank-ledger-375",manifest);
+  // Use the native select with real Chrome keyboard events; do not assign its value
+  // or dispatch a synthetic change event. Focus is checked before operating it.
+  const filter='#bank-ledger-filter';
+  await evaluate(cdp,"document.querySelector('#bank-ledger-filter').focus({preventScroll:true});true");
+  assert.equal(await evaluate(cdp,"document.activeElement.id"),"bank-ledger-filter");
+  const choose=async(key,code,value)=>{
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code});
+    await cdp.send("Input.dispatchKeyEvent",{type:"keyUp",key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#bank-ledger-filter').value==="+JSON.stringify(value),"native bank ledger filter "+value);
+    const result=await check(true);
+    assert.equal(result.cash,before.cash);assert.equal(result.bank,before.bank);
+    return result;
+  };
+  const ordinary=await choose("ArrowDown",40,"ordinary");
+  assert.ok(ordinary.rows>=2,"ordinary deposit and withdrawal remain visible");
+  assert.ok(await evaluate(cdp,"[...document.querySelectorAll('#bank-ledger-list li')].every(e=>e.textContent.includes('｜普通存款｜'))"));
+  const term=await choose("End",35,"term");
+  assert.equal(term.rows,0);assert.equal(term.empty,true);assert.equal(term.expectedTermDisabled,true);
+  await capture(cdp,mode+"-bank-ledger-term-empty-375",manifest);
+  const restored=await choose("Home",36,"all");
+  assert.equal(restored.rows,ledger.rows);assert.equal(restored.empty,false);
   await click(cdp,disclosure);await check(false);
   await viewport(cdp,1440,900);await top(cdp);
 }
