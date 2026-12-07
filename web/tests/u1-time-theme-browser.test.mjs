@@ -515,7 +515,7 @@ async function retailOffice(cdp,mode,manifest){
     const a=await evaluate(cdp,`(async()=>{
       const s=await(await fetch('/api/state')).json(),p=document.querySelector('#retail-panel'),
         sel=document.querySelector('#retail-shop-select'),search=document.querySelector('#retail-search').value.trim().toLocaleLowerCase('zh-TW');
-      const tr=await import('/retail-item-translations.js'),money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+      const tr=await import('/static/retail-item-translations.js'),money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
       const goods=(s.retailGoods||[]).filter(x=>x.shop===sel.value&&[x.name,tr.displayRetailItemName(x.name),x.category,tr.displayRetailItemCategory(x.category)].some(v=>v.toLocaleLowerCase('zh-TW').includes(search)));
       const bounds=p.getBoundingClientRect(),rows=[...p.querySelectorAll('.shop-product-row')];
       const controls=[...p.querySelectorAll('#retail-shop-select,#retail-search,.explain>summary,.shop-detail-toggle,.shop-product-name,.shop-checkout select,.shop-checkout>button')];
