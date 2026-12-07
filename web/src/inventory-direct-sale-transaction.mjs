@@ -9,16 +9,43 @@ const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 const ordinaryOrigins=new Set(["__web_retail__","__web_store__"]);
 
-export function initInventoryDirectSaleTables(db){
-  db.exec(`
+const saleSchema=`
     CREATE TABLE IF NOT EXISTS inventory_direct_sales(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       request_id TEXT NOT NULL,item_id INTEGER NOT NULL,source_line INTEGER NOT NULL,
-      name TEXT NOT NULL,category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
+      name TEXT NOT NULL,category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>=0),
       created_at INTEGER NOT NULL,UNIQUE(user_id,request_id)
     );
-  `);
+  `;
+
+export function initInventoryDirectSaleTables(db){
+  const previous=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='inventory_direct_sales'").get();
+  // A13.74's unmerged candidate may already have been opened. Rebuild only
+  // that known positive-only schema, preserving receipts and the ID sequence.
+  if(!previous?.sql?.includes("CHECK(amount>0)")){
+    db.exec(saleSchema);
+    return;
+  }
+  db.exec("SAVEPOINT inventory_direct_sales_zero_upgrade");
+  try{
+    const seq=db.prepare("SELECT seq FROM sqlite_sequence WHERE name='inventory_direct_sales'").get()?.seq??0;
+    db.exec("ALTER TABLE inventory_direct_sales RENAME TO inventory_direct_sales_positive_old");
+    db.exec(saleSchema);
+    db.exec(`INSERT INTO inventory_direct_sales(id,user_id,request_id,item_id,source_line,name,category,amount,created_at)
+      SELECT id,user_id,request_id,item_id,source_line,name,category,amount,created_at
+      FROM inventory_direct_sales_positive_old;
+      DROP TABLE inventory_direct_sales_positive_old;`);
+    const current=db.prepare("SELECT seq FROM sqlite_sequence WHERE name='inventory_direct_sales'").get();
+    if(seq>(current?.seq??0)){
+      if(current)db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='inventory_direct_sales'").run(seq);
+      else db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('inventory_direct_sales',?)").run(seq);
+    }
+    db.exec("RELEASE inventory_direct_sales_zero_upgrade");
+  }catch(error){
+    db.exec("ROLLBACK TO inventory_direct_sales_zero_upgrade; RELEASE inventory_direct_sales_zero_upgrade");
+    throw error;
+  }
 }
 
 function completeOrdinaryRows(db,userId,now){
@@ -67,7 +94,7 @@ export function sellOrdinaryInventoryCandidate(db,userId,{itemId,sourceLine,name
     const selection=resolvePurchasedDirectSaleCandidate({rows,userId,name,category,now,itemId,sourceLine});
     if(selection.status!=="sold")throw Error("普通出售拒絕："+selection.status);
     const amount=selection.quote.price;
-    if(!positive(amount))throw Error("出售金額尚未核證");
+    if(!Number.isSafeInteger(amount)||amount<0)throw Error("出售金額尚未核證");
     const char=db.prepare("SELECT money FROM characters WHERE user_id=?").get(userId);
     if(!Number.isSafeInteger(char.money)||char.money<0||char.money>Number.MAX_SAFE_INTEGER-amount)
       throw Error("出售收入超出安全範圍");

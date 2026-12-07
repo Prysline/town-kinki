@@ -595,3 +595,64 @@ test("普通出售交易候選：真百貨持有物、本人行序、週一舊�
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test("普通出售原版明確零單價：舊正價回執schema升級、空白拒絕、零收入整列刪除及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-direct-sale-zero-")),filename=join(dir,"sale.sqlite");
+  let db;
+  try{
+    db=fixture(filename);
+    // Exact A13.74 candidate schema, before zero-price support.
+    db.exec(`CREATE TABLE inventory_direct_sales(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      request_id TEXT NOT NULL,item_id INTEGER NOT NULL,source_line INTEGER NOT NULL,
+      name TEXT NOT NULL,category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
+      created_at INTEGER NOT NULL,UNIQUE(user_id,request_id));`);
+    const paper=catalog.find(x=>x.name==="油取り紙");
+    const goods=[paper];
+    ensureRetailDay(db,goods,day,randomIndex);
+    db.prepare("UPDATE retail_stock SET remaining=10").run();
+    const buy=options("depart1",paper.sku,"sale_zero_buy_one");
+    const a=buyRetailItem(db,1,goods,buy);
+    const b=buyRetailItem(db,2,goods,{...buy,requestId:"sale_zero_buy_two"});
+    const held=(uid,line)=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(uid,line);
+    const arg=(r,requestId)=>({itemId:r.id,sourceLine:r.source_line,name:r.original_name,category:r.category,requestId,day,now:now+60000});
+    const aRow=held(1,a.sourceLine),bRow=held(2,b.sourceLine);
+    const aArgs=arg(aRow,"sale_zero_old_receipt"),bArgs=arg(bRow,"sale_zero_new_receipt");
+    const prior=sellOrdinaryInventoryCandidate(db,1,aArgs);
+    assert.ok(prior.amount>0);
+    const old=db.prepare("SELECT * FROM inventory_direct_sales").all();
+    // Controlled deleted sequence reference: migration must not reuse it.
+    db.prepare("UPDATE sqlite_sequence SET seq=100 WHERE name='inventory_direct_sales'").run();
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(db.prepare("SELECT * FROM inventory_direct_sales").all(),old);
+    assert.equal(db.prepare("SELECT seq FROM sqlite_sequence WHERE name='inventory_direct_sales'").get().seq,100);
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,aArgs),{...prior,replayed:true});
+    // Controlled f31 boundary on a real purchased row. Not a claim that this
+    // particular paper naturally has a zero unit price.
+    const raw=JSON.parse(bRow.raw_fields_json);
+    const write=()=>db.prepare("UPDATE legacy_inventory_items SET raw_fields_json=? WHERE id=? AND user_id=2").run(JSON.stringify(raw),bRow.id);
+    raw[31]="";write();
+    const before=db.prepare("SELECT * FROM characters WHERE user_id=2").get();
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,bArgs),/blocked-row/);
+    assert.deepEqual(db.prepare("SELECT * FROM characters WHERE user_id=2").get(),before);
+    assert.ok(held(2,b.sourceLine));
+    raw[31]="0";write();
+    const seen=legacyInventorySeenLine(db,2);
+    settleBankInterest(db,2,day,bArgs.now);
+    const settled=db.prepare("SELECT * FROM characters WHERE user_id=2").get();
+    const result=sellOrdinaryInventoryCandidate(db,2,bArgs);
+    assert.deepEqual(result,{itemId:bRow.id,sourceLine:bRow.source_line,name:bRow.original_name,category:bRow.category,amount:0,replayed:false});
+    assert.equal(held(2,b.sourceLine),undefined);
+    assert.deepEqual(db.prepare("SELECT * FROM characters WHERE user_id=2").get(),settled);
+    assert.equal(legacyInventorySeenLine(db,2),seen);
+    assert.equal(db.prepare("SELECT id FROM inventory_direct_sales WHERE user_id=2").get().id,101);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM retail_purchases").get().n,2);
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,2,bArgs),{...result,replayed:true});
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,aArgs),{...prior,replayed:true});
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM inventory_direct_sales").get().n,2);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});

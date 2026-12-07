@@ -100,7 +100,7 @@ export function resolvePurchasedDirectSaleCandidate({rows,userId,name,category,n
     if(!quote)return result("blocked-row",pin);
     if(quote.status==="purchase-wait"){waits.push(pin);continue;}
     if(quote.status==="item-cooldown")return result("item-cooldown",pin,quote);
-    if(quote.status!=="sold"||quote.price<=0)return result("blocked-row",pin);
+    if(quote.status!=="sold"||!integer(quote.price))return result("blocked-row",pin);
     if(pin.itemId!==itemId||pin.sourceLine!==sourceLine)
       return result("selection-mismatch",pin,quote);
     return result("sold",pin,quote);
