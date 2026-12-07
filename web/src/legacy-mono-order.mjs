@@ -1,6 +1,8 @@
 // Persistent mono.cgi ordinary-row order metadata, not another inventory store.
 // No historical backfill: existing Web source_line namespaces and global IDs
 // cannot establish the original order. Unknown rows stay unknown.
+import {inventoryLife} from "./inventory-life.mjs";
+
 const APPEND_ORIGINS=`'__web_retail__','__web_store__','__web_recycle__','__web_gift__',
       '__web_fishing__','__web_crafting__','__web_coupon__','__web_treasure__'`;
 
@@ -132,7 +134,32 @@ export function persistLegacyMonoSortOnly(db,userId,now){
 export function persistLegacyMonoGiftClassificationAndSort(db,userId,now){
   return persistOrdinaryItemOrder(db,userId,now,true);
 }
-function persistOrdinaryItemOrder(db,userId,now,allowGiftClassification){
+// Explicit item-view writeback candidate: only reviewed ordinary purchase
+// removals, with complete prior order and current usage. No passive GET hook.
+// Other origins/special assets remain blocked until their lifecycle is reviewed.
+export function persistLegacyMonoItemViewWriteback(db,userId,now){
+  return persistOrdinaryItemOrder(db,userId,now,true,true);
+}
+function cleanupEligible(row,now){
+  if(!["__web_retail__","__web_store__"].includes(row.original_id)||
+     ["ギフト","ギフト商品"].includes(row.category)||
+     ["健康保険","クレジットカード","クーポン"].includes(row.original_name)||
+     row.effect==="クレジット")return false;
+  // Do not delete while the existing Web millisecond cooldown still holds.
+  return !inventoryLife(row,now).visible;
+}
+function cleanupRowConsistent(row,now){
+  const f=JSON.parse(row.raw_fields_json); // already checked by the plan
+  const storedLast=readNumber(f[26]),purchased=readNumber(f[30]);
+  return Number.isSafeInteger(row.source_line)&&row.source_line>0&&
+    f[9]===row.effect&&storedLast!==null&&storedLast===(row.last_used_at??0)&&
+    purchased!==null&&purchased===(row.purchased_at??0)&&purchased<=Math.floor(now/1000)&&
+    (row.web_remaining==null||(Number.isSafeInteger(row.web_remaining)&&
+      row.web_remaining>=0&&row.web_remaining<=row.durability))&&
+    (row.last_used_at_ms==null||(Number.isSafeInteger(row.last_used_at_ms)&&
+      row.last_used_at_ms>=storedLast*1000&&row.last_used_at_ms<=now));
+}
+function persistOrdinaryItemOrder(db,userId,now,allowGiftClassification,allowCleanup=false){
   db.exec("SAVEPOINT legacy_mono_sort");
   try{
     const ids=readLegacyMonoOrder(db,userId);
@@ -147,7 +174,10 @@ function persistOrdinaryItemOrder(db,userId,now,allowGiftClassification){
       const known=new Set(APPEND_ORIGINS.match(/'([^']+)'/g).map(s=>s.slice(1,-1)));
       if(ids.every(id=>known.has(byId.get(id)?.original_id))){
         const plan=planLegacyMonoItemWriteback(ids.map(id=>byId.get(id)),now);
-        if(plan&&plan.removed.length===0&&plan.kept.every(x=>{
+        const clean=plan&&allowCleanup&&db.prepare("PRAGMA foreign_keys").get().foreign_keys===1&&
+          rows.every(r=>cleanupRowConsistent(r,now))&&
+          plan.removed.every(x=>cleanupEligible(byId.get(x.itemId),now));
+        if(plan&&(allowCleanup?clean:plan.removed.length===0)&&plan.kept.every(x=>{
           if(x.category===x.previousCategory)return true;
           if(!allowGiftClassification||x.previousCategory!=="ギフト商品")return false;
           const row=byId.get(x.itemId);
@@ -161,9 +191,17 @@ function persistOrdinaryItemOrder(db,userId,now,allowGiftClassification){
             if(classify.run(x.category,JSON.stringify(fields),x.itemId,userId,x.previousCategory).changes!==1)
               throw Error("受贈食品分類寫回失敗");
           }
+          const remove=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=? AND source_line=?");
+          for(const x of plan.removed){
+            const r=byId.get(x.itemId);
+            // Usage and ordering metadata cascade; purchase/use receipts and
+            // the identity high-water remain as historical references.
+            if(remove.run(userId,r.id,r.source_line).changes!==1)throw Error("持有物清掃失敗");
+          }
           const update=db.prepare("UPDATE legacy_mono_order SET position=? WHERE item_id=?");
-          result=plan.kept.map(x=>x.itemId);
-          result.forEach((id,i)=>{if(update.run(i+1,id).changes!==1)throw Error("持有物行序寫回失敗");});
+          const kept=plan.kept.map(x=>x.itemId);
+          kept.forEach((id,i)=>{if(update.run(i+1,id).changes!==1)throw Error("持有物行序寫回失敗");});
+          result=allowCleanup?{kept,removed:plan.removed.map(x=>x.itemId)}:kept;
         }
       }
     }

@@ -4,7 +4,7 @@ import {readFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
-import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {readLegacyMonoOrder,persistLegacyMonoItemViewWriteback,persistLegacyMonoSortOnly} from "../src/legacy-mono-order.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation} from "../src/vending.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
@@ -464,5 +464,75 @@ test("百貨與自販機新身份：跨來源已刪列、本人歷史、原位�
     assert.throws(()=>buyRetailItem(db,1,[paper],{...firstOpts,quantity:2}),/不同商品、數量/);
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("原版物理清掃候選：真百貨購買、日制到期、回制冷卻邊界、回滾與舊回執",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-retail-cleanup-")),filename=join(dir,"retail.sqlite");
+  let db;
+  try{
+    db=fixture(filename);
+    const paper=catalog.find(x=>x.name==="油取り紙"),book=catalog.find(x=>x.name==="無駄知識を覚える本");
+    assert.ok(paper&&paper.durabilityUnit==="回"&&book&&book.durabilityUnit==="日");
+    const goods=[paper,book];
+    ensureRetailDay(db,goods,day,randomIndex);
+    db.prepare("UPDATE retail_stock SET remaining=10").run();
+    const args=options("depart1",paper.sku,"retail_cleanup_paper");
+    const bookArgs=options("depart1",book.sku,"retail_cleanup_book");
+    const a=buyRetailItem(db,1,goods,args),b=buyRetailItem(db,1,goods,bookArgs);
+    const other=buyRetailItem(db,2,goods,{...args,requestId:"retail_cleanup_other"});
+    const row=(uid,line)=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(uid,line);
+    const ar=row(1,a.sourceLine),br=row(1,b.sourceLine),otherRow=row(2,other.sourceLine);
+    const at=now+book.durability*86400000;
+    const interval=Number(paper.rawFields[23])*60000;
+    assert.ok(interval>0);
+    // Controlled exhausted-usage overlay and original cooldown equality.
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(1,?,0,?)").run(a.sourceLine,at-interval);
+    db.prepare("INSERT INTO legacy_item_use_history(user_id,source_line,request_id,original_name,changes_json,used_at) VALUES(1,?,'retail_cleanup_use',?,'{}',?)").run(a.sourceLine,paper.name,at-interval);
+    const tables=["characters","legacy_inventory_items","legacy_mono_order","legacy_inventory_identity","legacy_item_usage","legacy_item_use_history","retail_purchases","retail_stock"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot(),seen=legacyInventorySeenLine(db,1);
+    assert.equal(persistLegacyMonoSortOnly(db,1,at),null);
+    assert.deepEqual(snapshot(),before);
+    db.exec("BEGIN IMMEDIATE");
+    assert.deepEqual(persistLegacyMonoItemViewWriteback(db,1,at),{kept:[ar.id],removed:[br.id]});
+    assert.equal(row(1,b.sourceLine),undefined);
+    assert.ok(row(1,a.sourceLine));
+    db.exec("ROLLBACK");
+    assert.deepEqual(snapshot(),before);
+    db.exec("CREATE TRIGGER reject_cleanup BEFORE DELETE ON legacy_inventory_items WHEN OLD.id="+br.id+" BEGIN SELECT RAISE(ABORT,'cleanup fault'); END");
+    assert.throws(()=>persistLegacyMonoItemViewWriteback(db,1,at+1000),/cleanup fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_cleanup");
+    // Original second-resolution strict '<': the last fractional second is
+    // still retained; cleanup does not adopt a more aggressive clock.
+    assert.deepEqual(persistLegacyMonoItemViewWriteback(db,1,at+999),{kept:[ar.id],removed:[br.id]});
+    assert.equal(row(1,b.sourceLine),undefined);
+    assert.ok(row(1,a.sourceLine));
+    assert.deepEqual(persistLegacyMonoItemViewWriteback(db,1,at+1000),{kept:[],removed:[ar.id]});
+    assert.deepEqual(readLegacyMonoOrder(db,1),[]);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_usage WHERE user_id=1").get().n,0);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history WHERE user_id=1").get().n,1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM retail_purchases WHERE user_id=1").get().n,2);
+    assert.equal(legacyInventorySeenLine(db,1),seen);
+    assert.deepEqual(row(2,other.sourceLine),otherRow);
+    assert.deepEqual(snapshot().characters,before.characters);
+    assert.deepEqual(snapshot().retail_stock,before.retail_stock);
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.deepEqual(buyRetailItem(db,1,goods,args),{...a,replayed:true});
+    assert.deepEqual(buyRetailItem(db,1,goods,bookArgs),{...b,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(persistLegacyMonoItemViewWriteback(db,1,at+1000),{kept:[],removed:[]});
+    const next=buyRetailItem(db,1,goods,{...args,requestId:"retail_cleanup_new",now:at+1000});
+    assert.ok(next.sourceLine>seen);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    // Unknown owner row must not be silently omitted to make order complete.
+    const raw=JSON.parse(otherRow.raw_fields_json);
+    db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(2,'legacy',999,?,?,?,?,?,?,?,?)")
+      .run(raw[0],raw[1],raw[9],Number(raw[21]),raw[22],Number(raw[30]),0,JSON.stringify(raw));
+    const blocked=snapshot();
+    assert.equal(persistLegacyMonoItemViewWriteback(db,2,at+1000),null);
+    assert.deepEqual(snapshot(),blocked);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
