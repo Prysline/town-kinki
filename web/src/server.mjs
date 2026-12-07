@@ -1,3 +1,5 @@
+import {settleSnapshotMarkets} from "./snapshot-market-rotation.mjs";
+import {createSessionIdentity} from "./session-identity.mjs";
 import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
 import {createCharacterMutator} from "./character-mutation.mjs";
 import {createCharacterRoute} from "./routes/character.mjs";
@@ -7,7 +9,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, createHash, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
@@ -249,47 +251,7 @@ const arenaCatalog=parseArenaCatalog(decodeLegacyText(readFileSync(resolve(REPO_
 const arenaDrops=parseArenaDrops(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"battle.cgi"))));
 const equipmentCatalog=parseLegacyEquipmentCatalog(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"dat_dir","soubi.cgi"))));
 
-const sessionHash = token => createHash("sha256").update(token).digest("hex");
-const passwordHash = (password, salt) => scryptSync(password, salt, 64).toString("hex");
-
-function getSoloUser() {
-  let user = db.prepare("SELECT * FROM users WHERE username=?").get("__local_player__");
-  if (!user) {
-    const salt = randomBytes(16).toString("hex");
-    db.prepare("INSERT INTO users(username,password_salt,password_hash,created_at) VALUES(?,?,?,?)")
-      .run("__local_player__", salt, passwordHash(randomBytes(32).toString("hex"), salt), Date.now());
-    user = db.prepare("SELECT * FROM users WHERE username=?").get("__local_player__");
-  }
-  return user;
-}
-
-function parseCookies(req) {
-  return Object.fromEntries((req.headers.cookie || "").split(";").map(item => {
-    const i = item.indexOf("=");
-    return i < 0 ? ["", ""] : [item.slice(0, i).trim(), item.slice(i + 1).trim()];
-  }));
-}
-
-function getUser(req) {
-  if (MODE === "solo") return getSoloUser();
-  const token = parseCookies(req)[COOKIE];
-  if (!token || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null;
-  return db.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?")
-    .get(sessionHash(token), Date.now()) ?? null;
-}
-
-function newSession(res, userId) {
-  const token = randomBytes(32).toString("base64url");
-  db.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)")
-    .run(sessionHash(token), userId, Date.now() + 7 * 86400000);
-  res.setHeader("Set-Cookie", COOKIE + "=" + token + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800" + (COOKIE_SECURE ? "; Secure" : ""));
-}
-
-function clearSession(req, res) {
-  const token = parseCookies(req)[COOKIE];
-  if (token) db.prepare("DELETE FROM sessions WHERE token_hash=?").run(sessionHash(token));
-  res.setHeader("Set-Cookie", COOKIE + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + (COOKIE_SECURE ? "; Secure" : ""));
-}
+const {passwordHash,getSoloUser,getUser,newSession,clearSession} = createSessionIdentity({db,MODE,COOKIE,COOKIE_SECURE});
 
 const {getCharacter,saveCharacter,addCharacter} = createCharacterStore(db);
 
@@ -309,70 +271,7 @@ function snapshot(user) {
       maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
   }
   const updated = settleSnapshotResident({db,getCharacter,saveCharacter,settleBankInterest,recoverEnergy,settleDailyHealth,maxBodyEnergy,maxBrainEnergy,settleDailyIllnessEvent,MODE},user,today,now);
-  // 每間食堂使用原版兩份食品來源；本遊戲伺服器上的所有玩家共用同一份
-  // SQLite 菜單與剩餘份數，避免每次查看時重新抽選或單人買光不影響別人。
-  let dailyMeals=[];
-  if(updated){
-    db.exec("BEGIN IMMEDIATE");
-    try{
-      ensureDiningRotation(db,meals,today);
-      db.exec("COMMIT");
-    }catch(error){db.exec("ROLLBACK");throw error;}
-    dailyMeals=listedDiningMeals(db,meals);
-  }
-  // 真正設於角色所在城鎮地圖中的百貨店才可瀏覽／購買；不提供無建築直購捷徑。
-  const retailMap=updated ? publicTownMap(db,updated.townId,false) : null;
-  const retailAvailable=retailMap?.configured ? Object.entries(RETAIL_SHOPS)
-    .filter(([,symbol])=>retailMap.cells.some(cell=>cell.key===symbol))
-    .map(([shop])=>shop) : [];
-  let retailGoods=[];
-  if(retailAvailable.length){
-    db.exec("BEGIN IMMEDIATE");
-    try{ensureRetailDay(db,retailCatalog,today);db.exec("COMMIT");}
-    catch(error){db.exec("ROLLBACK");throw error;}
-    retailGoods=listRetailStock(db,retailCatalog,retailAvailable);
-  }
-  // 自販機獨立於百貨，販售商品來源 dat_dir/jihanki.cgi、以當地中午換檔。
-  const vendingAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===VENDING_SYMBOL));
-  let vendingGoods=[];
-  if(vendingAvailable){
-    db.exec("BEGIN IMMEDIATE");
-    try{
-      ensureVendingRotation(db,vendingCatalog,now,GAME_TIMEZONE);
-      db.exec("COMMIT");
-    }catch(error){db.exec("ROLLBACK");throw error;}
-    // 與百貨共用同一份原版 33 欄效果解讀，只向前端傳必要明細。
-    const bySku=new Map(vendingCatalog.map(item=>[item.sku,item]));
-    vendingGoods=listVendingStock(db,vendingCatalog).map(good=>({
-      ...good,details:retailItemDetails(bySku.get(good.sku))
-    }));
-  }
-  const baitShopIsHere=Boolean(retailMap?.configured&&retailMap.cells.some(cell=>cell.key==="販売1"));
-  if(baitShopIsHere){
-    db.exec("BEGIN IMMEDIATE");
-    try{
-      ensureFishingStock(db,fishingCatalog.bait,today);
-      db.exec("COMMIT");
-    }catch(error){db.exec("ROLLBACK");throw error;}
-  }
-  const equipmentAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===EQUIPMENT_SYMBOL));
-  const couponShopAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===COUPON_SHOP_SYMBOL));
-  const giftShopAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===GIFT_SHOP_SYMBOL));
-  const recycleAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===RECYCLE_SYMBOL));
-  const wholesaleAvailable=Boolean(retailMap?.configured&&
-    retailMap.cells.some(cell=>cell.key===WHOLESALE_SYMBOL));
-  let wholesaleGoods=[];
-  if(wholesaleAvailable){
-    db.exec("BEGIN IMMEDIATE");
-    try{ensureWholesaleDay(db,wholesaleCatalog,today);db.exec("COMMIT");}
-    catch(error){db.exec("ROLLBACK");throw error;}
-    wholesaleGoods=listWholesaleGoods(db,wholesaleCatalog);
-  }
+  const {dailyMeals,retailMap,retailAvailable,retailGoods,vendingAvailable,vendingGoods,equipmentAvailable,couponShopAvailable,giftShopAvailable,recycleAvailable,wholesaleAvailable,wholesaleGoods}=settleSnapshotMarkets({db,meals,ensureDiningRotation,listedDiningMeals,publicTownMap,RETAIL_SHOPS,retailCatalog,ensureRetailDay,listRetailStock,VENDING_SYMBOL,vendingCatalog,ensureVendingRotation,GAME_TIMEZONE,listVendingStock,retailItemDetails,fishingCatalog,ensureFishingStock,EQUIPMENT_SYMBOL,COUPON_SHOP_SYMBOL,GIFT_SHOP_SYMBOL,RECYCLE_SYMBOL,WHOLESALE_SYMBOL,wholesaleCatalog,ensureWholesaleDay,listWholesaleGoods},updated,today,now);
   const myShops=updated?listMyShops(db,user.id):[];
   const currentJob = updated?.jobId ? jobsByKey.get(updated.jobId) : null;
   const classroomCreditCards=updated?listValidClassroomCreditCards(db,user.id,now):[];
