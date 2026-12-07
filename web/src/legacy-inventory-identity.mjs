@@ -99,10 +99,13 @@ const receiptReferences=[
 export function reserveLegacyInventoryReceiptHistory(db){
   db.exec("SAVEPOINT legacy_inventory_receipt_reservations");
   try{
+    const references=[...receiptReferences];
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inventory_direct_sales'").get())
+      references.push("SELECT user_id,source_line FROM inventory_direct_sales");
     db.exec(`
       INSERT INTO legacy_inventory_identity(user_id,max_seen_line)
       SELECT u.id,MAX(r.line) FROM (
-        ${receiptReferences.join("\nUNION ALL\n")}
+        ${references.join("\nUNION ALL\n")}
       ) r JOIN users u ON u.id=r.user_id
       WHERE typeof(r.line)='integer' AND r.line BETWEEN 1 AND ${MAX_LINE}
       GROUP BY u.id

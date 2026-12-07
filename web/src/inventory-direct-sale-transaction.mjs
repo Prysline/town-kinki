@@ -1,0 +1,86 @@
+// Candidate ordinary item_do transaction, not recycle/player-shop resale.
+// Internal service only. HTTP actor, original form reachability, and remaining
+// lifecycle/origin contracts must be established before any public action.
+import {readLegacyMonoOrder,planLegacyMonoItemWriteback} from "./legacy-mono-order.mjs";
+import {resolvePurchasedDirectSaleCandidate} from "./inventory-direct-sale-retail.mjs";
+import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
+
+const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
+const positive=n=>Number.isSafeInteger(n)&&n>0;
+const ordinaryOrigins=new Set(["__web_retail__","__web_store__"]);
+
+export function initInventoryDirectSaleTables(db){
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inventory_direct_sales(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      request_id TEXT NOT NULL,item_id INTEGER NOT NULL,source_line INTEGER NOT NULL,
+      name TEXT NOT NULL,category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),
+      created_at INTEGER NOT NULL,UNIQUE(user_id,request_id)
+    );
+  `);
+}
+
+function completeOrdinaryRows(db,userId,now){
+  const ids=readLegacyMonoOrder(db,userId);
+  if(ids===null)throw Error("原版持有物完整行序未確認");
+  const rows=db.prepare(`SELECT i.*,u.remaining AS web_remaining,u.last_used_at_ms
+    FROM legacy_inventory_items i LEFT JOIN legacy_item_usage u
+    ON u.user_id=i.user_id AND u.source_line=i.source_line WHERE i.user_id=?`).all(userId);
+  const byId=new Map(rows.map(r=>[r.id,r]));
+  const ordered=ids.map(id=>byId.get(id));
+  if(ordered.length!==rows.length||ordered.some(r=>!r||!ordinaryOrigins.has(r.original_id)))
+    throw Error("持有物來源尚未完整核證");
+  const plan=planLegacyMonoItemWriteback(ordered,now);
+  if(!plan||plan.removed.length||plan.kept.some(x=>x.category!==x.previousCategory))
+    throw Error("須先完成原版物品頁寫回");
+  // item_do scans the existing stored order, not the view plan's sorted order.
+  return ordered;
+}
+
+// userId/day/now must come from the trusted actor and game clock, never an
+// HTTP body. Selection checks are repeated inside the same write transaction.
+export function sellOrdinaryInventoryCandidate(db,userId,{itemId,sourceLine,name,category,requestId,day,now}={}){
+  if(!positive(userId)||!positive(itemId)||!positive(sourceLine)||!positive(now)||
+     typeof requestId!=="string"||!REQUEST.test(requestId)||
+     typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||
+     typeof name!=="string"||!name||typeof category!=="string"||!category||
+     db.prepare("PRAGMA foreign_keys").get().foreign_keys!==1)
+    throw Error("無效普通持有物出售請求");
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const past=db.prepare("SELECT * FROM inventory_direct_sales WHERE user_id=? AND request_id=?").get(userId,requestId);
+    const result=(amount,replayed)=>({itemId,sourceLine,name,category,amount,replayed});
+    if(past){
+      if(past.item_id!==itemId||past.source_line!==sourceLine||past.name!==name||past.category!==category)
+        throw Error("出售請求編號已用於其他物品");
+      db.exec("COMMIT");
+      return result(past.amount,true);
+    }
+    if(!db.prepare("SELECT 1 FROM characters WHERE user_id=?").get(userId))
+      throw Error("請先建立角色");
+    // Settle the active actor's prior tax base before any sale cash mutation.
+    // Daily hooks can change holdings, so resolve from the actual post-hook
+    // state; any rejection or fault rolls back settlement and the sale.
+    settleActorBankInterestInTransaction(db,userId,day,now);
+    const rows=completeOrdinaryRows(db,userId,now);
+    const selection=resolvePurchasedDirectSaleCandidate({rows,userId,name,category,now,itemId,sourceLine});
+    if(selection.status!=="sold")throw Error("普通出售拒絕："+selection.status);
+    const amount=selection.quote.price;
+    if(!positive(amount))throw Error("出售金額尚未核證");
+    const char=db.prepare("SELECT money FROM characters WHERE user_id=?").get(userId);
+    if(!Number.isSafeInteger(char.money)||char.money<0||char.money>Number.MAX_SAFE_INTEGER-amount)
+      throw Error("出售收入超出安全範圍");
+    if(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=? AND source_line=?")
+        .run(userId,itemId,sourceLine).changes!==1)
+      throw Error("本人持有物已不存在");
+    if(db.prepare("UPDATE characters SET money=money+? WHERE user_id=? AND money=?")
+        .run(amount,userId,char.money).changes!==1)
+      throw Error("出售現金寫回失敗");
+    refreshBankTaxSnapshot(db,userId,day);
+    db.prepare(`INSERT INTO inventory_direct_sales(user_id,request_id,item_id,source_line,name,category,amount,created_at)
+      VALUES(?,?,?,?,?,?,?,?)`).run(userId,requestId,itemId,sourceLine,name,category,amount,now);
+    db.exec("COMMIT");
+    return result(amount,false);
+  }catch(error){db.exec("ROLLBACK");throw error;}
+}

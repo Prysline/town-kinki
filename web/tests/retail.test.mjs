@@ -9,7 +9,8 @@ import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation} from 
 import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-use.mjs";
-import {initBankTables} from "../src/banking.mjs";
+import {initBankTables,settleBankInterest} from "../src/banking.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 import {parseLegacyInsurance,inventoryOverview,hasActiveHealthInsurance,buyHealthInsurance,DAY_MS} from "../src/inventory.mjs";
 import {parseLegacyRetailCatalog,retailItemDetails,initRetailTables,ensureRetailDay,listRetailStock,buyRetailItem,listRetailPurchases} from "../src/retail.mjs";
 const original=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));
@@ -534,5 +535,63 @@ test("原版物理清掃候選：真百貨購買、日制到期、回制冷卻�
     const blocked=snapshot();
     assert.equal(persistLegacyMonoItemViewWriteback(db,2,at+1000),null);
     assert.deepEqual(snapshot(),blocked);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("普通出售交易候選：真百貨持有物、本人行序、週一舊稅基、故障原子回滾及重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-direct-sale-")),filename=join(dir,"sale.sqlite");
+  let db;
+  try{
+    db=fixture(filename);initInventoryDirectSaleTables(db);
+    const paper=catalog.find(x=>x.name==="油取り紙");
+    assert.ok(paper);
+    const goods=[paper],saleDay="2026-12-07",previousDay="2026-12-06";
+    const sellNow=Date.parse("2026-12-06T16:00:00Z");
+    const buyArgs={...options("depart1",paper.sku,"direct_sale_buy"),now:sellNow-120000,day:previousDay};
+    ensureRetailDay(db,goods,previousDay,randomIndex);
+    db.prepare("UPDATE retail_stock SET remaining=10").run();
+    const purchase=buyRetailItem(db,1,goods,buyArgs);
+    const other=buyRetailItem(db,2,goods,{...buyArgs,requestId:"direct_sale_other"});
+    const held=(uid,line)=>db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(uid,line);
+    const row=held(1,purchase.sourceLine),otherRow=held(2,other.sourceLine);
+    const raw=JSON.parse(row.raw_fields_json),amount=Number(raw[31])*row.durability;
+    assert.ok(amount>0);
+    db.prepare("UPDATE characters SET money=2000000,bank=1000000 WHERE user_id=1").run();
+    settleBankInterest(db,1,previousDay,buyArgs.now);
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(1,?,?,0)").run(row.source_line,row.durability);
+    const args={itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,requestId:"direct_sale_request",day:saleDay,now:sellNow};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot(),seen=legacyInventorySeenLine(db,1);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,args),/not-found/);
+    assert.deepEqual(snapshot(),before);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,now:buyArgs.now+59000,day:previousDay}),/purchase-wait/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("CREATE TRIGGER reject_direct_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'receipt fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,args),/receipt fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_direct_sale");
+    const result=sellOrdinaryInventoryCandidate(db,1,args);
+    assert.deepEqual(result,{itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,amount,replayed:false});
+    assert.equal(held(1,row.source_line),undefined);
+    assert.deepEqual(held(2,other.sourceLine),otherRow);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[]);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_usage WHERE user_id=1").get().n,0);
+    assert.equal(legacyInventorySeenLine(db,1),seen);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,2000000+amount);
+    assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,975000);
+    const tax=db.prepare("SELECT * FROM bank_tax_assessments WHERE user_id=1").get();
+    assert.equal(tax.assessment_base,3000000);assert.equal(tax.paid,30000);
+    assert.equal(db.prepare("SELECT assessment_base FROM bank_tax_state WHERE user_id=1").get().assessment_base,2975000+amount);
+    assert.deepEqual(snapshot().retail_purchases,before.retail_purchases);
+    assert.deepEqual(snapshot().retail_stock,before.retail_stock);
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,args),{...result,replayed:true});
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,name:"other"}),/已用於其他物品/);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,requestId:"direct_sale_second"}),/not-found/);
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
