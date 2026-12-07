@@ -1,0 +1,35 @@
+name: V131 TAP147 lock diagnosis (isolated DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v131-tap147-lock-20261208']
+permissions:
+  contents: read
+jobs:
+  tap147:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact historical failing formal and controlled lock discrimination
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=f49998140dafda41908b53e2984ff33cf2a767c8
+          TREE=07364c712123b70cd44b201f30d56d37b587fcf2
+          DIR="$RUNNER_TEMP/v131-target"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ac8613fcd1cd9bb4a899102ceb5fb26b3eb9a65e
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = a0f9d8095fcd17376a11c76ad725501fc28b5cd3
+          git -C "$DIR" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs
+          git rev-parse HEAD:web/scripts/v131-lock-preload.mjs HEAD:web/scripts/v131-lock-driver.mjs
+          node --check web/scripts/v131-lock-preload.mjs
+          node --check web/scripts/v131-lock-driver.mjs
+          node web/scripts/v131-lock-driver.mjs "$DIR" "$RUNNER_TEMP/v131-trace" "$PWD/web/scripts/v131-lock-preload.mjs"
+          test -z "$(git -C "$DIR" status --porcelain)"
