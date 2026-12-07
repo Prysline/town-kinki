@@ -48,3 +48,11 @@ export function advanceSoloClock(db, preset, realNow = Date.now()) {
     throw error;
   }
 }
+
+// Compose the existing single persistent clock with real multiplayer time.
+export function createGameClock(db,MODE){
+  if (MODE === "solo") initSoloClock(db);
+  const gameNow = () => MODE === "solo" ? gameTimestamp(db) : Date.now();
+  const gameTimeOffset = () => MODE === "solo" ? soloOffset(db) : 0;
+  return {gameNow,gameTimeOffset};
+}
