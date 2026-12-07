@@ -941,13 +941,43 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
       window.__u5bTermTrace={entries,finish(){for(const type of events)document.removeEventListener(type,observe,true);return {entries,final:snapshot()}}};
       entries.push(snapshot());return true;
     })()`);
+    let gesture;
     try{
       await click(sender,'#term-deposit-form button[type="submit"]');
-      await rejected(sender,"現金餘額不足以存入定期存款");
     }finally{
-      const gesture=await evaluate(sender,"window.__u5bTermTrace.finish()");
+      gesture=await evaluate(sender,"window.__u5bTermTrace.finish()");
       console.log("U5B3_TERM_TRACE "+JSON.stringify({gesture,traffic:sender.bankTraffic(),human:false}));
     }
+    const down=gesture.entries.find(e=>e.type==="pointerdown");
+    const up=gesture.entries.find(e=>e.type==="pointerup");
+    const change=gesture.entries.find(e=>e.type==="change");
+    const clicked=gesture.entries.find(e=>e.type==="click");
+    const submits=gesture.entries.filter(e=>e.type==="submit");
+    assert.ok(down?.trusted&&up?.trusted&&change?.trusted&&clicked?.trusted);
+    assert.equal(down.hit?.form,"term-deposit-form");
+    assert.ok(down.feedback.some(e=>e.text.includes("不能轉帳給自己的角色")));
+    if(VARIANT==="before"&&up.hit?.id==="term-cancel"){
+      // A real historical baseline may reproduce the known defect. Verify
+      // it explicitly, never treating a missed gesture as a successful POST.
+      // Only this comparative baseline makes a separate, deliberate second
+      // gesture after recording the first miss; candidate/push never retry.
+      assert.equal(change.feedback.length,0);
+      assert.ok(down.button.top-up.button.top>=44);
+      assert.equal(submits.length,0);
+      assert.equal(sender.bankTraffic().filter(x=>x.path==="/api/bank/term").length,0);
+      assert.deepEqual(await read(sender),sent);
+      console.log("U5B3_BASELINE_KNOWN_MISS "+JSON.stringify({shift:down.button.top-up.button.top,firstPost:0,human:false}));
+      await click(sender,'#term-deposit-form button[type="submit"]');
+    }else{
+      assert.equal(up.hit?.form,"term-deposit-form");
+      assert.equal(clicked.target?.form,"term-deposit-form");
+      assert.ok(Math.abs(down.button.top-up.button.top)<=1,"button moves during original pointer gesture");
+      assert.ok(change.feedback.some(e=>e.text.includes("不能轉帳給自己的角色")));
+      assert.equal(submits.length,1);
+      assert.equal(submits[0].trusted,true);
+      assert.equal(submits[0].target?.id,"term-deposit-form");
+    }
+    await rejected(sender,"現金餘額不足以存入定期存款");
     await checkTraffic(sender,"/api/bank/term",400,1);
     assert.deepEqual(await read(sender),sent);
     assert.equal(await evaluate(sender,"document.querySelector('#term-cancel').disabled"),true);
