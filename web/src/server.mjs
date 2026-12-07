@@ -83,7 +83,8 @@ import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
-import { initSoloClock, gameTimestamp, advanceSoloClock, soloOffset } from "./solo-clock.mjs";
+import { createGameClock, advanceSoloClock } from "./solo-clock.mjs";
+import {createSoloTimeRoute} from "./routes/solo-time.mjs";
 import { deleteSoloCharacter } from "./solo-character.mjs";
 import {parseOsakaRules} from "./osaka-challenge-core.mjs";
 import {resolveOsakaNpcCatalog} from "./osaka-npc-catalog.mjs";
@@ -104,8 +105,7 @@ const DATA_DIR = resolve(process.env.DATA_DIR || resolve(ROOT, "data"));
 const GAME_TIMEZONE = process.env.GAME_TIMEZONE || "Asia/Taipei";
 mkdirSync(DATA_DIR, { recursive: true });
 const db = new DatabaseSync(resolve(DATA_DIR, MODE + ".sqlite"));
-if (MODE === "solo") initSoloClock(db);
-const gameNow = () => MODE === "solo" ? gameTimestamp(db) : Date.now();
+const {gameNow,gameTimeOffset}=createGameClock(db,MODE);
 db.exec([
   "PRAGMA journal_mode=WAL;",
   "PRAGMA foreign_keys=ON;",
@@ -271,7 +271,7 @@ function snapshot(user) {
     if(!character)throw Error("入浴角色資料不存在");
     const onsen=onsenOverview(db,user.id,onsenConfig,now);
     return {mode:MODE,gameTimeMs:now,gameTimeZone:GAME_TIMEZONE,
-      gameTimeOffsetMs:MODE==="solo"?soloOffset(db):0,
+      gameTimeOffsetMs:gameTimeOffset(),
       user:{username:MODE==="solo"?"單機玩家":user.username},
       character,onsen,maxBodyEnergy:onsen.active.entry.maxima.body,
       maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
@@ -302,7 +302,7 @@ function snapshot(user) {
     mode: MODE,
     gameTimeMs: now,
     gameTimeZone: GAME_TIMEZONE,
-    gameTimeOffsetMs: MODE === "solo" ? soloOffset(db) : 0,
+    gameTimeOffsetMs: gameTimeOffset(),
     user: user ? { username: MODE === "solo" ? "單機玩家" : user.username } : null,
     character: updated,
     legacyPlayerIcon: updated ? legacyPlayerIcon(db,user.id) : { status: "none" },
@@ -482,6 +482,7 @@ async function readBody(req) {
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
 const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
+const handleSoloTime=createSoloTimeRoute({db,MODE,getCharacter,gameNow,getCockroachChallenge,advanceSoloClock,snapshot,sendJson,HttpError});
 const safePassword = str => typeof str === "string" && str.length >= 8 && str.length <= 128;
 
 function safeFile(res, dir, requestPath, prefix) {
@@ -644,19 +645,7 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(getSoloUser()),deletion:deleted});
     }
 
-    if (path === "/api/solo/time/advance") {
-      // 伺服器決定快轉步長和遊戲時間；多人、未建角均不能改時鐘。
-      if (MODE !== "solo") throw new HttpError(403, "只有單機模式可以快轉時間");
-      if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
-      const before=gameNow();
-      const challenge=getCockroachChallenge(db,user.id,before);
-      if (challenge?.status === "active")
-        throw new HttpError(409,"限時事件進行中，請先處理或等待結束再快轉");
-      let advanced;
-      try { advanced=advanceSoloClock(db,data.preset); }
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),timeAdvance:advanced});
-    }
+    if (path === "/api/solo/time/advance") return handleSoloTime(res,user,data);
 
     if (path === "/api/character") return handleCharacter(res,user,data);
 

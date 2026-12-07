@@ -135,6 +135,12 @@ function rememberFeedbackOrigin(event){
   // Keep that login feedback until the next explicit click/submit instead.
   if(event.type==="change"&&target.closest("#login-form")&&
       inlineFeedback?.previousElementSibling===target.closest("#login-form"))return;
+  // U5b.3: a native change while leaving a bank input can occur inside
+  // the next pointer gesture, even when the old feedback belongs to a
+  // different bank form above the intended button. Keep its layout until
+  // the explicit click/submit; do not change any bank validation or action.
+  if(event.type==="change"&&target.closest("#bank-panel")&&
+      inlineFeedback?.closest("#bank-panel"))return;
   clearInlineFeedback();
 }
 document.addEventListener("click",rememberFeedbackOrigin,true);
