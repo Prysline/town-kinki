@@ -19,15 +19,15 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=9db8c6b25310a779e4832bb874ac036b208e9c3c
-          TREE=b7b29e2c20af93947baa6ec49a87e35a3d028ee2
+          TARGET=f49998140dafda41908b53e2984ff33cf2a767c8
+          TREE=07364c712123b70cd44b201f30d56d37b587fcf2
           DIR="$RUNNER_TEMP/v119-auth-switch"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
           test "$(git -C "$DIR" rev-parse HEAD:web/public/modules/landing-auth-tabs.js)" = 047af5e34d44ce807efa8dbbf90ee7d2ad53b405
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = b8e88a065c9b6d61f868ef0d02de579d6a21c03a
-          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = c079a6156cbaf22dbc9fd9adc13eaece55879519
-          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = e2854ffc091cb4ed058c4d7148e2b25f9eef205e
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = a0f9d8095fcd17376a11c76ad725501fc28b5cd3
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ac8613fcd1cd9bb4a899102ceb5fb26b3eb9a65e
           test "$(git -C "$DIR" rev-parse HEAD:web/src/session-identity.mjs)" = f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915
           test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-market-rotation.mjs)" = 92660e4fb9c45458f6e39114508f4b6f137cdada
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
@@ -40,3 +40,35 @@ jobs:
           cd "$DIR/web"
           node --check tests/v119-auth-account-switch.mjs
           node --test tests/v119-auth-account-switch.mjs
+  bank-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Replay unmodified formal U5b3 bank and U1 time browser tests
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=f49998140dafda41908b53e2984ff33cf2a767c8
+          TREE=07364c712123b70cd44b201f30d56d37b587fcf2
+          DIR="$RUNNER_TEMP/v130-bank"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = 6bc7caaa73bd0df43f8f8259aacc1ad01089432a
+          test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = a0f9d8095fcd17376a11c76ad725501fc28b5cd3
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ac8613fcd1cd9bb4a899102ceb5fb26b3eb9a65e
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/solo-clock.mjs)" = 71a2795b771872576efeca1e48629f11596c013c
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/solo-time.mjs)" = 34bec07f95745d48844549c62ecb56d437e167b1
+          test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          test -z "$(git -C "$DIR" status --porcelain)"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree} HEAD:web/tests/u1-time-theme-browser.test.mjs
+          echo "V130_EXACT target=$TARGET tree=$TREE variant=after human=false"
+          cd "$DIR/web"
+          node --check tests/u1-time-theme-browser.test.mjs
+          U_VISUAL_VARIANT=after node --test tests/u1-time-theme-browser.test.mjs
+          test -z "$(git status --porcelain)"
