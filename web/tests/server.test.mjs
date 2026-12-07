@@ -12,6 +12,7 @@ import { settleDailyIllnessEvent } from "../src/events.mjs";
 import { playStreetFight } from "../src/street-fight.mjs";
 import { decodeLegacyText } from "../src/engine.mjs";
 import { parseLegacyRetailCatalog, ensureRetailDay, buyRetailItem } from "../src/retail.mjs";
+import { sellOrdinaryInventoryCandidate } from "../src/inventory-direct-sale-transaction.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const delay = ms => new Promise(done => setTimeout(done, ms));
@@ -8134,4 +8135,79 @@ test("M2 食堂真 HTTP：角色儲存故障回滾共用庫存、原狀態與重
       assert.equal((await api(srv.url,"meal/eat",{key:meal.key})).status,400);assert.equal(stock(),remaining-1);
     }finally{db.close();}
   }finally{await srv.stop();}
+});
+
+test("普通出售回執生命週期：真單機HTTP刪角、重建、SQLite重啟及舊物請求不重播",async()=>{
+  const directory=mkdtempSync(join(tmpdir(),"town-direct-sale-lifecycle-"));
+  let srv;
+  const withDb=fn=>{const db=new DatabaseSync(join(directory,"solo.sqlite"));try{db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");return fn(db);}finally{db.close();}};
+  const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+  const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+  const counts=()=>withDb(db=>Object.fromEntries(["inventory_direct_sales","retail_purchases","legacy_inventory_items","legacy_mono_order","legacy_inventory_identity"].map(t=>[t,db.prepare("SELECT COUNT(*) n FROM "+t).get().n])));
+  // Purchase/sale are controlled real service calls, not new public routes.
+  // Stop the process before any direct fixture writes.
+  const purchase=()=>withDb(db=>{
+    const actor=db.prepare("SELECT user_id,last_event_day FROM characters WHERE name='普通出售重建'").get();
+    assert.ok(actor);
+    const day=actor.last_event_day,at=Date.parse(day+"T12:00:00+08:00");
+    assert.ok(Number.isSafeInteger(at));
+    db.prepare("UPDATE characters SET money=1000000 WHERE user_id=?").run(actor.user_id);
+    ensureRetailDay(db,catalog,day,()=>0);
+    const stock=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' AND sku=?").get(paper.sku);
+    if(stock)db.prepare("UPDATE retail_stock SET remaining=10 WHERE shop='depart1' AND sku=?").run(paper.sku);
+    else{
+      const slot=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' ORDER BY position LIMIT 1").get();assert.ok(slot);
+      db.prepare("UPDATE retail_stock SET sku=?,remaining=10 WHERE shop='depart1' AND position=?").run(paper.sku,slot.position);
+    }
+    const receipt=buyRetailItem(db,actor.user_id,catalog,{shop:"depart1",sku:paper.sku,
+      requestId:"direct_lifecycle_buy",now:at,day,hasBuilding:()=>true});
+    assert.equal(receipt.replayed,false);
+    const item=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,receipt.sourceLine);
+    assert.ok(item);
+    return {uid:actor.user_id,args:{itemId:item.id,sourceLine:item.source_line,name:item.original_name,
+      category:item.category,requestId:"direct_lifecycle_sale",day,now:at+60000}};
+  });
+  try{
+    srv=await start("solo",null,directory);
+    assert.equal((await api(srv.url,"character",{name:"普通出售重建",gender:"other",stats:defaultStats()})).status,200);
+    assert.equal((await api(srv.url,"map/tile",{row:0,column:0,symbol:"デパ"})).status,200);
+    await srv.stop({preserveData:true});srv=undefined;
+    const first=purchase();
+    const sold=withDb(db=>sellOrdinaryInventoryCandidate(db,first.uid,first.args));
+    assert.ok(sold.amount>0);assert.equal(sold.replayed,false);
+    assert.deepEqual(counts(),{inventory_direct_sales:1,retail_purchases:1,legacy_inventory_items:0,legacy_mono_order:0,legacy_inventory_identity:1});
+    srv=await start("solo",null,directory);
+    assert.deepEqual(withDb(db=>sellOrdinaryInventoryCandidate(db,first.uid,first.args)),{...sold,replayed:true});
+    const wrong=await api(srv.url,"solo/character/delete",{characterName:"錯誤名稱",confirm:true});
+    assert.equal(wrong.status,400);assert.equal(counts().inventory_direct_sales,1);
+    const unconfirmed=await api(srv.url,"solo/character/delete",{characterName:"普通出售重建",confirm:false});
+    assert.equal(unconfirmed.status,400);assert.equal(counts().inventory_direct_sales,1);
+    const deleted=await api(srv.url,"solo/character/delete",{characterName:"普通出售重建",confirm:true});
+    assert.equal(deleted.status,200,JSON.stringify(deleted.result.error));assert.equal(deleted.result.character,null);
+    assert.deepEqual(counts(),{inventory_direct_sales:0,retail_purchases:0,legacy_inventory_items:0,legacy_mono_order:0,legacy_inventory_identity:0});
+    assert.deepEqual(withDb(db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
+    assert.equal((await api(srv.url,"character",{name:"普通出售重建",gender:"other",stats:defaultStats()})).status,200);
+    await srv.stop({preserveData:true});srv=undefined;
+    const second=purchase();
+    assert.ok(second.args.itemId>first.args.itemId,"AUTOINCREMENT持有物身份不重用");
+    withDb(db=>{
+      const before=db.prepare("SELECT * FROM characters WHERE user_id=?").get(second.uid);
+      assert.throws(()=>sellOrdinaryInventoryCandidate(db,second.uid,first.args),/not-found/);
+      assert.deepEqual(db.prepare("SELECT * FROM characters WHERE user_id=?").get(second.uid),before);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM inventory_direct_sales").get().n,0);
+      const fresh=sellOrdinaryInventoryCandidate(db,second.uid,second.args);
+      assert.equal(fresh.replayed,false);assert.equal(fresh.amount,sold.amount);
+      assert.equal(db.prepare("SELECT item_id FROM inventory_direct_sales WHERE user_id=?").get(second.uid).item_id,second.args.itemId);
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    });
+    srv=await start("solo",null,directory);
+    assert.equal((await api(srv.url,"state")).result.character.name,"普通出售重建");
+    await srv.stop({preserveData:true});srv=undefined;
+    withDb(db=>{
+      assert.equal(sellOrdinaryInventoryCandidate(db,second.uid,second.args).replayed,true);
+      assert.throws(()=>sellOrdinaryInventoryCandidate(db,second.uid,first.args),/已用於其他物品/);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM inventory_direct_sales").get().n,1);
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    });
+  }finally{if(srv)await srv.stop({preserveData:true});rmSync(directory,{recursive:true,force:true});}
 });
