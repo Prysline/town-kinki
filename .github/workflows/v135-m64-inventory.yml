@@ -1,0 +1,56 @@
+name: V135 M64 original inventory and health differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v135-m64-inventory-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [http, chrome]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original inventory checks
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=5ef44c362ee1affc6e6af261cdbf9f032ce552dd
+            TREE=96c7abba25c5adc26249668bec9050a2798fc76a
+            SERVER=ad2c2e2e2d6db9ffcaa6f25658525dc5a6a291a7
+          else
+            TARGET=35d80b173cab2e7c91d50c9ccab2c42bba75d58b
+            TREE=e2791bc7aacebf68a52fedc2ef19e18440ef6e3a
+            SERVER=7dda58cda6043d047a7dfcdd85f651e086a14fa1
+          fi
+          D="$RUNNER_TEMP/v135-inventory"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = "$SERVER"
+          if [ "$VARIANT" = after ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/src/snapshot-inventory-projection.mjs)" = 0d919c95d09af47fa375ff06ef4fe45ab0e1d690
+          fi
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/src/server.mjs
+          echo "V135_M64 variant=$VARIANT kind=$KIND human=false"
+          if [ "$KIND" = http ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+            (cd "$D/web" && node --test --test-name-pattern='疾病|醫療費|健康保險|封存物品|道具使用限定本人|單機有真實百貨|百貨 HTTP 多件|實體百貨健康保険|HTTP：百貨買到|HTTP：百貨真實買入|HTTP：百貨購入|第48階段單機完整循環|第67階段單機首次遊玩真存檔|單機實體百貨|IT-02 單機 HTTP' tests/server.test.mjs)
+          else
+            test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+            (cd "$D/web" && node --test --test-name-pattern='Chrome：桌面→768px|Chrome：原版優惠券獎車|Chrome：單機百貨ギフト|Chrome：健身房減重|Chrome M1：回收商店|Chrome M1：裝備屋|Chrome M1：多人禮品店' tests/browser-viewport-smoke.test.mjs)
+          fi
+          test -z "$(git -C "$D" status --porcelain)"
