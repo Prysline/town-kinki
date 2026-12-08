@@ -6,7 +6,9 @@
   <meta name="color-scheme" content="light">
   <title>TOWN 人生遊戲｜繁體中文 Web 雛形</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/ui-landing.css">
   <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/modules/landing-auth-tabs.js"></script>
 </head>
 <body>
   <header class="header">
@@ -31,15 +33,16 @@
         <div class="eyebrow">城鎮入口 · 原版街區預覽</div>
         <h2 id="preview-heading">探索 TOWN 城鎮</h2>
         <p class="small">沿用原始 12×16 地圖與像素素材。登入後可探索設施與使用已移植功能。</p>
+        <a class="landing-entry-link" id="landing-entry-link" href="#landing-actions">前往遊戲入口 <span aria-hidden="true">↓</span></a>
         <label class="preview-label" for="preview-town">預覽城鎮</label>
         <select id="preview-town" aria-label="預覽城鎮"></select>
         <p id="preview-map-status" class="small" role="status">讀取城鎮地圖中。</p>
-        <div class="map-scroll" tabindex="0" aria-label="唯讀城鎮地圖預覽，可水平捲動">
+        <div class="map-scroll" tabindex="0" aria-label="唯讀城鎮地圖預覽，可在地圖區內捲動">
           <div id="preview-map" class="town-map" aria-label="城鎮街區預覽（12 列 16 欄）"></div>
         </div>
         <p class="small">預覽不提供編輯或遊戲操作；未取得原版街區配置時，保留空白格而不虛構建築。</p>
       </section>
-      <div class="landing-actions">
+      <div class="landing-actions" id="landing-actions" tabindex="-1">
       <section id="solo-lobby" class="intro card" hidden>
         <h2>返回城鎮</h2>
         <p>單人模式的角色已儲存在本機遊戲資料庫。離開遊戲只會返回這個首頁，不會刪除進度；單人模式不使用帳號登入。</p>
@@ -60,20 +63,29 @@
       <section id="auth" class="intro card" hidden>
         <h2>登入城鎮</h2>
         <p>多人模式可使用不同帳號建立角色，共享同一座城鎮。</p>
+        <nav class="landing-auth-nav" aria-label="多人遊戲入口">
+          <a id="landing-login-link" href="#login-form">登入</a>
+          <a id="landing-register-link" href="#register-form">建立帳號</a>
+        </nav>
         <div class="columns">
-          <form id="login-form" class="field-box">
+          <div id="landing-login-panel" class="landing-auth-panel">
+          <form id="login-form" class="field-box" tabindex="-1">
             <h3>登入</h3>
             <label>帳號<input name="username" required autocomplete="username"></label>
             <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
             <button type="submit">登入</button>
           </form>
-          <form id="register-form" class="field-box">
+          </div>
+          <div id="landing-register-panel" class="landing-auth-panel">
+          <form id="register-form" class="field-box" tabindex="-1">
             <h3>建立帳號</h3>
             <label>帳號<input name="username" minlength="2" maxlength="24" required autocomplete="username"></label>
             <label>密碼<input name="password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"></label>
             <button type="submit">註冊</button>
           </form>
+          </div>
         </div>
+        <p class="small landing-auth-note">單人模式不需要帳號，會依角色狀態顯示建立角色或繼續遊戲。</p>
       </section>
       <section id="create" class="intro card" hidden>
         <h2>建立角色</h2>
@@ -123,6 +135,22 @@
       </div>
     </div>
 
+    <section id="onsen-active-screen" class="card onsen-active" aria-labelledby="onsen-active-title" hidden>
+      <div class="eyebrow">溫泉</div>
+      <h2 id="onsen-active-title"></h2>
+      <img id="onsen-background" alt="原版溫泉場景" hidden>
+      <p id="onsen-active-receipt"></p>
+      <p id="onsen-active-gains" class="small"></p>
+      <dl class="onsen-countdowns">
+        <div><dt>身體能量恢復倒數</dt><dd id="onsen-body-countdown"></dd></div>
+        <div><dt>頭腦能量恢復倒數</dt><dd id="onsen-brain-countdown"></dd></div>
+      </dl>
+      <p class="small">可以提前離開；出浴時才依伺服器時間結算能量。</p>
+      <div id="onsen-time-advance" hidden>
+        <button type="button" class="secondary" data-onsen-advance="5m">快轉 5 分鐘（單機）</button>
+      </div>
+      <button id="onsen-leave" type="button">離開浴池</button>
+    </section>
     <div id="game" class="layout game-shell" hidden>
       <div id="compact-status" class="compact-status" hidden aria-label="固定角色能量資訊">
         <strong id="compact-character-name" class="compact-name"></strong>
@@ -148,28 +176,41 @@
           <button id="event-alert" type="button" class="secondary" hidden>查看事件紀錄</button>
         </div>
       </aside>
+      <div id="town-page-heading" class="town-page-heading">
+        <div class="eyebrow">城鎮主頁</div>
+        <h2 id="town-page-name">讀取城鎮中</h2>
+        <p class="town-page-clock">遊戲時間 <time id="town-page-time">讀取中</time></p>
+      </div>
       <div class="game-overview">
         <div class="content game-map-column">
           <section class="card town-main" id="town-panel">
-          <div class="heading"><div><div class="eyebrow">城鎮</div><h2>探索附近地區</h2></div><span class="muted">原版 12×16 街區</span></div>
+          <div class="heading"><div><div class="eyebrow">城鎮</div><h2>城鎮地圖</h2></div><span class="muted">原版 12×16 街區</span></div>
           
           
-          <h3 id="station-heading">車站 · 原版跨城電車</h3>
+          <details id="town-rail-options" class="town-options">
+            <summary>交通移動</summary>
+            <h3 id="station-heading">車站 · 原版跨城電車</h3>
+            <div class="towns" id="towns" aria-labelledby="station-heading"></div>
+          </details>
           <p class="small" id="station-status">票價將依目前所在城鎮計算；從現金扣款。</p>
-          <div class="towns" id="towns" aria-labelledby="station-heading"></div>
           <section id="road-travel-panel" class="road-travel-panel" aria-label="原版徒步、巴士、寶箱及百貨載具公路旅行">
             <details class="explain">
               <summary>公路移動：原版步行、500元巴士、腳踏車、寶箱與百貨載具</summary>
               <p class="small">第62階段依 town_ini.cgi／town_lib.pl／town_maker.cgi：原版徒步移動10秒，20種載具各有獨立秒數（例如腳踏車15秒、保時捷3秒、法拉利2秒、米格25零秒）。原版寶箱真正取得的載具、經正式事件券兌換且擁有本人兌換流水的五款25點券獎車（保時捷、法拉利、捷豹、凱迪拉克、Lotus Europa），及第66階段重新核對的18種原版百貨「交通工具／禮品」（含第65階段先開放的5種普通載具、6種標有「專賣店限定商品」的車與7種禮品類別車），在本人實際從兩間百貨購入、耐久尚在且購買流水與33欄原始資料相符時，才會出現在選單。原版「專賣店限定商品」備註針對「超市」進貨限制，不能誤當成百貨禁止上架；原版也明示公路交通不要求物品分類必為「交通工具」。載具每次旅行原版有1/10事故機率，事故扣該載具1點耐久；徒步與腳踏車可能鍛鍊體力、健康、速度、臂力及腿力。Web會真實儲存「出發→到期→抵達」兩階段，必須到達時間才能完成，不能同時搭電車。原版無序雜湊會任意挑第一輛車，Web改為使用者明確選車；事故在出發時原子扣耐久以免途中移轉物品漏扣。第63階段已依原版補上迷路與事故後改道：從編號3的和歌山島出發不會迷路，其他城出發若持有「三輪滑板車」必定迷路，否則有1/5機率迷路。只有「迷路且發生交通事故」才從四城重新抽選實際抵達城市；單純迷路時，原版雖額外抽一次亂數，卻沒有覆寫目的地，因此仍照原定城市抵達。Web在到站之前不提前公布迷路與事故結果，抵達後一併顯示原定／實際目的地；舊版持久旅程不重新抽號。第64階段新增原版 mati_idou2 巴士：從現金扣500元、5秒抵達、取消迷路且不會發生事故，也不增加徒步／腳踏車的能力。Web為避免負現金，額外限制現金不足500元不可上車；巴士與其他公路行程共用防重送、跨重啟抵達與電車互斥。第66階段僅擴充原版百貨真正購入的載具；現在另外核對五款本人事件券實際兌換所得載具。禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證，不能僅憑同名或「禮品」欄位冒用。</p>
             </details>
+            <details id="town-road-options" class="town-options">
+              <summary>公路交通 · 目的地與移動方式</summary>
             <div class="filters retail-filters">
               <label for="road-travel-to">公路目的地<select id="road-travel-to"></select></label>
               <label for="road-travel-vehicle">移動方式<select id="road-travel-vehicle"></select></label>
             </div>
+            <div class="actions">
+              <button id="road-travel-start" type="button" disabled>開始公路旅程</button>
+            </div>
+            </details>
             <p class="small" id="road-travel-status" role="status"></p>
             <p class="small" id="road-travel-quote"></p>
             <div class="actions">
-              <button id="road-travel-start" type="button" disabled>開始公路旅程</button>
               <button id="road-travel-arrive" type="button" disabled>已到時間，完成抵達</button>
             </div>
             <p class="small" id="road-travel-result" aria-live="polite"></p>
@@ -205,18 +246,23 @@
                 <label class="map-editor-switch">
                   <input type="checkbox" id="map-edit-toggle"> 開啟單機街區編輯模式
                 </label>
-                <label for="map-palette">選擇格子設施
-                  <select id="map-palette" disabled></select>
-                </label>
+                <details id="town-edit-options" class="town-options">
+                  <summary>街區編輯 · 選擇設施</summary>
+                  <label for="map-palette">選擇格子設施
+                    <select id="map-palette" disabled></select>
+                  </label>
+                </details>
               </div>
               <p class="small" id="map-edit-status">瀏覽模式｜點選格子可查看設施。</p>
               <p class="small map-edit-feedback" id="map-edit-feedback" role="status">修改只寫入 Web 資料庫，不會覆蓋原版 CGI。</p>
             </div>
-            <div class="map-scroll" tabindex="0" aria-label="城鎮街區地圖，可水平捲動">
+            <div class="map-scroll" tabindex="0" aria-label="城鎮街區地圖，可水平捲動" aria-describedby="town-map-scroll-hint">
               <div id="town-map" class="town-map" role="grid" aria-label="12 列 16 欄街區"></div>
             </div>
+            <p id="town-map-scroll-hint" class="small town-map-scroll-hint">橫向滑動可查看完整地圖。</p>
             <p class="small" id="map-selection" role="status"></p>
           </div>
+          <h3 class="town-shortcuts-heading">常用操作</h3>
           <nav id="facility-shortcuts" class="town-shortcuts" aria-label="城鎮常用操作">
             <button type="button" id="home-work" data-facility="jobs-panel"><img src="/legacy-assets/button/go_work.png" alt="">工作</button>
             <button type="button" data-facility="inventory-panel"><img src="/legacy-assets/button/item.png" alt="">物品</button>
@@ -265,6 +311,16 @@
             <progress id="job-level-bar" max="100" value="0" aria-label="距離下一級的經驗進度"></progress>
             <p id="job-mastery-status" class="small">距離 Lv.15 精通尚需 1500 XP</p>
           </div>
+          <div class="player-actions">
+            <button id="work" class="primary" type="button">前往工作</button>
+            <button id="refresh" class="secondary full" type="button">更新狀態</button>
+            <button id="town-return" class="secondary full" type="button">返回城鎮</button>
+            <p id="stock-return-status" class="small" aria-live="polite"></p>
+            <p id="stock-ticker" class="small"></p>
+            <p id="cooldown" class="small"></p>
+            <p id="work-cost-status" class="small"></p>
+            <p id="work-payday-status" class="small" aria-live="polite">工作完成後將依職業發薪週期結算薪資。</p>
+          </div>
           <section class="physique-summary" aria-labelledby="physique-summary-title">
             <h3 id="physique-summary-title">體格資訊</h3>
             <dl class="stats status-physique">
@@ -294,13 +350,6 @@
             <details class="explain"><summary>快轉規則</summary>
               <p class="small">工作需等 5 分鐘、餐點 60 分鐘；健身房依課程，學校每天一次。快轉會真的推進遊戲判定、恢復能量及每日結算，不是只改畫面倒數。＋1 天為 24 小時，不會模擬每個跳過日的所有事件。限時事件期間不可快轉。</p>
             </details>
-          </div>
-          <div class="player-actions">
-            <button id="work" class="primary" type="button">前往工作</button>
-            <button id="refresh" class="secondary full" type="button">更新狀態</button>
-            <p id="cooldown" class="small"></p>
-            <p id="work-cost-status" class="small"></p>
-            <p id="work-payday-status" class="small" aria-live="polite">工作完成後將依職業發薪週期結算薪資。</p>
           </div>
         </section>
           <section class="card inventory-panel" id="inventory-panel" role="tabpanel" aria-labelledby="profile-tab-inventory" hidden>
@@ -371,6 +420,7 @@
         <button id="facility-tab-jobs" type="button" role="tab" data-pane="jobs" aria-controls="facility-pane-jobs" aria-selected="true" tabindex="0">工作</button>
         <button id="facility-tab-bank" type="button" role="tab" data-pane="bank" aria-controls="facility-pane-bank" aria-selected="false" tabindex="-1">銀行</button>
         <button id="facility-tab-hospital" type="button" role="tab" data-pane="hospital" aria-controls="facility-pane-hospital" aria-selected="false" tabindex="-1">醫院</button>
+        <button id="facility-tab-onsen" type="button" role="tab" data-pane="onsen" aria-controls="facility-pane-onsen" aria-selected="false" tabindex="-1">溫泉</button>
         <button id="facility-tab-events" type="button" role="tab" data-pane="events" aria-controls="facility-pane-events" aria-selected="false" tabindex="-1">事件</button>
         <button id="facility-tab-battle" type="button" role="tab" data-pane="battle" aria-controls="facility-pane-battle" aria-selected="false" tabindex="-1">戰鬥</button>
         <button id="facility-tab-mail" type="button" role="tab" data-pane="mail" aria-controls="facility-pane-mail" aria-selected="false" tabindex="-1">郵件</button>
@@ -954,6 +1004,26 @@
           </div>
         </details>
         </section>
+        <section class="card" id="stock-panel" hidden>
+          <h3>股票交易所</h3>
+          <p class="small">每種股票最多持有200股。買入時現金及普通存款都必須足夠，僅扣現金。交易期間為全域180秒，每次進入或交易均重新計時。</p>
+          <p id="stock-wallet"></p>
+          <button id="stock-open" type="button">開啟股票交易</button>
+          <p id="stock-notice" aria-live="polite"></p>
+          <div id="stock-controls" hidden>
+            <form id="stock-form">
+              <label>股票<select id="stock-key"><option value="A">大阪股</option><option value="B">滋賀股</option><option value="C">兵庫股</option><option value="D">奈良股</option><option value="E">近畿股</option></select></label>
+              <label>股數<input id="stock-quantity" type="number" value="1" min="0" max="200" step="1" required></label>
+              <button id="stock-buy" type="submit" value="buy">買入</button>
+              <button id="stock-sell" type="submit" value="sell" class="secondary">賣出</button>
+            </form>
+            <p id="stock-total"></p>
+            <div class="stock-table-wrap" tabindex="0" aria-label="持股明細"><table class="stock-table"><thead><tr><th>股票</th><th>股價</th><th>持股</th><th>可買股數</th><th>平均股價</th><th>持股損益</th><th>投入</th><th>回收</th><th>累計損益</th></tr></thead><tbody id="stock-holdings"></tbody></table></div>
+            <button id="stock-clear" type="button" class="secondary">清算全部持股及紀錄</button>
+            <h4>個人交易紀錄</h4><ol id="stock-history"></ol>
+            <h4>市場行情紀錄</h4><ol id="stock-market-history"></ol>
+          </div>
+        </section>
       </div>
       <div id="facility-pane-hospital" class="facility-pane" role="tabpanel" aria-labelledby="facility-tab-hospital" tabindex="0" hidden>
         <section class="card" id="hospital-panel">
@@ -963,6 +1033,15 @@
           <p id="hospital-cost" class="small"></p>
           <button id="hospital-treat" type="button">接受治療</button>
           <details class="explain"><summary>玩法與限制說明</summary><p class="small">治療會將疾病指數恢復為 50。有效的健康保險可將醫療費降為三分之一，折抵金額由伺服器依持有物判定。</p></details>
+        </section>
+      </div>
+      <div id="facility-pane-onsen" class="facility-pane" role="tabpanel" aria-labelledby="facility-tab-onsen" tabindex="0" hidden>
+        <section class="card" id="onsen-panel">
+          <div class="eyebrow">能量恢復</div>
+          <h3>溫泉</h3>
+          <p class="small" id="onsen-status"></p>
+          <div id="onsen-options" class="onsen-options"></div>
+          <details class="explain"><summary>玩法與限制說明</summary><p class="small">原版八種浴池依不同倍率恢復身體及頭腦能量。特別浴池的費用與倍率依能力計算；銅、銀、金浴池有原版能力抽選。入浴後先離開浴池，才可返回街區操作。</p></details>
         </section>
       </div>
       <div id="facility-pane-events" class="facility-pane" role="tabpanel" aria-labelledby="facility-tab-events" tabindex="0" hidden>

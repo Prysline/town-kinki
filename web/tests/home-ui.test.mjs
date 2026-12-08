@@ -9,15 +9,21 @@ import { displayLoto6DrawReason,formatLoto6DrawNotice } from "../public/loto6-di
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const script=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const diceScript=readFileSync(new URL("../public/modules/arcade-dice.js",import.meta.url),"utf8");
+const stationView=readFileSync(new URL("../public/modules/station-view.js",import.meta.url),"utf8");
 const shopEffects=readFileSync(new URL("../public/shop-effects.js",import.meta.url),"utf8");
+const jobScript=readFileSync(new URL("../public/modules/jobs.js",import.meta.url),"utf8");
 
 test("原版兩間食堂每日菜單與共用庫存呈現完整且售完時不可下單",()=>{
   assert.match(html,/id="meal-menu-day"/);
   assert.match(html,/兩間食堂各每日抽選最多 30 道/);
-  assert.match(script,/state\.mealMenuDay/);
-  assert.match(script,/meal\.stock/);
-  assert.match(script,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
-  assert.match(script,/button\.disabled=Boolean\(meal\.reason\)/);
+  const diningView=readFileSync(new URL("../public/modules/dining-view.js",import.meta.url),"utf8");
+  assert.match(script,/createDiningView\(\{getState:\(\)=>state,el,text,money,labels,action\}\)/);
+  assert.match(script,/renderDiningMenu\(\);/);
+  assert.match(diningView,/state\.mealMenuDay/);
+  assert.match(diningView,/meal\.stock/);
+  assert.match(diningView,/meal\.reason\?"目前無法用餐":"選擇這道餐點"/);
+  assert.match(diningView,/button\.disabled=Boolean\(meal\.reason\)/);
 });
 test("三棟訓練建築各一份付款選單：本人卡片、餘額及來源行號",()=>{
   assert.match(html,/原版信用卡/);
@@ -56,25 +62,32 @@ test("原版薪資收款方式可從工作面板儲存，銀行與現金有實�
   assert.match(html,/<option value="bank">轉入普通銀行存款<\/option>/);
   assert.match(script,/salary-payment"\)\.addEventListener\("change"/);
   assert.match(script,/action\("job\/payment",\{payment\}/);
-  assert.match(script,/state\.character\.salaryPayment/);
+  assert.match(jobScript,/state\.character\.salaryPayment/);
 });
 
 test("職業條件只列真正大於零的需求，保留非零體格條件與後端資格限制",()=>{
   assert.match(html,/id="job-filter"><option value="all">全部職業/);
-  assert.match(script,/JOB_REQUIREMENT_KEYS/);
-  assert.match(script,/function jobRequirementsPanel\(job\)/);
-  assert.match(script,/JOB_REQUIREMENT_KEYS\.filter\(key=>Number\(job\.requirements\?\.\[key\]\?\?0\)>0\)/);
-  assert.match(script,/for\(const key of demanded\)/);
-  assert.match(script,/row\.textContent=labels\[key\]\+"｜目前 "\+current\+" ／ 要求 "\+required/);
-  assert.match(script,/required-current/);
-  assert.match(script,/job-condition-met/);
-  assert.match(script,/能力已達 /);
+  assert.match(script,/import \{ createJobsUI \} from "\.\/modules\/jobs\.js"/);
+  assert.ok(script.includes("const {renderJobs}=createJobsUI({getState:()=>state,el,text,money,labels,action});"));
+  assert.ok(script.includes('el("job-search").addEventListener("input", renderJobs)'));
+  assert.ok(script.includes('el("job-filter").addEventListener("change", renderJobs)'));
+  assert.ok(script.includes("renderJobs();"));
+  assert.ok(jobScript.includes("return {renderJobs};"));
+  assert.ok(jobScript.includes('button.addEventListener("click", () => action("job", { key:job.key }, "已選擇職業：" + job.name))'));
+  assert.match(jobScript,/JOB_REQUIREMENT_KEYS/);
+  assert.match(jobScript,/function jobRequirementsPanel\(job\)/);
+  assert.match(jobScript,/JOB_REQUIREMENT_KEYS\.filter\(key=>Number\(job\.requirements\?\.\[key\]\?\?0\)>0\)/);
+  assert.match(jobScript,/for\(const key of demanded\)/);
+  assert.match(jobScript,/row\.textContent=labels\[key\]\+"｜目前 "\+current\+" ／ 要求 "\+required/);
+  assert.match(jobScript,/required-current/);
+  assert.match(jobScript,/job-condition-met/);
+  assert.match(jobScript,/能力已達 /);
   assert.match(css,/\.job-condition-met/);
-  assert.match(script,/if\(job\.bmiMin\|\|job\.bmiMax\)/);
-  assert.match(script,/if\(job\.minHeight>0\)/);
-  assert.match(script,/if\(job\.previousJob\)/);
-  assert.match(script,/details\.append\(finance\)/);
-  assert.match(script,/button\.disabled = Boolean\(job\.reason\)/);
+  assert.match(jobScript,/if\(job\.bmiMin\|\|job\.bmiMax\)/);
+  assert.match(jobScript,/if\(job\.minHeight>0\)/);
+  assert.match(jobScript,/if\(job\.previousJob\)/);
+  assert.match(jobScript,/details\.append\(finance\)/);
+  assert.match(jobScript,/button\.disabled = Boolean\(job\.reason\)/);
 });
 test("職業名稱緊貼原版等級，只有本級 100 XP 進度與 15 級精通文字，不再重複 1500 XP 長條",()=>{
   assert.match(html,/<dt>目前職業<\/dt><dd id="current-job"><\/dd>/);
@@ -100,13 +113,13 @@ test("職業名稱緊貼原版等級，只有本級 100 XP 進度與 15 級精�
 test("職業介紹所還原原版階級星號與就職資格，不混用個人等級",()=>{
   assert.match(html,/id="jobs-panel"/);
   assert.match(html,/職業名稱後的 \* 代表原版職業階級/);
-  assert.match(script,/const rankStars=job\.rank>1\?"\*"\.repeat\(job\.rank-1\):""/);
-  assert.match(script,/title\.textContent = job\.name \+ rankStars/);
-  assert.match(script,/job\.reason\?\(job\.previousJob/);
-  assert.match(script,/尚未解鎖：/);
-  assert.match(script,/目前未達就職條件：/);
-  assert.match(script,/meta\.append\(title,eligibility,desc,requirements\)/);
-  assert.match(script,/button\.disabled = Boolean\(job\.reason\)/);
+  assert.match(jobScript,/const rankStars=job\.rank>1\?"\*"\.repeat\(job\.rank-1\):""/);
+  assert.match(jobScript,/title\.textContent = job\.name \+ rankStars/);
+  assert.match(jobScript,/job\.reason\?\(job\.previousJob/);
+  assert.match(jobScript,/尚未解鎖：/);
+  assert.match(jobScript,/目前未達就職條件：/);
+  assert.match(jobScript,/meta\.append\(title,eligibility,desc,requirements\)/);
+  assert.match(jobScript,/button\.disabled = Boolean\(job\.reason\)/);
   assert.match(css,/\.job \.job-eligibility\.locked/);
 });
 test("工作能量需求與發薪週期保留在操作區，和職業經驗進度分離",()=>{
@@ -136,21 +149,22 @@ test("城鎮快捷工作只切到工作頁籤，不會自動出勤或受工作�
 });
 
 test("地圖車站接回原版六組票價與真實跨城操作而非免費切換",()=>{
+  assert.match(script,/renderStationTowns\(\{state,el,text,money,action\}\)/);
   assert.match(html,/id="station-heading"/);
   assert.match(html,/id="station-status"/);
-  assert.match(script,/state\.trainDestinations/);
-  assert.match(script,/fare=fares\.get\(town\.id\)/);
-  assert.match(script,/button\.disabled = current \|\| !affordable/);
-  assert.match(script,/action\("move", \{ townId: town\.id \}\)/);
+  assert.match(stationView,/state\.trainDestinations/);
+  assert.match(stationView,/fare=fares\.get\(town\.id\)/);
+  assert.match(stationView,/button\.disabled = current \|\| !affordable/);
+  assert.match(stationView,/action\("move", \{ townId: town\.id \}\)/);
   assert.match(script,/result\.fare/);
   assert.match(script,/destination\.kind==="station"/);
   assert.deepEqual(townCellAction(describeTile("駅")),{kind:"station"});
 });
 test("原 CGI 建築代碼只連到 Web 真正已實作的設施入口",()=>{
   const expected={
-    "銀行":"bank-panel","病院":"hospital-panel","職安":"jobs-panel",
+    "銀行":"bank-panel","株":"stock-panel","病院":"hospital-panel","温泉":"onsen-panel","職安":"jobs-panel",
     "教室":"classroom-panel","食堂":"dining-panel","食堂２":"dining-panel",
-    "デパ":"retail-panel","デパ2":"retail-panel","自販機":"vending-panel","装備屋":"equipment-panel","Ｂリーグ":"b-league-panel","ギフト屋":"gift-panel","リサイ":"recycle-panel","クーポン":"event-panel","釣り":"fishing-panel","販売1":"fishing-panel","合成":"crafting-panel","ゲーセン":"arcade-dice-panel","おばちゃん":"osaka-panel","おばちゃん強":"osaka-panel","問屋":"wholesale-panel","建築":"housing-panel"
+    "デパ":"retail-panel","デパ2":"retail-panel","自販機":"vending-panel","装備屋":"equipment-panel","Ｂリーグ":"b-league-panel","キャラ":"c-league-panel","ギフト屋":"gift-panel","リサイ":"recycle-panel","クーポン":"event-panel","釣り":"fishing-panel","販売1":"fishing-panel","合成":"crafting-panel","ゲーセン":"arcade-dice-panel","おばちゃん":"osaka-panel","おばちゃん強":"osaka-panel","問屋":"wholesale-panel","建築":"housing-panel"
   };
   assert.deepEqual(FACILITY_PANELS,expected);
   for(const [key,panelId] of Object.entries(expected)){
@@ -160,10 +174,7 @@ test("原 CGI 建築代碼只連到 Web 真正已實作的設施入口",()=>{
     assert.match(html,new RegExp('id="'+panelId+'"'));
   }
   assert.deepEqual(townCellAction(describeTile("駅")),{kind:"station"});
-  for(const key of ["株"]){
-    const cell=describeTile(key);
-    assert.deepEqual(townCellAction(cell),{kind:"unavailable"});
-  }
+  assert.deepEqual(townCellAction(describeTile("株")),{kind:"facility",panelId:"stock-panel"});
   assert.deepEqual(townCellAction({category:"empty"}),{kind:"inspect"});
 });
 
@@ -172,7 +183,13 @@ test("百貨店實體地圖入口、商品與現金操作需連上真正交易�
     assert.deepEqual(townCellAction(describeTile(key)),{kind:"facility",panelId:"retail-panel"});
   for(const id of ["retail-panel","retail-shop-select","retail-search","retail-items","retail-purchases"])
     assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(script,/function renderRetail\(\)/);
+  const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
+  assert.match(retailView,/function renderRetail\(\)/);
+  assert.match(script,/import \{ createRetailView \} from "\.\/modules\/retail-view\.js"/);
+  assert.match(script,/createRetailView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitRetailPurchase\}\)/);
+  assert.match(retailView,/onPurchase:submitRetailPurchase/);
+  assert.match(script,/el\("retail-shop-select"\)\.addEventListener\("change",renderRetail\)/);
+  assert.match(script,/el\("retail-search"\)\.addEventListener\("input",renderRetail\)/);
   assert.match(script,/api\("retail\/buy",pendingRetailPurchase\)/);
   assert.match(script,/item\.stock<=0/);
   assert.match(script,/renderRetail\(\)/);
@@ -187,7 +204,8 @@ test("IT-02／MP-06：只將後端核實的ギフト類公路載具顯示為可�
   assert.match(script,/goToFacility\("road-travel-panel"\)/);
   assert.match(script,/select\.value=String\(vehicle\.sourceLine\)/);
   assert.match(script,/select\.dispatchEvent\(new Event\("change",\{bubbles:true\}\)\)/);
-  assert.match(script,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
+  const roadView=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
+  assert.match(roadView,/item\.origin==="coupon"\?"優惠券":"寶箱"/);
   assert.match(css,/\.inventory-gift-row\{display:flex;/);
   assert.match(html,/id="road-travel-panel"/);
 });
@@ -219,11 +237,14 @@ test("自動販賣機真實地圖入口、獨立飲料原價、庫存及結帳�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/jihanki\.cgi/);
   assert.match(html,/不乘百貨三倍/);
-  assert.match(script,/function renderVending\(\)/);
+  const vendingView=readFileSync(new URL("../public/modules/vending-view.js",import.meta.url),"utf8");
+  assert.match(vendingView,/function renderVending\(\)/);
+  assert.match(script,/createVendingView\(\{getState:\(\)=>state,el,text,money,renderShopTable,submitVendingPurchase\}\)/);
+  assert.match(vendingView,/onPurchase:submitVendingPurchase/);
   assert.match(script,/api\("retail\/buy",pendingVendingPurchase\)/);
-  assert.match(script,/state\.vendingGoods/);
+  assert.match(vendingView,/state\.vendingGoods/);
   assert.match(script,/item\.price\*quantity/);
-  assert.match(script,/renderShopTable\(el\("vending-items"\),goods/);
+  assert.match(vendingView,/renderShopTable\(el\("vending-items"\),goods/);
   assert.match(script,/if\(cell\.key==="自販機"\)renderVending\(\)/);
 });
 
@@ -236,12 +257,14 @@ test("裝備屋真實地圖、獨立 6 欄商品、購入與換裝倉庫操作�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/dat_dir\/soubi\.cgi/);
   assert.match(html,/原價現金單件購買/);
-  assert.match(script,/function renderEquipment\(\)/);
-  assert.match(script,/state\.equipmentGoods/);
-  assert.match(script,/state\.equipmentItems/);
+  const equipmentView=readFileSync(new URL("../public/modules/equipment-view.js",import.meta.url),"utf8");
+  assert.match(equipmentView,/function renderEquipment\(\)/);
+  assert.match(script,/createEquipmentView\(\{getState:\(\)=>state,el,text,money,submitEquipmentAction\}\)/);
+  assert.match(equipmentView,/getState\(\)\.equipmentGoods/);
+  assert.match(equipmentView,/getState\(\)\.equipmentItems/);
   assert.match(script,/api\("equipment\/"\+action,payload\)/);
-  assert.match(script,/const choices=\[0,1,3,5,10,15,25,50\]/);
-  assert.match(script,/submitEquipmentAction\("forge"/);
+  assert.match(equipmentView,/const choices=\[0,1,3,5,10,15,25,50\]/);
+  assert.match(equipmentView,/submitEquipmentAction\("forge"/);
   assert.match(script,/if\(cell\.key==="装備屋"\)renderEquipment\(\)/);
 });
 
@@ -252,9 +275,13 @@ test("原版禮品店地圖入口、五萬元轉換、指定收件人與跨玩�
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 gifutoya\.cgi/);
   assert.match(html,/50,000 元/);
-  assert.match(script,/function renderGiftShop\(\)/);
-  assert.match(script,/state\.giftSources/);
-  assert.match(script,/state\.giftEvents/);
+  const giftView=readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8");
+  assert.match(giftView,/function renderGiftShop\(\)/);
+  assert.match(script,/createGiftView\(\{getState:\(\)=>state,el,text,money,notify,submitGiftAction\}\)/);
+  assert.match(giftView,/submitGiftAction\("convert",\{/);
+  assert.match(giftView,/submitGiftAction\("send",\{/);
+  assert.match(giftView,/state\.giftSources/);
+  assert.match(giftView,/state\.giftEvents/);
   assert.match(script,/api\("gift\/"\+action,payload\)/);
   assert.match(script,/if\(cell\.key==="ギフト屋"\)renderGiftShop\(\)/);
 });
@@ -265,9 +292,14 @@ test("原版「リサイ」回收商店真實地圖入口、二手貨架與本�
       "recycle-sellable","recycle-history"])
     assert.match(html,new RegExp('id="'+id+'"'));
   assert.match(html,/原版 recycle\.cgi/);
-  assert.match(script,/function renderRecycle\(\)/);
-  assert.match(script,/state\.recycleListings/);
-  assert.match(script,/state\.recycleSellable/);
+  const recycleView=readFileSync(new URL("../public/modules/recycle-view.js",import.meta.url),"utf8");
+  assert.match(recycleView,/function renderRecycle\(\)/);
+  assert.match(script,/createRecycleView\(\{getState:\(\)=>state,el,text,money,submitRecycleAction\}\)/);
+  assert.match(recycleView,/submitRecycleAction\("buy",\{/);
+  assert.match(recycleView,/submitRecycleAction\("sell",\{/);
+  assert.match(recycleView,/state\.recycleHistory/);
+  assert.match(recycleView,/state\.recycleListings/);
+  assert.match(recycleView,/state\.recycleSellable/);
   assert.match(script,/api\("recycle\/"\+action,body\)/);
   assert.match(script,/if\(cell\.key==="リサイ"\)renderRecycle\(\)/);
 });
@@ -279,6 +311,14 @@ test("玩家住宅商店對外零售，店主售價與有效信用卡付款對�
   assert.match(script,/api\("shop\/price",\{houseId,sku:item\.sku,price\}\)/);
   assert.match(script,/current\.type === "1"/);
   assert.match(script,/state\.classroomCreditCards/);
+  const playerStoreView=readFileSync(new URL("../public/modules/player-store-view.js",import.meta.url),"utf8");
+  assert.match(script,/renderPlayerStoreView\(\{body,view,getState:\(\)=>state,money,buyFromPlayerRoom,setPlayerRoomPrice/);
+  assert.match(playerStoreView,/getState\(\)\.classroomCreditCards/);
+  assert.match(playerStoreView,/getState\(\)\.character\.bank:getState\(\)\.character\.money/);
+  assert.match(playerStoreView,/buyFromPlayerRoom\(item,Number\(qty\.value\)/);
+  assert.match(playerStoreView,/setPlayerRoomPrice\(item,Number\(price\.value\)\)/);
+  assert.match(playerStoreView,/openWholesale\(view\.houseId\)/);
+  assert.match(playerStoreView,/getState\(\)\.playerShopSales/);
   assert.match(script,/pendingPlayerStorePurchase/);
   assert.match(html,/顧客可用現金或本人有效信用卡購買/);
 });
@@ -392,14 +432,15 @@ const paneMap={
   shops:["retail-panel"],
   training:["school-panel","gym-panel","classroom-panel"],
   jobs:["jobs-panel"],
-  bank:["bank-panel"],
+  bank:["bank-panel","stock-panel"],
   hospital:["hospital-panel"],
+  onsen:["onsen-panel"],
   events:["event-panel"],
   mail:["mail-panel"],
   games:["arcade-dice-panel"],
   battle:["street-fight-panel","c-league-panel"]
 };
-test("高密度主畫面：地圖摘要與十一組可存取設施分頁，保留全部現有操作元件",()=>{
+test("高密度主畫面：地圖摘要與十二組可存取設施分頁，保留全部現有操作元件",()=>{
   const main=html.slice(html.indexOf('id="game"'));
   assert.ok(main.indexOf('id="town-panel"')<main.indexOf('id="player-summary"'));
   assert.ok(main.indexOf('id="player-summary"')<main.indexOf('id="facility-tabs"'));
@@ -547,11 +588,15 @@ test("能力值位於右側角色資訊切換而非全寬設施分頁，三組�
   for(const id of ["insurance-buy-form","insurance-quantity","insurance-buy","insurance-purchases",
     "legacy-inventory-list","legacy-item-use-history"])
     assert.match(right,new RegExp('id="'+id+'"'));
-  assert.match(script,/const ABILITY_GROUPS =/);
-  assert.match(script,/label:"頭腦"/);
-  assert.match(script,/label:"身體"/);
-  assert.match(script,/label:"其他"/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/const ABILITY_GROUPS =/);
+  assert.match(characterView,/label:"頭腦"/);
+  assert.match(characterView,/label:"身體"/);
+  assert.match(characterView,/label:"其他"/);
+  assert.match(characterView,/function renderCharacterAbilities\(stats,\{el,labels\}\)/);
   assert.match(script,/function renderAbilities\(stats\)/);
+  assert.match(script,/renderCharacterAbilities\(stats,\{el,labels\}\)/);
+  assert.match(script,/import \{renderCharacterAbilities,renderCharacterCompactStatus\} from "\.\/modules\/character-view\.js"/);
   assert.match(script,/renderAbilities\(c\.stats\)/);
   assert.match(script,/function selectProfileView\(/);
   assert.match(script,/el\("profile-view-tabs"\)\.addEventListener\("keydown"/);
@@ -610,6 +655,9 @@ test("往下捲過地圖後顯示固定角色能量，返回上方、登出或�
   assert.match(script,/window\.addEventListener\("scroll",updateCompactVisibility,\{passive:true\}\)/);
   assert.match(script,/window\.addEventListener\("resize",updateCompactVisibility\)/);
   assert.match(script,/renderCompactStatus\(c\)/);
+  assert.match(script,/renderCharacterCompactStatus\(character,\{state,text,money,el\}\);\s*updateCompactVisibility\(\);/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/function renderCharacterCompactStatus\(character,\{state,text,money,el\}\)/);
   assert.match(script,/document\.body\.classList\.toggle\("compact-status-active",show\)/);
   assert.match(css,/\.compact-status\{position:fixed;left:50%;top:0/);
   assert.match(css,/body\.compact-status-active \.game-shell \.facility-tabs\{top:54px\}/);
@@ -661,20 +709,26 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.match(html,/id="mail-messages"/);
   assert.match(html,/收件與寄件合計最多 50 封/);
   assert.match(script,/FACILITY_TAB_NAMES = Object\.freeze\(\[[^\]]*"mail"\]/);
-  assert.match(script,/function renderMailbox\(\)/);
-  assert.match(script,/state\.mailbox/);
-  assert.match(script,/body\.textContent=mail\.message/);
-  assert.match(script,/gift\.textContent="禮品：/);
+  const mailboxView=readFileSync(new URL("../public/modules/mailbox-view.js",import.meta.url),"utf8");
+  assert.match(script,/createMailboxView\(\{getState:\(\)=>state,el,text,deleteMailboxMessage\}\)/);
+  assert.match(mailboxView,/function renderMailbox\(\)/);
+  assert.match(mailboxView,/state\.mailbox/);
+  assert.match(mailboxView,/body\.textContent=mail\.message/);
+  assert.match(mailboxView,/gift\.textContent="禮品：/);
   assert.match(script,/await api\("mail\/send",pendingMailAction\)/);
   assert.match(script,/await api\("mail\/delete",\{mailId\}\)/);
   assert.match(script,/pendingMailAction\.message!==message/);
   assert.match(script,/payload\.message=message/);
-  assert.match(script,/message\.maxLength=1000/);
+  assert.match(readFileSync(new URL("../public/modules/gift-view.js",import.meta.url),"utf8"),/message\.maxLength=1000/);
   assert.doesNotMatch(script,/body\.innerHTML=mail\.message/);
+  assert.doesNotMatch(mailboxView,/body\.innerHTML=mail\.message/);
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
 });
 
+const feedbackModule=readFileSync(new URL("../public/modules/operation-feedback.js",import.meta.url),"utf8");
 test("共用交易結果依原版中央呈現，玩家確認後返回操作畫面，不再使用右下角 Toast",()=>{
+  assert.ok(script.includes('import {createOperationFeedback} from "./modules/operation-feedback.js";'));
+  assert.ok(script.includes('const {showInlineFeedback,showResultDialog}=createOperationFeedback({document,el,text});'));
   assert.match(html,/<dialog id="result-dialog"[^>]*aria-modal="true"/);
   assert.match(html,/id="result-dialog-title"/);
   assert.match(html,/id="result-dialog-message"/);
@@ -683,21 +737,21 @@ test("共用交易結果依原版中央呈現，玩家確認後返回操作畫�
   assert.match(css,/\.result-dialog::backdrop/);
   assert.match(css,/white-space:pre-line;overflow-wrap:anywhere/);
   assert.doesNotMatch(css,/#notice\{position:fixed/);
-  assert.match(script,/dialog\.showModal\(\)/);
-  assert.match(script,/dialog\.setAttribute\("role",error\?"alertdialog":"dialog"\)/);
-  assert.match(script,/el\("result-dialog-close"\)\.addEventListener\("click"/);
-  assert.match(script,/resultReturnFocus\.focus\(\{preventScroll:true\}\)/);
+  assert.match(feedbackModule,/dialog\.showModal\(\)/);
+  assert.match(feedbackModule,/dialog\.setAttribute\("role",error\?"alertdialog":"dialog"\)/);
+  assert.match(feedbackModule,/el\("result-dialog-close"\)\.addEventListener\("click"/);
+  assert.match(feedbackModule,/resultReturnFocus\.focus\(\{preventScroll:true\}\)/);
   for(const feature of ["work","bank","house/build","meal/eat","train"])
     assert.match(script,new RegExp('path === "'+feature.replace("/","\\/")+'"'));
   assert.match(script,/notify\(result\.replayed\?/);
 });
 test("表單與餘額驗證錯誤就地顯示；共用錯誤處理亦有中央後備畫面",()=>{
-  assert.match(script,/function showInlineFeedback\(message,error,source\)/);
-  assert.match(script,/event\.type==="submit"\?\(event\.submitter\|\|event\.target\)/);
-  assert.match(script,/const form=origin\.closest\("form"\)/);
-  assert.match(script,/note\.setAttribute\("role",error\?"alert":"status"\)/);
-  assert.match(script,/note\.textContent=String\(message\)/);
-  assert.match(script,/note\.scrollIntoView\(\{block:"nearest",behavior:"auto"\}\)/);
+  assert.match(feedbackModule,/function showInlineFeedback\(message,error,source\)/);
+  assert.match(feedbackModule,/event\.type==="submit"\?\(event\.submitter\|\|event\.target\)/);
+  assert.match(feedbackModule,/const form=origin\.closest\("form"\)/);
+  assert.match(feedbackModule,/note\.setAttribute\("role",error\?"alert":"status"\)/);
+  assert.match(feedbackModule,/note\.textContent=String\(message\)/);
+  assert.match(feedbackModule,/note\.scrollIntoView\(\{block:"nearest",behavior:"auto"\}\)/);
   assert.match(script,/if\(\(error\|\|inline\)&&showInlineFeedback\(message,error,source\)\)return/);
   assert.match(script,/showResultDialog\(message,title\|\|\(error\?"操作未完成":"操作結果"\),error\)/);
   assert.match(css,/\.operation-feedback\.error/);
@@ -719,10 +773,16 @@ test("電車、工作維持不同結果標題；非交易訊息不強制跳出�
 test("現金與普通存款同時出現在固定狀態列及銀行表單，交易回覆含最新餘額",()=>{
   for(const id of ["compact-money","compact-bank","bank-available-cash","bank-available-balance"])
     assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(script,/text\("compact-money",money\(character\.money\)\)/);
-  assert.match(script,/text\("compact-bank",money\(character\.bank\)\)/);
-  assert.match(script,/text\("bank-available-cash",money\(state\.character\.money\)\)/);
-  assert.match(script,/text\("bank-available-balance",money\(state\.character\.bank\)\)/);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  assert.match(characterView,/text\("compact-money",money\(character\.money\)\)/);
+  assert.match(characterView,/text\("compact-bank",money\(character\.bank\)\)/);
+  const bankView=readFileSync(new URL("../public/modules/bank-view.js",import.meta.url),"utf8");
+  assert.match(script,/createBankView\(\{getState:\(\)=>state,el,text,money,document\}\)/);
+  assert.match(script,/renderBank\(\);/);
+  assert.match(script,/el\("bank-ledger-filter"\)\.addEventListener\("change", renderBank\)/);
+  assert.match(script,/el\("loan-plan"\)\.addEventListener\("change", updateLoanQuote\)/);
+  assert.match(bankView,/text\("bank-available-cash",money\(state\.character\.money\)\)/);
+  assert.match(bankView,/text\("bank-available-balance",money\(state\.character\.bank\)\)/);
   assert.match(script,/const result=state\.bankResult/);
   assert.match(script,/目前現金：/);
   assert.match(script,/普通銀行存款：/);
@@ -761,6 +821,8 @@ test("單機 Web 試玩街區提供可操作的新手路線，不誤用在原版
 });
 
 test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事件券與原子入庫 UI",()=>{
+  const view=readFileSync(new URL("../public/modules/coupon-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes('renderCouponShopView({state,el,text,displayRetailItemName,getPendingCoupon,couponOwner,couponRedemptionBusy,submitCouponRedemption})'));
   assert.deepEqual(townCellAction(describeTile("クーポン")),
     {kind:"facility",panelId:"event-panel"});
   assert.match(html,/id="coupon-rewards"/);
@@ -770,21 +832,23 @@ test("第51階段：原版優惠券兌換所地圖入口、30獎品、本人事�
   assert.match(html,/一般持有物上限 25 格/);
   assert.match(script,/function renderCouponShop\(\)/);
   assert.match(script,/renderCouponShop\(\);/);
-  assert.match(script,/state\.couponRewards/);
-  assert.match(script,/state\.couponRedemptions/);
-  assert.match(script,/state\.couponShopAvailable===true/);
-  assert.match(script,/button\.disabled=couponRedemptionBusy\|\|\(!pending&&!reward\.canRedeem\)/);
-  assert.match(script,/heading\.textContent=displayRetailItemName\(reward\.originalName\)/);
-  assert.match(script,/reason\.textContent=pending\?/);
+  assert.match(view,/state\.couponRewards/);
+  assert.match(view,/state\.couponRedemptions/);
+  assert.match(view,/state\.couponShopAvailable===true/);
+  assert.match(view,/button\.disabled=couponRedemptionBusy\|\|\(!pending&&!reward\.canRedeem\)/);
+  assert.match(view,/heading\.textContent=displayRetailItemName\(reward\.originalName\)/);
+  assert.match(view,/reason\.textContent=pending\?/);
   assert.match(script,/const result=response\.couponResult/);
   assert.match(script,/await api\("coupon\/redeem",pendingCouponRedemption\)/);
   assert.match(script,/value\.originalName===reward\.originalName/);
   assert.match(script,/window\.confirm\(prompt\)/);
-  assert.doesNotMatch(script,/heading\.innerHTML=reward\.originalName/);
+  assert.doesNotMatch(view,/heading\.innerHTML=reward\.originalName/);
 });
 
 
 test("第54階段：原版合成屋只有真正材料才能製作，表單及資料皆用安全 DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/crafting-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes("renderCraftingView({state,el,text,displayRetailItemName,displayRetailItemCategory,submitCrafting})"));
   assert.deepEqual(townCellAction(describeTile("合成")),{
     kind:"facility",panelId:"crafting-panel"
   });
@@ -796,8 +860,9 @@ test("第54階段：原版合成屋只有真正材料才能製作，表單及資
   assert.ok(script.includes("renderCrafting();"));
   assert.ok(script.includes('await api("crafting/make"'));
   assert.ok(script.includes("pendingCraftingAction"));
-  assert.ok(script.includes("materials"));
+  assert.ok(view.includes("materials"));
   assert.ok(!script.includes("innerHTML=recipe.name"));
+  assert.ok(!view.includes("innerHTML=recipe.name"));
 });
 
 test("第55階段：原版遊樂中心地圖入口與安全下注面板已接真實後端",()=>{
@@ -808,13 +873,18 @@ test("第55階段：原版遊樂中心地圖入口與安全下注面板已接真
     "arcade-dice-quote","arcade-dice-submit","arcade-dice-result","arcade-dice-history"])
     assert.ok(html.includes('id="'+id+'"'));
   assert.ok(html.includes("gamerand.cgi／saikoro.cgi"));
-  assert.ok(script.includes("function renderArcadeDice(){"));
+  assert.ok(diceScript.includes("function renderArcadeDice(){"));
   assert.ok(script.includes("renderArcadeDice();"));
-  assert.ok(script.includes('await api("arcade/dice/play"'));
-  assert.ok(script.includes("pendingArcadeDice"));
-  assert.ok(script.includes("arcadeDiceSubmitting"));
-  assert.ok(script.includes("document.createElement"));
+  assert.ok(script.includes('import { createArcadeDiceUI } from "./modules/arcade-dice.js";'));
+  assert.ok(script.includes("const {renderArcadeDice}=createArcadeDiceUI({"));
+  assert.ok(script.includes("getState:()=>state,replaceState:next=>{state=next;}"));
+  assert.ok(diceScript.includes("return {renderArcadeDice};"));
+  assert.ok(diceScript.includes('await api("arcade/dice/play"'));
+  assert.ok(diceScript.includes("pendingArcadeDice"));
+  assert.ok(diceScript.includes("arcadeDiceSubmitting"));
+  assert.ok(diceScript.includes("document.createElement"));
   assert.ok(!script.includes("innerHTML=round.guess"));
+  assert.ok(!diceScript.includes("innerHTML=round.guess"));
 });
 
 test("第56階段：遊樂中心新增HighLow真實下注、牌桌與本人紀錄，安全DOM呈現",()=>{
@@ -936,6 +1006,9 @@ test("第61階段：四寶箱有來源獎池、扣款與真實33欄入庫／直�
 });
 
 test("第62階段：公路旅行原版秒數、寶箱載具選擇、倒數完成與安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes("renderRoadTravelView({state,el,displayRetailItemName,roadTravelBusy,updateRoadCountdown,startRoadJourney,finishRoadJourney,getState:()=>state})"));
+  assert.ok(view.includes("to!==getState().character.townId"));
   for(const id of ["road-travel-panel","road-travel-to","road-travel-vehicle",
     "road-travel-status","road-travel-quote","road-travel-start",
     "road-travel-arrive","road-travel-result","road-travel-history"])
@@ -951,52 +1024,61 @@ test("第62階段：公路旅行原版秒數、寶箱載具選擇、倒數完成
   assert.ok(script.includes('await api("road/arrive"'));
   assert.ok(script.includes("pendingRoadStart"));
   assert.ok(script.includes("roadTravelBusy"));
-  assert.ok(script.includes("Boolean(state.roadTravel?.pending)"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(stationView.includes("Boolean(state.roadTravel?.pending)"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.vehicleName"));
+  assert.ok(!view.includes("innerHTML=trip.vehicleName"));
 });
 
 test("第63階段：原版迷路／事故後改道只在抵達時公布，並列原定與實際目的地",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("持有「三輪滑板車」必定迷路"));
   assert.ok(html.includes("否則有1/5機率迷路"));
   assert.ok(html.includes("只有「迷路且發生交通事故」"));
   assert.ok(html.includes("單純迷路時"));
   assert.ok(html.includes("到站之前不提前公布"));
-  assert.ok(script.includes("trip.requestedToTownId"));
-  assert.ok(script.includes("trip.rerouted"));
-  assert.ok(script.includes("trip.lost"));
+  assert.ok(view.includes("trip.requestedToTownId"));
+  assert.ok(view.includes("trip.rerouted"));
+  assert.ok(view.includes("trip.lost"));
   assert.ok(script.includes("原版觸發迷路提示，但沒有事故"));
   assert.ok(script.includes("迷路、事故及可能改道的結果都會在抵達時公布"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.rerouted"));
+  assert.ok(!view.includes("innerHTML=trip.rerouted"));
 });
 
 test("第64階段：原版500元巴士納入既有公路選單、現金檢查與安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("第64階段新增原版 mati_idou2 巴士"));
   assert.ok(html.includes("現金不足500元不可上車"));
-  assert.ok(script.includes('bus.value="bus"'));
+  assert.ok(view.includes('bus.value="bus"'));
   assert.ok(script.includes('byBus,requestId:pendingRoadStart.requestId'));
   assert.ok(script.includes("roadTravel.busSeconds"));
   assert.ok(script.includes("info.busFare"));
-  assert.ok(script.includes("trip.farePaid"));
+  assert.ok(view.includes("trip.farePaid"));
   assert.ok(script.includes("巴士車資500元從現金扣款"));
   assert.ok(script.includes("const affordable=!byBus||state.character.money>=info.busFare"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=trip.farePaid"));
+  assert.ok(!view.includes("innerHTML=trip.farePaid"));
 });
 
 test("第65階段：真實百貨車輛顯示來源與耐久，仍使用原安全DOM",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.ok(html.includes("第66階段重新核對的18種原版百貨"));
   assert.ok(html.includes("購買流水與33欄原始資料相符"));
   assert.ok(html.includes("專賣店限定商品"));
-  assert.ok(script.includes('item.origin==="retail"?(item.category==="ギフト"?"百貨禮品":"百貨")'));
-  assert.ok(script.includes('item.origin==="coupon"?"優惠券":"寶箱"'));
+  assert.ok(view.includes('item.origin==="retail"?(item.category==="ギフト"?"百貨禮品":"百貨")'));
+  assert.ok(view.includes('item.origin==="coupon"?"優惠券":"寶箱"'));
   assert.ok(script.includes("可用寶箱／百貨載具"));
-  assert.ok(script.includes("history.replaceChildren()"));
+  assert.ok(view.includes("history.replaceChildren()"));
   assert.ok(!script.includes("innerHTML=item.origin"));
+  assert.ok(!view.includes("innerHTML=item.origin"));
 });
 
 test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒絕虛構漁獲",()=>{
+  const view=readFileSync(new URL("../public/modules/fishing-view.js",import.meta.url),"utf8");
+  assert.ok(script.includes('renderFishingView({state,el,text,money,displayRetailItemName,submitFishingAction})'));
   for(const key of ["釣り","販売1"])
     assert.deepEqual(townCellAction(describeTile(key)),{
       kind:"facility",panelId:"fishing-panel"
@@ -1010,15 +1092,15 @@ test("第53階段：原版釣場與餌料商店實際有入庫交易 UI 且拒�
   assert.match(html,/int\(rand\(3\)\)/);
   assert.match(script,/function renderFishing\(\)/);
   assert.match(script,/renderFishing\(\);/);
-  assert.match(script,/state\.fishing\?\?/);
-  assert.match(script,/submitFishingAction\("bait\/buy"/);
-  assert.match(script,/submitFishingAction\("cast"/);
-  assert.match(script,/submitFishingAction\("sell"/);
+  assert.match(view,/state\.fishing\?\?/);
+  assert.match(view,/submitFishingAction\("bait\/buy"/);
+  assert.match(view,/submitFishingAction\("cast"/);
+  assert.match(view,/submitFishingAction\("sell"/);
   assert.match(script,/await api\("fishing\/"\+actionName,data\)/);
   assert.match(script,/crypto\.randomUUID\(\)/);
-  assert.match(script,/button\.disabled|buy\.disabled=!canBuy/);
+  assert.match(view,/button\.disabled|buy\.disabled=!canBuy/);
   assert.match(script,/item\.origin==="fishing"/);
-  assert.doesNotMatch(script,/innerHTML\s*=\s*item\.name/);
+  assert.doesNotMatch(view,/innerHTML\s*=\s*item\.name/);
 });
 
 test("IT-02 本人優惠券與一般類別合法載具在背包可進入公路，其他物品不冒充載具",()=>{
@@ -1036,13 +1118,14 @@ test("IT-02 本人優惠券與一般類別合法載具在背包可進入公路�
 });
 
 test("第66階段：公路選單說明不再錯稱專門店備註禁止百貨購入",()=>{
+  const view=readFileSync(new URL("../public/modules/road-travel-view.js",import.meta.url),"utf8");
   assert.match(html,/18種原版百貨/);
   assert.match(html,/6種標有「專賣店限定商品」/);
   assert.match(html,/7種禮品類別車/);
   assert.match(html,/禮品屋轉換或跨玩家收到的物品仍需要額外來源鏈驗證/);
-  assert.ok(script.includes("百貨禮品"));
-  assert.ok(script.includes("vehicle.append(option)"));
-  assert.ok(script.includes("option.textContent=displayRetailItemName(item.name)"));
+  assert.ok(view.includes("百貨禮品"));
+  assert.ok(view.includes("vehicle.append(option)"));
+  assert.ok(view.includes("option.textContent=displayRetailItemName(item.name)"));
 });
 
 test("大阪挑戰：原版兩種地圖入口與遊樂中心共用伺服器戰鬥面板",()=>{
@@ -1173,23 +1256,52 @@ test("六號樂透三種通知及最近開獎紀錄顯示確認文案，保留�
   assert.ok(!script.includes("200注滿額"));
 });
 
+test("溫泉具有原版設施入口與獨立入浴畫面，使用伺服器入浴及出浴交易",()=>{
+  for(const id of ["onsen-active-screen","onsen-background","onsen-body-countdown","onsen-brain-countdown","onsen-leave","onsen-options"])
+    assert.match(html,new RegExp('id="'+id+'"'));
+  assert.match(script,/api\("onsen\/enter",\{bathKey,requestId:pendingOnsenEntry.requestId\}\)/);
+  assert.match(script,/api\("onsen\/leave",\{visitId\}\)/);
+  assert.match(script,/el\("game"\)\.hidden = !state.character \|\| lobby \|\| bathing/);
+});
+
+test("車站顯示模組保留票價、現金門檻、公路禁用與原 move 參數",()=>{
+  const nodes=[];
+  const target={replaceChildren(){nodes.length=0;},append(x){nodes.push(x);}};
+  const document={createElement(tag){return {tag,append(...children){this.children=children;},addEventListener(name,fn){this[name]=fn;}};}};
+  const calls=[],status=[];
+  const ctx={document};
+  runInNewContext(stationView.replace("export function","function")+"\nthis.renderTowns=renderTowns;",ctx);
+  const state={character:{townId:1,money:500},towns:[{id:1,name:"甲"},{id:2,name:"乙"},{id:3,name:"丙"},{id:4,name:"丁"}],trainDestinations:[{townId:2,fare:500},{townId:3,fare:501}]};
+  const render=()=>ctx.renderTowns({state,el:id=>{assert.equal(id,"towns");return target;},text:(id,value)=>status.push([id,value]),money:n=>n+" 元",action:(name,data)=>calls.push([name,data.townId])});
+  render();
+  assert.deepEqual(nodes.map(x=>x.disabled),[true,false,true,true]);
+  assert.equal(nodes[0].className,"town active");
+  assert.equal(nodes[1].children[1].textContent,"車票 500 元 · 搭乘電車");
+  assert.equal(nodes[2].children[1].textContent,"車票 501 元 · 現金不足");
+  assert.equal(nodes[3].children[1].textContent,"暫無票價資訊");
+  assert.equal(status[0][0],"station-status");
+  assert.match(status[0][1],/從甲出發/);
+  nodes[1].click();
+  assert.deepEqual(calls,[["move",2]]);
+  state.roadTravel={pending:true};
+  render();
+  assert.deepEqual(nodes.map(x=>x.disabled),[true,true,true,true]);
+});
+
 
 test("居民身體／頭腦能量條使用與固定摘要相同的比例，保留真實數值及邊界",()=>{
   for(const [id,label] of [["body-energy-bar","身體能量比例"],["brain-energy-bar","頭腦能量比例"]]){
     assert.ok(html.includes('id="'+id+'" max="100" value="0" aria-label="'+label+'"'));
   }
-  const start=script.indexOf("function renderCompactStatus(character){");
-  const end=script.indexOf('window.addEventListener("scroll",updateCompactVisibility',start);
-  assert.ok(start>=0&&end>start);
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
   const elements=new Map(),labels=new Map();
   const state={maxBodyEnergy:200,maxBrainEnergy:80};
-  const render=runInNewContext(script.slice(start,end)+"\nrenderCompactStatus;",{
-    state,el:id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id)},
-    text:(id,value)=>labels.set(id,value),money:String,updateCompactVisibility:()=>{}
-  });
+  const deps={state,el:id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id)},
+    text:(id,value)=>labels.set(id,value),money:String};
+  const render=runInNewContext(characterView.replaceAll("export function","function")+"\nrenderCharacterCompactStatus;",{});
   for(const [body,brain,maxBody,maxBrain,expectedBody,expectedBrain] of [[100,20,200,80,50,25],[0,80,200,80,0,100],[250,-5,200,80,100,0],[10,10,0,0,0,0]]){
     Object.assign(state,{maxBodyEnergy:maxBody,maxBrainEnergy:maxBrain});
-    render({name:"測試",bodyEnergy:body,brainEnergy:brain,money:0,bank:0});
+    render({name:"測試",bodyEnergy:body,brainEnergy:brain,money:0,bank:0},deps);
     assert.equal(elements.get("body-energy-bar").value,expectedBody);
     assert.equal(elements.get("compact-body-bar").value,expectedBody);
     assert.equal(elements.get("brain-energy-bar").value,expectedBrain);

@@ -5,7 +5,9 @@ import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables} from "../src/banking.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
-import {initRetailTables,buyRetailItem,listRetailPurchases} from "../src/retail.mjs";
+import {initRetailTables,buyRetailItem,listRetailPurchases,parseLegacyRetailCatalog,ensureRetailDay,listRetailStock,RETAIL_SHOPS} from "../src/retail.mjs";
+import {createRetailRoutes} from "../src/routes/retail.mjs";
+import {VENDING_SYMBOL} from "../src/vending.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,
   listVendingStock,vendingPeriodKey,VENDING_MAX_GOODS} from "../src/vending.mjs";
 
@@ -149,5 +151,50 @@ test("自販機付款方式不可憑空引用信用卡或動用他人的銀行�
     }),/信用卡/);
     assert.equal(db.prepare("SELECT bank FROM characters WHERE user_id=1").get().bank,before);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM bank_ledger").get().n,0);
+  }finally{db.close();}
+});
+
+test("百貨／自販機共用 HTTP adapter 保留兩套目錄、實際扣款庫存、預設值及本人權威",()=>{
+  const db=fixture();try{
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const retailCatalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+    ensureRetailDay(db,retailCatalog,"2026-11-20",randomIndex);
+    ensureVendingRotation(db,catalog,noon,"Asia/Taipei",randomIndex);
+    const dept=listRetailStock(db,retailCatalog,["depart1"]).find(x=>x.price<=10000&&x.stock>=1);
+    const drink=listVendingStock(db,catalog).find(x=>x.price<=10000&&x.stock>=2);
+    assert.ok(dept);assert.ok(drink);
+    const calls=[],res={},user={id:1};
+    let available=false;
+    const money=id=>db.prepare("SELECT money FROM characters WHERE user_id=?").get(id).money;
+    const {handleRetailBuy}=createRetailRoutes({db,retailCatalog,vendingCatalog:catalog,GAME_TIMEZONE:"Asia/Taipei",
+      publicTownMap:(d,townId,privileged)=>{
+        assert.equal(d,db);assert.equal(townId,0);assert.equal(privileged,false);
+        calls.push("map");return {configured:available,cells:[{key:RETAIL_SHOPS.depart1},{key:VENDING_SYMBOL}]};
+      },
+      gameNow:()=>{calls.push("clock");return noon;},
+      snapshot:u=>{assert.equal(u,user);calls.push("snapshot");return {money:money(u.id)};},
+      sendJson:(r,status,body)=>{assert.equal(r,res);calls.push("response");return {status,body};},HttpError
+    });
+    const act=data=>{calls.length=0;return handleRetailBuy(res,user,data);};
+    const order={shop:"depart1",sku:dept.sku,requestId:"adapter_dept_buy",userId:2};
+    assert.throws(()=>act(order),e=>e.status===400&&/沒有這間百貨店/.test(e.message));
+    assert.deepEqual(calls,["clock","map"]);assert.equal(money(1),100000);
+    available=true;
+    const bought=act(order);
+    assert.equal(bought.status,200);assert.equal(bought.body.retailResult.paid,dept.price);
+    assert.equal(bought.body.retailResult.quantity,1);assert.equal(bought.body.retailResult.payment,"cash");
+    assert.deepEqual(calls,["clock","map","snapshot","response"]);
+    assert.equal(bought.body.money,100000-dept.price);
+    assert.equal(listRetailStock(db,retailCatalog,["depart1"]).find(x=>x.sku===dept.sku).stock,dept.stock-1);
+    const vending={shop:"vending",sku:drink.sku,requestId:"adapter_vend_buy",quantity:2,payment:"cash"};
+    const v=act(vending);
+    assert.equal(v.body.retailResult.paid,drink.price*2);assert.equal(v.body.retailResult.shop,"vending");
+    assert.equal(v.body.money,100000-dept.price-drink.price*2);
+    assert.equal(listVendingStock(db,catalog).find(x=>x.sku===drink.sku).stock,drink.stock-2);
+    assert.equal(act(vending).body.retailResult.replayed,true);
+    assert.equal(money(1),v.body.money);assert.equal(money(2),100000);
+    assert.equal(listRetailPurchases(db,1).length,2);assert.equal(listRetailPurchases(db,2).length,0);
+    assert.throws(()=>act({...vending,quantity:6,requestId:"adapter_bad_quantity"}),e=>e.status===400);
+    assert.ok(!calls.includes("snapshot"));assert.equal(money(1),v.body.money);
   }finally{db.close();}
 });

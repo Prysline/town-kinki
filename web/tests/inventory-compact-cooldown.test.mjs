@@ -11,6 +11,7 @@ const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
 const html=readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const server=readFileSync(new URL("../src/server.mjs",import.meta.url),"utf8");
+const projection=readFileSync(new URL("../src/snapshot-inventory-projection.mjs",import.meta.url),"utf8");
 const use=readFileSync(new URL("../src/legacy-item-use.mjs",import.meta.url),"utf8");
 
 test("冷卻以伺服器 readyAt 與遊戲時間倒數，歸零不自行越過後端驗證",()=>{
@@ -69,7 +70,9 @@ test("物品沿用百貨的完整能力增減格式，不使用等 X 項摘要",
     "能力 +1：音樂、外貌｜能力 +5：健康");
   assert.match(app,/function itemInventoryEffects\(/);
   assert.match(app,/groupedStatLines\(info\.effects,labels,info\.randomizedEffects\)/);
-  assert.match(server,/listLegacyInventoryItems\(db,user\.id,50,retailItemDetails,now\)/);
+  assert.match(projection,/listLegacyInventoryItems\(db,user\.id,50,retailItemDetails,now\)/);
+  assert.match(server,/import \{projectSnapshotInventory\} from "\.\/snapshot-inventory-projection\.mjs"/);
+  assert.match(server,/\.\.\.projectSnapshotInventory\(\{db,getTreatmentQuote,hasActiveHealthInsurance,inventoryOverview,insuranceItem,listInsurancePurchases,listLegacyInventoryItems,retailItemDetails,inventorySlotUsage\},user,updated,now\)/);
 });
 test("物品為主；保險續購、使用紀錄與來源說明置於可展開區域",()=>{
   const a=html.indexOf('id="inventory-panel"');

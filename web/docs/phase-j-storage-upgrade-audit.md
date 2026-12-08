@@ -1,4 +1,6 @@
-# J｜Web SQLite 整合、歷史升級與存檔安全稽核（進行中）
+# J｜Web SQLite 整合、歷史升級與存檔安全稽核（J-1～J-5 正式完成；J-6 結案清冊）
+
+> 現行結案證據見本文末節；各候選／未完成文字保留當時歷史，不代表現行待辦。J-6 文件本身的四組 CI 與正式結案見 [#151](https://github.com/Prysline/town-kinki/pull/151)。
 
 ## 基準與範圍
 
@@ -91,9 +93,74 @@
 - #145 首輪 [PR](https://github.com/Prysline/town-kinki/actions/runs/45855464247) 969/969，兩項 J-4c 成功；[Push](https://github.com/Prysline/town-kinki/actions/runs/45855452497) 968/969，第840項既有第55階段多人骰子 HTTP 測試在啟動時 EADDRINUSE（127.0.0.1:36495），不是遊戲斷言失敗；server/app 語法步驟因 npm test 失敗未執行。保留紅燈，不以另一份成功替代。
 - 根因為 11 個 HTTP 測試啟動器先綁定空埠、關閉再啟動子程序，存在 TOCTOU。改由現有 PORT=0 讓 OS 在實際 server 綁定時原子分配，啟動日誌印出實際 server.address().port，測試等待自己的子程序日誌並保留 HTTP /api/state readiness。固定 PORT 的正式啟動方式不變，沒有新增測試 API 或改遊戲規則。原斷言、測試並行與超時保留；新增雙子程序同時啟動、不同 URL、真正建角與另一存檔隔離測試。待新 HEAD 雙 CI 完整日誌及合併後雙 CI。
 
-## 後續驗收切片（待逐項查證）
+
+## J-4 正式驗收
+
+- #145 已合併正式 HEAD `b084e46e3551f7da470d33438290f1e2153ca470`，tree `63bc512f3e8e2add84a29bbc326307dfbb4e20d1`；候選 `d1a2e8b568c05833f15016734048558c122808b9`、#145 合成 `c9b67bc9b18608ea153a02619e2faf49f7aa151d`、#1 合成 `57e0d540ca2ad4f9b2303f9271c3eac0763b1809` 同 tree。
+- 合併前 [Push](https://github.com/Prysline/town-kinki/actions/runs/45856408980) job 140035836178（6311 行）、[PR](https://github.com/Prysline/town-kinki/actions/runs/45856418555) job 140035868089（6327 行）；合併後 [Push](https://github.com/Prysline/town-kinki/actions/runs/45861165887) job 140052260113（6311 行）、[長期 PR #1](https://github.com/Prysline/town-kinki/actions/runs/45861175640) job 140052293423（6327 行），[正式交接](https://github.com/Prysline/town-kinki/pull/145#issuecomment-7198283180) 四份完整日誌 970/970、fail/cancelled/skipped/todo=0、server/app 語法成功。本窗重新取得合併後兩組完整日誌，核對 checkout 與全部 970 個 ok。保留首輪 Push EADDRINUSE 失敗紀錄，非隱藏或降斷言。master `f74e077780ed96f9b271f66e5afe63037c7c7403` 不變，#1 Draft，#146 另窗。
+- J-4a/b/c 指定範圍正式完成，不再重做。合成 fixture 不是完整真實舊資料庫、自然 RNG、真人或跨設備驗收。
+
+## J-5｜聯合歷史升級與故障復原（候選切片）
+
+- 既有 J-1–4 已分別驗證單機 WAL 防護、稅表遷移、兩模式戰鬥收據、跨 I 歷史事件／券／稅基；第67–71階段既有 CLI、百貨、房屋、郵件、禮品及未完成公路旅程還原證據保留，不重做。多人快照使用測試 SQLite backup() / COPYFILE_EXCL，不新增正式多人備份功能。
+- 基準 tree 遞迴檔案清冊及上述測試／工具盤點定位本切片：J-3b 有戰鬥獲券與負 K 點，J-4c 有事件、券與耐久，但未在同一歷史 fixture 串接街頭獲券→同碼歷史兌換→新兌換失敗／重試。新增測試沿用 J-4c 的 #137 post-I 歷史 schema 子集，補同版街頭表及正式核心；#137 與基準 street-fight blob `1c0a6e95208fcba0d4e1a2e65abb7b2dbd052c5d`、events `3c7e4ea023f6bb12d5085d8a16d6d08849988594`、banking `faa6920f3fe1539f095f73a4098d98b2b5f2664f`、coupon-redemption `7a7138e659827bfbda5a7d834286ecb989b115ed`、legacy-inventory `0a58961d6ff7018c51aecd4362955c6bdd155214`、engine `161d8930b78c954b511ff17f3f463d5b5fd82369` 一致。既有兩項 J-4c 測試原斷言保留。
+- 新增 J-5 test：三個合成帳號、真實核心受控 RNG 產生戰鬥勝利、券及負 K 點，與既存事件、銀行帳簿、稅基、庫存、同請求碼分模組收據一同 WAL 快照；新目錄拒絕覆寫、FK/integrity、來源主檔/WAL/快照 SHA-256。正式 HTTP 歷史重送、另一帳號隔離、未登入／冒用拒絕；注入券收據 INSERT 失敗，核對整個受測歷史資料集合原子回滾，重試只扣一次券、只發一次獎品，重啟後重送及歷史保存。
+- 無玩法、schema、正式 API 變更；只用合成 Web 資料與公開原版規則來源。本機 GitHub DNS 仍失敗，未跑完整 repo，不冒稱本機測試。待同 HEAD Push/PR 完整 CI、diff/合成 tree 與合併後雙 CI。J-5 未結案；聯合證據覆蓋及 J-6 完成清冊另待正式確認。
+
+## J-5 多人切片正式驗收
+
+- #147 已合併正式 HEAD `5fd210b990ac73815b192c420bf31b78fe2716e0`，tree `08097fadaba20a16c5dad6a1bda03f41169b85ce`；候選 `3ef210265494823438e1d1fd90bc2a277c00af8f`、合成 `1140187bd8a432267fe2c586b1312128c41e7133`、#1 合成 `98f7bfd39232b725ff9b97600d5b05d99007a8c2` 同 tree。合併前 [Push](https://github.com/Prysline/town-kinki/actions/runs/45864096827)／[PR](https://github.com/Prysline/town-kinki/actions/runs/45864106443)，合併後 [Push](https://github.com/Prysline/town-kinki/actions/runs/45875844558)／[#1](https://github.com/Prysline/town-kinki/actions/runs/45875855012)，四份完整日誌 971/971、fail/cancelled/skipped/todo=0、server/app 語法成功；多人聯合切片正式完成。
+- 既有 J-3a、J-4b 分別證明單機戰鬥、事件歷史還原，H 有同角色跨系統 Chrome 受控整合，但不是同一歷史單機 DB；因此補下列單機聯合切片，不重做其他歷史測試。
+
+## J-5 單機聯合切片（候選）
+
+- #137 `008c4556519a97f1d4d20721dc1d3213e55b82b8` 與正式基準的 B 聯賽、核心、裝備、事件、道具、銀行、券、單機時鐘及相關公開原版資料共20個直接相關 blob 相同；沿用 J-4c 歷史核心 DDL 及同版初始化器，合成一名角色、虛擬中午時鐘。不是完整舊資料庫。
+- 真實 #30 事件獲5券、B 聯賽勝利取得 MB 藥草及資產、同碼兌換一券且行號不衝突、#4 疾病，實際單機備份/驗證/非覆寫還原至新目錄、來源主檔/WAL/快照雜湊及 FK/integrity。正式 HTTP 同碼分模組收據、單機街頭拒絕；使用收據 INSERT 故障整筆回滾、重試健康與原始能力增量、空白耐久單位不扣回數、其他歷史與稅基保持、重啟防重。受控 RNG、合成 fixture，不是真人或自然低機率驗收。
+- 僅測試與稽核文件，既有多人斷言保留，不修改正式玩法、schema、API、CI 或原版私人檔。待本切片同 HEAD Push/PR、完整 diff、合成 tree、合併後正式 Push/#1 完整 CI，才正式結案 J-5；J-6 未開始。
+
+## J-5 正式完整驗收（2026-11-27）
+
+- [#150](https://github.com/Prysline/town-kinki/pull/150) 已合併正式 `5f1179ad192ddf685da08c72dd7a0d21a9922db5`，tree `25c1b7bfa89c64b9ded5b7c87947e20099e6aeb7`。候選 `cb110efd0e73371e44cb819422df875f16f8131a`、合成 `e8cc5f3ace876f3e38d5269629fbdc47a65e92ff`、正式與 #1 合成 `ae4272a775899c7cec4c1a80af6d5388b2e6a23e` 同 tree。正式 parents #147 正式 HEAD／#150 候選；#1 parents 唯讀 master／正式 HEAD。
+- [#147 與 #150 結案原始紀錄](https://github.com/Prysline/town-kinki/pull/150#issuecomment-7203060793)：兩切片四組完整日誌各自 971/971 及 972/972。以下列實際 run/job、日誌行數及 checkout；本輪重新取得 #150 合併後兩份完整日誌確認 972 個唯一 TAP ok，含 #910/#911，fail/cancelled/skipped/todo=0，server/app 語法成功。此前完整候選與 #147 日誌沿用結案紀錄，不冒稱在本輪重新執行。
+
+| 切片／組別 | Run | Job | 日誌行數／通過 | checkout |
+|---|---|---|---|---|
+| #147 Push | [45864096827](https://github.com/Prysline/town-kinki/actions/runs/45864096827) | 140062328590 | 6317／971 | 3ef210265494823438e1d1fd90bc2a277c00af8f |
+| #147 PR | [45864106443](https://github.com/Prysline/town-kinki/actions/runs/45864106443) | 140062359887 | 6333／971 | 1140187bd8a432267fe2c586b1312128c41e7133 |
+| #147 正式 Push | [45875844558](https://github.com/Prysline/town-kinki/actions/runs/45875844558) | 140102576393 | 6317／971 | 5fd210b990ac73815b192c420bf31b78fe2716e0 |
+| #147 #1 | [45875855012](https://github.com/Prysline/town-kinki/actions/runs/45875855012) | 140102612325 | 6333／971 | 98f7bfd39232b725ff9b97600d5b05d99007a8c2 |
+| #150 Push | [45892595899](https://github.com/Prysline/town-kinki/actions/runs/45892595899) | 140158644453 | 6323／972 | cb110efd0e73371e44cb819422df875f16f8131a |
+| #150 PR | [45892609910](https://github.com/Prysline/town-kinki/actions/runs/45892609910) | 140158690905 | 6339／972 | e8cc5f3ace876f3e38d5269629fbdc47a65e92ff |
+| #150 正式 Push | [45892933426](https://github.com/Prysline/town-kinki/actions/runs/45892933426) | 140159766715 | 6323／972 | 5f1179ad192ddf685da08c72dd7a0d21a9922db5 |
+| #150 #1 | [45892939716](https://github.com/Prysline/town-kinki/actions/runs/45892939716) | 140159787553 | 6339／972 | ae4272a775899c7cec4c1a80af6d5388b2e6a23e |
+
+- #147 真實街頭核心取得 5 券後餘額 4→9→4，五券獎品、另一帳號4券拒絕；#150 真實 #30／B 藥草／同碼券兌換／#4 疾病與藥草使用，完整選定表及角色故障回滾、重試及重啟。單機 CLI 實測，歷史多人使用測試快照。兩項均驗來源主檔/WAL/快照、外鍵／完整性、非覆寫及 HTTP 收據；J-5 沒有指定範圍未完成項。
+
+## J-6｜最終稽核與完成清冊（#151）
+
+依 [現行 A～J 清冊](PROJECT-STATUS-AND-PLAN.md) 統一實作、自動驗證、真人驗收、原版差異與待辦。重新查得下表 PR 皆 merged，與原正式紀錄一致。較早各切片的四組完整 CI 取自上方正式驗收紀錄（非本輪重新下載全部歷史日誌）；#145 首輪 EADDRINUSE、其他歷史失敗保留，不以後來綠燈抹去。
+
+| 切片 | 正式 PR／完成內容 | 合併前 Push／PR | 合併後 Push／#1 | 各組通過 |
+|---|---|---|---|---|
+| J-1 | [#139](https://github.com/Prysline/town-kinki/pull/139) WAL 單檔遺失防護、symlink | 45815722218／45815734733 | 45816981606／45816991773 | 957/957 |
+| J-2 | [#140](https://github.com/Prysline/town-kinki/pull/140) #103 真實舊稅表、負K、DDL/利息原子性 | 45824388143／45824398323 | 45825464170／45825475912 | 963/963 |
+| J-3a | [#141](https://github.com/Prysline/town-kinki/pull/141) #121 單機 B/大阪/C、NPC 來源及收據 | 45826004413／45826016226 | 45830714882／45830725846 | 964/964 |
+| J-3b | [#142](https://github.com/Prysline/town-kinki/pull/142) 多人四戰鬥、街頭負K及隔離 | 45832487149／45832499741 | 45833156131／45833166687 | 965/965 |
+| J-4a | [#143](https://github.com/Prysline/town-kinki/pull/143) 早期事件欄位 | 45840184845／45840215989 | 45843890966／45843904080 | 966/966 |
+| J-4b | [#144](https://github.com/Prysline/town-kinki/pull/144) #128 單機券／蟑螂／耐久 | 45851612499／45851622316 | 45852059416／45852075850 | 967/967 |
+| J-4c | [#145](https://github.com/Prysline/town-kinki/pull/145) I 前後多人事件金流、PORT=0 | 45856408980／45856418555 | 45861165887／45861175640 | 970/970 |
+| J-5 多人 | [#147](https://github.com/Prysline/town-kinki/pull/147) 聯合戰鬥獲券與兌換故障 | 45864096827／45864106443 | 45875844558／45875855012 | 971/971 |
+| J-5 單機 | [#150](https://github.com/Prysline/town-kinki/pull/150) 事件／戰鬥藥草／CLI 還原及使用故障 | 45892595899／45892609910 | 45892933426／45892939716 | 972/972 |
+
+**指定 Web SQLite 升級矩陣完成**：承接第67～71階段 #94/#96/#113/#114 與 #104/#105，不重做。J-1 真產品缺陷為直接還原主檔時遺失尚未 checkpoint 的已提交 WAL 交易（含符號連結繞過）；J-4c 另修測試埠競態，不混為遊戲規則問題。其他 J 切片為測試及稽核補強；正式 J-5 無新確認產品缺陷。
+
+**證據界線**：合成資料是實際歷史公開 Web DDL／相同核心 blob 的代表性子集，不是完整舊資料庫、原版 CGI 私人存檔或完整所有版本矩陣。真 SQLite、真 Node HTTP、真 CLI 函式與注入故障是受控證據；非真實網路事故、自然低機率、真人長期操作、完整全部原版子分支或跨設備部署。多人 backup()/COPYFILE_EXCL 是測試方法，不是產品多人備份功能。不同 OS、Windows symlink/權限、設備還原、備份輪替、部署及安全審查由獨立驗收負責。不得因未驗收將已完成指定移植改列未實作；不得因綠燈宣稱全部原版等價。
+
+**J-6 文件驗收契約**：只改兩份 Markdown（本檔與 PROJECT-STATUS-AND-PLAN.md）；重新核對正式基準、291 個 web blob、既有 PR 及兩份最終正式 CI 完整日誌；保留 72 功能 ID 與 3 永久排除 ID、既有政策與歷史證據，更新現行受影響的矩陣欄和優先序。本文件由 [#151](https://github.com/Prysline/town-kinki/pull/151) 提交，須驗證自身 Push/PR 完整 CI、diff/合成 tree、正式合併及合併後 Push/#1 完整 CI。最終結案以該 PR 的正式留言和實際 CI 為準，不預填未存在的自我引用 SHA／CI。master、#1、#146/#148/#149 未修改或合併。無玩法、schema、API、測試、CI 或原版變更；不新增未核准功能，不進入其他工作線。
+
+## 原定驗收切片對照（指定 J-1～J-5 已完成）
 
 1. 【J-2 已完成】#103 真實舊稅表、負 K 點、索引及歷史資料的實體 WAL 升級與失敗回滾；保留 #104/#105 已驗證情境。
 2. 【J-3a／J-3b 已完成】以歷史公開 Web 戰鬥模組／正式 #121 代表性 schema 核對收據、NPC 來源、重送及帳號隔離，連同舊稅表交叉驗證。
-3. 【J-4 進行中】以歷史 Web 事件與券 schema 及 I 前後的正式版本測試歷史、道具耐久、領獎／兌換收據、銀行帳簿與稅基不丟失；保留核准兩笛規則。
-4. 聯合回歸與故障復原（新目錄、來源及快照保留、integrity_check、foreign_key_check、HTTP 續玩與重啟、帳號隔離）；整理同 HEAD 四組 CI 及完成界線。真人、跨設備、正式部署演練另列，不能由 CI 取代。
+3. 【J-4 已完成】以歷史 Web 事件與券 schema 及 I 前後的正式版本測試歷史、道具耐久、領獎／兌換收據、銀行帳簿與稅基不丟失；保留核准兩笛規則。
+4. 【J-5 已完成／J-6 結案清冊見 #151】聯合回歸與故障復原（新目錄、來源及快照保留、integrity_check、foreign_key_check、HTTP 續玩與重啟、帳號隔離）；四組 CI 及完成界線已整理；本文件 PR 的正式四組 CI 與結案以 #151 留言為準。真人、跨設備、正式部署演練另列，不能由 CI 取代。

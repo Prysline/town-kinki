@@ -1,4 +1,5 @@
 import test from "node:test";
+import {createTrainingRoutes} from "../src/routes/training.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -60,7 +61,8 @@ test("同一天只能上一堂課，隔日可恢復上課", () => {
 
 test("健身房冷卻使用已完成的訓練間隔，不能換課程繞過", () => {
   const now = Date.UTC(2026, 10, 18, 5);
-  const player = createCharacterData("居民", "other", now);
+  // 保留游泳需24點的原版門檻；此冷卻測試需有足夠恢復上限。
+  const player = createCharacterData("居民", "other", now,{...Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20])),tairyoku:36});
   const walk = gyms.find(g => g.originalName === "ウォーキング");
   const swim = gyms.find(g => g.originalName === "スイミング");
   const trained=performTraining(player, walk, now, "2026-11-18");
@@ -247,4 +249,52 @@ test("核准 Web 補完：全部學校與健身房課程信用付款只替換扣
     assert.match(trainingAvailability({...funded,bank:lesson.price-1},lesson,now,day,"credit"),/普通銀行存款不足/);
     assert.match(trainingAvailability(credit.character,lesson,now+1,day,"credit"),/今日已經|等待/);
   }
+});
+
+test("訓練 HTTP adapter 保留課程識別、本人交易、信用卡拒絕及回應順序",()=>{
+  const now=Date.UTC(2026,10,18,5);
+  const user={id:7};
+  let player=createCharacterData("訓練介面","other",now);
+  const calls=[];
+  class HttpError extends Error {
+    constructor(status,message){super(message);this.status=status;}
+  }
+  const routes=createTrainingRoutes({
+    db:null,trainingByKey:new Map([...schools,...gyms,...classrooms].map(x=>[x.key,x])),
+    GAME_TIMEZONE:"Asia/Taipei",gameNow:()=>now,
+    // Controlled transaction fixture: real training rule; full server tests cover SQLite,
+    // card ownership, ledger, interest, tax callback and rollback on the live HTTP path.
+    mutateCharacter(id,callback,afterSave){
+      assert.equal(id,user.id);
+      assert.equal(typeof afterSave,"function");
+      calls.push("mutate");
+      const result=callback(player);
+      player=result.character;
+      return result;
+    },
+    snapshot(actor){assert.equal(actor,user);calls.push("snapshot");return {character:player};},
+    sendJson(res,status,value){assert.equal(res,user);calls.push("response");return {status,value};},
+    HttpError
+  });
+  const reject=(data,status,message)=>{
+    assert.throws(()=>routes.handleTrain(user,user,data),error=>
+      error instanceof HttpError&&error.status===status&&message.test(error.message));
+  };
+  reject({key:"missing"},404,/找不到訓練課程/);
+  reject({key:schools[0].key,payment:"invalid"},400,/不支援指定付款方式/);
+  reject({key:classrooms[0].key,payment:"credit"},400,/有效的本人信用卡/);
+  assert.deepEqual(calls,[]);
+  const before=player;
+  const expected=performTraining(before,schools[0],now,calendarDay(now,"Asia/Taipei"));
+  const reply=routes.handleTrain(user,user,{key:schools[0].key});
+  assert.equal(reply.status,200);
+  assert.deepEqual(reply.value.character,expected.character);
+  assert.deepEqual(reply.value.trainingResult,{name:expected.lesson,gained:expected.gained,
+    paid:expected.paid,weightLoss:expected.weightLoss,payment:expected.payment});
+  assert.deepEqual(calls,["mutate","snapshot","response"]);
+  assert.equal(before.money,100000);
+  const after=player;
+  reject({key:schools[1].key},400,/今日已經/);
+  assert.equal(player,after);
+  assert.deepEqual(calls,["mutate","snapshot","response","mutate"]);
 });

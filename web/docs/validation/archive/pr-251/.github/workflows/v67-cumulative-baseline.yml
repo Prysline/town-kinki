@@ -1,0 +1,27 @@
+name: V67 cumulative formal baseline (validation only)
+on:
+  push:
+    branches: ['validation/v67-cumulative-baseline-20261203']
+permissions:
+  contents: read
+jobs:
+  exact-formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v67-formal" d735158ed7f9a378b8d406c5f084428dbd753323
+          test "$(git -C "$RUNNER_TEMP/v67-formal" rev-parse HEAD^{tree})" = "fd3f4258cfc8fe0cd4284a2c2c0c29f5d70bf9e4"
+          git -C "$RUNNER_TEMP/v67-formal" rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v67-formal/web"
+          npm test | tee "$RUNNER_TEMP/v67-tap.txt"
+          node "$GITHUB_WORKSPACE/web/scripts/v67-cumulative-baseline.mjs" "$RUNNER_TEMP/v67-formal" "$RUNNER_TEMP/v67-tap.txt"

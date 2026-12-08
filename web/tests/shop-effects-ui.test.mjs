@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { groupedStatLines } from "../public/shop-effects.js";
 import { readFileSync } from "node:fs";
 const app=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
+const retailView=readFileSync(new URL("../public/modules/retail-view.js",import.meta.url),"utf8");
+const vendingView=readFileSync(new URL("../public/modules/vending-view.js",import.meta.url),"utf8");
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
 const server=readFileSync(new URL("../src/server.mjs",import.meta.url),"utf8");
+const snapshotMarkets=readFileSync(new URL("../src/snapshot-market-rotation.mjs",import.meta.url),"utf8");
 
 const labels={
   kokugo:"國語",suugaku:"數學",rika:"理科",syakai:"社會",
@@ -39,14 +42,16 @@ test("原版ランダム品為每個欄位獨立隨機，不能當固定增益",
 });
 test("百貨與自販機都使用單張列表與共享結帳，販賣機後端提供原版完整明細",()=>{
   assert.match(app,/function renderShopTable\(/);
-  assert.match(app,/renderShopTable\(el\("retail-items"\),goods/);
-  assert.match(app,/renderShopTable\(el\("vending-items"\),goods/);
+  assert.match(retailView,/renderShopTable\(el\("retail-items"\),goods/);
+  assert.match(vendingView,/renderShopTable\(el\("vending-items"\),goods/);
   assert.match(app,/shopCartSelections\.set/);
   assert.match(app,/effects=retailEffectDetails\(item\)/);
   assert.match(app,/row\.append\(nameCell,price,effectCell,remaining,detailCell\)/);
   assert.match(app,/checkout\.append\(controls,quote,button\)/);
-  assert.match(server,/vendingGoods=listVendingStock\(db,vendingCatalog\)\.map\(good=>\(\{/);
-  assert.match(server,/details:retailItemDetails\(bySku\.get\(good\.sku\)\)/);
+  assert.match(server,/import \{settleSnapshotMarkets\} from "\.\/snapshot-market-rotation\.mjs";/);
+  assert.match(server,/\}=settleSnapshotMarkets\(\{db,meals,[^\n]*listVendingStock,retailItemDetails,[^\n]*\},updated,today,now\);/);
+  assert.match(snapshotMarkets,/vendingGoods=listVendingStock\(db,vendingCatalog\)\.map\(good=>\(\{/);
+  assert.match(snapshotMarkets,/details:retailItemDetails\(bySku\.get\(good\.sku\)\)/);
   assert.match(css,/@media\(max-width:650px\)/);
   assert.match(css,/\.shop-catalog thead\{display:none\}/);
 });

@@ -339,6 +339,121 @@ test("薪資去向：偏好存檔、實際銀行入帳與帳簿、重送冷卻�
   }finally{await srv.stop();}
 });
 
+
+test("M2 工作 HTTP：同交易升級獎金與薪資、第二帳簿寫入故障全回滾、重送冷卻與重啟",async()=>{
+  let srv=await start("solo");
+  const dir=srv.directory;
+  anchorSoloTestAtNoon(srv);
+  const read=()=>{
+    const db=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{return {
+      character:db.prepare("SELECT * FROM characters").get(),
+      ledger:db.prepare("SELECT * FROM bank_ledger ORDER BY id").all(),
+      account:db.prepare("SELECT * FROM bank_accounts").get(),
+      tax:db.prepare("SELECT * FROM bank_tax_state").get()
+    };}finally{db.close();}
+  };
+  try{
+    const created=await api(srv.url,"character",{name:"工作交易模組",gender:"other",stats:defaultStats()});
+    assert.equal(created.status,200);
+    assert.equal((await api(srv.url,"job",{key:"unknown-job"})).status,404);
+    assert.equal((await api(srv.url,"job/payment",{payment:"credit"})).status,400);
+    assert.equal((await api(srv.url,"job/payment",{payment:"bank"})).status,200);
+    const seed=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{
+      // 受控第五次出勤、99XP：使用現有便利商店原版規則，確定同次達發薪及升級。
+      const stats=Object.fromEntries(Object.keys(defaultStats()).map(k=>[k,200]));
+      seed.prepare("UPDATE characters SET job_id='legacy-3',job_work_count=4,work_progress=4,job_experience=99,stats_json=?,body_energy=120,brain_energy=120,last_work_at=0,health_index=50").run(JSON.stringify(stats));
+    }finally{seed.close();}
+    assert.equal((await api(srv.url,"state")).status,200);
+    const before=read();
+    const trigger=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{trigger.exec("CREATE TRIGGER m2_work_fail_salary BEFORE INSERT ON bank_ledger WHEN NEW.action='工作薪資' BEGIN SELECT RAISE(ABORT,'m2 salary ledger fault'); END;");}
+    finally{trigger.close();}
+    const failed=await api(srv.url,"work",{});
+    assert.equal(failed.status,400);assert.match(failed.result.error,/m2 salary ledger fault/);
+    assert.deepEqual(read(),before,"升級獎金先寫入亦必須和薪資、角色、冷卻一起回滾");
+    const cleanup=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{cleanup.exec("DROP TRIGGER m2_work_fail_salary");}finally{cleanup.close();}
+    const ok=await api(srv.url,"work",{});
+    assert.equal(ok.status,200);
+    const result=ok.result.result;
+    assert.equal(result.payment,"bank");assert.equal(result.leveledUp,true);assert.equal(result.jobLevel,1);
+    assert.ok(result.bonus>0);assert.ok(result.paid>0);assert.equal(result.pending,0);
+    const after=read();
+    const entries=after.ledger.slice(before.ledger.length);
+    assert.deepEqual(entries.map(x=>x.action),["升級獎金","工作薪資"]);
+    assert.deepEqual(entries.map(x=>x.credit),[result.bonus,result.paid]);
+    assert.deepEqual(entries.map(x=>x.balance),[before.character.bank+result.bonus,before.character.bank+result.bonus+result.paid]);
+    assert.equal(after.character.bank,entries[1].balance);assert.equal(after.character.money,before.character.money);
+    assert.equal(after.character.work_count,before.character.work_count+1);
+    assert.equal(after.character.job_work_count,5);
+    assert.equal(after.character.job_experience,99+result.experienceGain);
+    assert.equal((await api(srv.url,"work",{})).status,400);
+    assert.deepEqual(read(),after);
+    await srv.stop({preserveData:true});srv=await start("solo",undefined,dir);
+    const restored=await api(srv.url,"state");
+    assert.equal(restored.status,200);assert.equal(restored.result.character.bank,after.character.bank);
+    assert.equal(restored.result.character.jobWorkCount,5);assert.equal(restored.result.character.salaryPayment,"bank");
+    assert.deepEqual(read().ledger,after.ledger);
+  }finally{await srv.stop();}
+});
+
+
+test("M2 工作 HTTP：週一首請求冷卻拒絕仍保留既有獨立結息與前次稅基",async()=>{
+  const srv=await start("solo",undefined,null,{GAME_TIMEZONE:"UTC"});
+  const dir=srv.directory;
+  // 隔離持久化虛擬時鐘：取下一個未到的星期日23:58，避免依賴 CI 真實星期。
+  const sunday=new Date(Date.now());
+  sunday.setUTCHours(23,58,0,0);
+  sunday.setUTCDate(sunday.getUTCDate()+(7-sunday.getUTCDay())%7);
+  if(sunday.getTime()<=Date.now())sunday.setUTCDate(sunday.getUTCDate()+7);
+  const prior=sunday.getTime(),monday=prior+125000;
+  const sundayDay=sunday.toISOString().slice(0,10),mondayDay=new Date(monday).toISOString().slice(0,10);
+  const dbAction=fn=>{const db=new DatabaseSync(join(dir,"solo.sqlite"));try{return fn(db);}finally{db.close();}};
+  const clock=ms=>dbAction(db=>db.prepare("UPDATE solo_clock SET offset_ms=? WHERE id=1").run(ms-Date.now()));
+  const read=()=>dbAction(db=>({
+    character:db.prepare("SELECT * FROM characters").get(),
+    account:db.prepare("SELECT * FROM bank_accounts").get(),
+    tax:db.prepare("SELECT * FROM bank_tax_state").get(),
+    assessments:db.prepare("SELECT * FROM bank_tax_assessments ORDER BY tax_day").all(),
+    ledger:db.prepare("SELECT * FROM bank_ledger ORDER BY id").all()
+  }));
+  try{
+    clock(prior);
+    const created=await api(srv.url,"character",{name:"跨日工作交易",gender:"other",stats:defaultStats()});
+    assert.equal(created.status,200);
+    dbAction(db=>db.prepare("UPDATE characters SET money=2000000,bank=1000000,kpoint=0,salary_payment='bank',last_work_at=?").run(prior));
+    assert.equal((await api(srv.url,"state")).status,200);
+    const before=read();
+    assert.equal(before.tax.snapshot_day,sundayDay);
+    assert.equal(before.tax.assessment_base,3000000);
+    assert.equal(before.account.last_interest_day,sundayDay);
+    assert.equal(before.assessments.length,0);
+    clock(monday);
+    // 不先 GET state；原 work handler 會先獨立結息，再由角色交易拒絕冷卻。
+    const rejected=await api(srv.url,"work",{});
+    assert.equal(rejected.status,400);
+    assert.match(rejected.result.error,/還需要等待/);
+    const after=read();
+    assert.deepEqual({...after.character},{...before.character,bank:975000});
+    assert.equal(after.account.last_interest_day,mondayDay);
+    assert.equal(after.assessments.length,1);
+    assert.equal(after.assessments[0].tax_day,mondayDay);
+    assert.equal(after.assessments[0].assessment_base,3000000);
+    assert.equal(after.assessments[0].paid,30000);
+    assert.equal(after.tax.snapshot_day,mondayDay);
+    assert.equal(after.tax.assessment_base,2975000);
+    const entries=after.ledger.slice(before.ledger.length);
+    assert.deepEqual(entries.map(x=>[x.action,x.debit,x.credit,x.balance]),[
+      ["普通存款利息",0,5000,1005000],["每週納稅",30000,0,975000]
+    ]);
+    assert.equal((await api(srv.url,"work",{})).status,400);
+    assert.deepEqual(read(),after,"重送冷卻拒絕不能重複計息、納稅或出勤");
+    console.log("M2_WORK_MONDAY "+JSON.stringify({tax:30000,bank:975000,workRejected:true,settlementCommitted:true}));
+  }finally{await srv.stop();}
+});
+
 test("便利商店五次結薪：前四次兩種帳戶皆不增加，第五次銀行正確入帳，再五次現金正確入帳",async()=>{
   const srv=await start("solo");
   anchorSoloTestAtNoon(srv);
@@ -4267,15 +4382,15 @@ test("第50階段單機首次遊玩：空白街區一鍵配置後可工作、百
     const first=await api(srv.url,"solo/map/starter",{townId:3});
     assert.equal(first.status,200);
     assert.deepEqual(first.result.mapStarterResult,{
-      townId:0,placed:21,source:"web-solo-starter"
+      townId:0,placed:22,source:"web-solo-starter"
     },"初始化只能配置伺服器上的目前城鎮，不接受客戶端冒填城鎮");
     assert.equal(first.result.map.source,"web-solo-starter");
     assert.equal(first.result.map.configured,true);
     assert.equal(first.result.map.cells.length,192);
-    assert.equal(first.result.map.cells.filter(x=>x.raw).length,21);
+    assert.equal(first.result.map.cells.filter(x=>x.raw).length,22);
     const expected=[
       [0,0,"駅"],[0,1,"職安"],[0,2,"銀行"],[0,3,"病院"],
-      [1,0,"食堂"],[1,1,"食堂２"],[1,2,"デパ"],[1,3,"デパ2"],
+      [1,0,"食堂"],[1,1,"食堂２"],[1,2,"デパ"],[1,3,"デパ2"],[1,4,"温泉"],
       [2,0,"自販機"],[2,1,"装備屋"],[2,2,"教室"],[2,3,"建築"],
       [3,0,"空地"],[3,1,"空地2"],[3,2,"リサイ"],[3,3,"空地3"],[3,4,"クーポン"],[3,5,"販売1"],[3,6,"釣り"]
     ];
@@ -4601,7 +4716,7 @@ test("第53階段單機 HTTP：買真正原版魚餌→釣魚耗餌及100秒冷�
     assert.deepEqual(created.result.fishing.baitGoods,[]);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.map.cells[3*16+5].key,"販売1");
     assert.equal(starter.result.map.cells[3*16+6].key,"釣り");
     assert.equal(starter.result.fishing.fishingAvailable,true);
@@ -4711,7 +4826,7 @@ test("第54階段單機 HTTP：原版合成屋→真正扣材料→成品33欄�
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.map.cells[3*16+7].key,"合成");
     assert.equal(starter.result.crafting.available,true);
     assert.equal(starter.result.crafting.recipes.length,12);
@@ -4817,7 +4932,7 @@ test("第55階段單機 HTTP：骰子遊戲建築→原版奇偶下注→5分鐘
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.map.cells[3*16+8].key,"ゲーセン");
     assert.equal(starter.result.arcadeDice.available,true);
     assert.equal(starter.result.arcadeDice.cooldownMs,300000);
@@ -5097,7 +5212,7 @@ test("第57階段單機HTTP：三種donus獨立牌桌、原版空桌、現金結
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.arcadeDonuts.available,true);
     assert.equal(starter.result.map.cells[3*16+8].key,"ゲーセン");
     for(const m of starter.result.arcadeDonuts.modes){
@@ -5295,7 +5410,7 @@ test("第58階段單機HTTP：原版六位數即時樂透選號、下注結算�
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.instantLoto.available,true);
     assert.equal(starter.result.map.cells[3*16+8].key,"ゲーセン");
     const balance=starter.result.character.money;
@@ -5461,7 +5576,7 @@ test("第59階段單機HTTP：六號樂透在06:00由玩家明確觸發，銀行
     assert.equal((await api(srv.url,"arcade/loto6/check",{})).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.loto6.available,true);
     const initial=(await api(srv.url,"state")).result;
     assert.equal(initial.loto6.hour,5);
@@ -5640,7 +5755,7 @@ test("第60階段單機HTTP：多卡五課程共用倍率、下注結算、五�
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.multiCard.available,true);
     assert.equal(starter.result.map.cells[3*16+8].key,"ゲーセン");
     const db=new DatabaseSync(join(dir,"solo.sqlite"));
@@ -5800,7 +5915,7 @@ test("第61階段單機HTTP：四寶箱真實扣款、抽到物品或即時效�
     })).status,400);
     const starter=await api(srv.url,"solo/map/starter",{});
     assert.equal(starter.status,200);
-    assert.equal(starter.result.mapStarterResult.placed,21);
+    assert.equal(starter.result.mapStarterResult.placed,22);
     assert.equal(starter.result.treasure.available,true);
     const base=starter.result.character.money;
     assert.equal((await api(srv.url,"arcade/treasure/open",{
@@ -7705,6 +7820,7 @@ test("I HTTP：丟棄蟑螂領獎回應、真實 Node 重啟、跨日舊ID與空
 test("三棟訓練信用付款 HTTP：本人卡、餘額、獨立冷卻、帳簿與交易失敗回滾",async()=>{
   const srv=await start("solo");
   try{
+    anchorSoloTestAtNoon(srv);
     const created=await api(srv.url,"character",{name:"共用付款驗收",gender:"other",stats:defaultStats()});
     assert.equal(created.status,200);
     const purchased=Math.floor(created.result.gameTimeMs/1000)-60;
@@ -7736,6 +7852,7 @@ test("三棟訓練信用付款 HTTP：本人卡、餘額、獨立冷卻、帳簿
     }finally{fault.exec("DROP TRIGGER training_credit_fault");fault.close();}
     assert.deepEqual(comparable(await get()),comparable(start));
     for(const [key,label] of [["school-2","學校"],["gym-3","健身房"],["classroom-2","教室"]]){
+      if(key==="classroom-2")assert.equal((await api(srv.url,"solo/time/advance",{preset:"5m"})).status,200);
       const before=await get();
       const price=before.trainingLessons.find(x=>x.key===key).price;
       const paid=await api(srv.url,"train",{key,payment:"credit",sourceLine:1});
@@ -7884,5 +8001,137 @@ test("I 階段真實 SQLite/HTTP：三種居民事件、河中書籍、兩笛手
       }else if(i===3)assert.deepEqual(after.legacyInventory.find(x=>x.origin==="event40"),book);
     }
     const final=new DatabaseSync(join(directory,"multi.sqlite"));try{assert.deepEqual(final.prepare("PRAGMA foreign_key_check").all(),[]);}finally{final.close();}
+  }finally{await srv.stop();}
+});
+
+test("WK-01：舊 Web 工作公式能量值在居民查詢即持久化夾限，不改現金、存款、能力與恢復時計",async()=>{
+  const srv=await start("solo");
+  try{
+    anchorSoloTestAtNoon(srv);
+    const created=await api(srv.url,"character",{name:"WK01能量居民",gender:"other",stats:defaultStats()});
+    assert.equal(created.status,200);
+    assert.equal(created.result.maxBodyEnergy,21);
+    assert.equal(created.result.maxBrainEnergy,23);
+    const db=new DatabaseSync(join(srv.directory,"solo.sqlite"));
+    try{
+      // 真實既有 Web schema，以舊公式的滿能量及未來 60 秒時計隔離自然回復。
+      // 這是受控舊存檔 fixture，不是正式玩家紀錄。
+      const recoveredAt=created.result.gameTimeMs+60000;
+      db.prepare("UPDATE characters SET body_energy=25,brain_energy=35,recovered_at=?").run(recoveredAt);
+      const prior=db.prepare("SELECT money,bank,stats_json,recovered_at FROM characters").get();
+      const result=await api(srv.url,"state");
+      assert.equal(result.status,200);
+      assert.equal(result.result.character.bodyEnergy,21);
+      assert.equal(result.result.character.brainEnergy,23);
+      const stored=db.prepare("SELECT money,bank,stats_json,recovered_at,body_energy,brain_energy FROM characters").get();
+      assert.deepEqual({...stored},{...prior,body_energy:21,brain_energy:23});
+      const again=await api(srv.url,"state");
+      assert.equal(again.result.character.bodyEnergy,21);
+      assert.equal(again.result.character.brainEnergy,23);
+    }finally{db.close();}
+  }finally{await srv.stop();}
+});
+
+test("AP-05 單機 HTTP：地圖入口、現金扣款、重送、入浴隔離、重新啟動及伺服器出浴",async()=>{
+  let srv=await start("solo");
+  const directory=srv.directory;
+  try{
+    anchorSoloTestAtNoon(srv);
+    const created=await api(srv.url,"character",{name:"溫泉驗收",gender:"other",stats:defaultStats()});
+    assert.equal(created.status,200);
+    const request={bathKey:"futuu",requestId:"onsen-http-ordinary-001",rate:10000,fee:0,now:0};
+    assert.equal((await api(srv.url,"onsen/enter",request)).status,400);
+    const map=await api(srv.url,"solo/map/starter",{});
+    assert.equal(map.status,200);assert.equal(map.result.onsen.available,true);
+    assert.equal(map.result.onsen.options.length,8);
+    assert.equal(map.result.map.cells[20].key,"温泉");
+    const db=new DatabaseSync(join(directory,"solo.sqlite"));
+    try{db.prepare("UPDATE characters SET body_energy=0,brain_energy=0,recovered_at=?").run(map.result.gameTimeMs);}
+    finally{db.close();}
+    const entry=await api(srv.url,"onsen/enter",request);
+    assert.equal(entry.status,200,JSON.stringify(entry.result));
+    assert.equal(entry.result.onsen.active.entry.fee,500);
+    assert.equal(entry.result.onsen.active.entry.rate,10);
+    assert.equal(entry.result.character.money,map.result.character.money-500);
+    assert.equal(entry.result.onsen.active.entry.maxima.body,22);
+    assert.equal(entry.result.onsen.active.entry.maxima.brain,24);
+    const visitId=entry.result.onsen.active.id;
+    const persisted=()=>{const d=new DatabaseSync(join(directory,"solo.sqlite"));try{return d.prepare("SELECT money,body_energy,brain_energy,recovered_at,stats_json FROM characters").get();}finally{d.close();}};
+    const original=persisted();
+    for(const [route,body] of [["work",{}],["bank",{action:"deposit",amount:1}],["move",{townId:1}]]){
+      assert.equal((await api(srv.url,route,body)).status,409,route);
+    }
+    assert.equal((await api(srv.url,"onsen/enter",{...request,requestId:"onsen-other-request"})).status,400);
+    assert.equal((await api(srv.url,"onsen/enter",{...request,bathKey:"special_kin"})).status,400);
+    const replay=await api(srv.url,"onsen/enter",request);
+    assert.equal(replay.status,200);assert.equal(replay.result.onsenResult.replayed,true);
+    assert.equal(replay.result.onsen.active.id,visitId);
+    assert.equal((await api(srv.url,"state")).result.onsen.active.id,visitId);
+    assert.deepEqual(persisted(),original);
+    await srv.stop({preserveData:true});srv=await start("solo",null,directory);
+    assert.equal((await api(srv.url,"state")).result.onsen.active.id,visitId);
+    assert.deepEqual(persisted(),original);
+    const advanced=await api(srv.url,"solo/time/advance",{preset:"5m"});
+    assert.equal(advanced.status,200);assert.equal(advanced.result.onsen.bodyRemainingMs,0);
+    assert.deepEqual(persisted(),original);
+    const left=await api(srv.url,"onsen/leave",{visitId,now:0,rate:10000});
+    assert.equal(left.status,200,JSON.stringify(left.result));
+    assert.equal(left.result.onsen.active,null);
+    assert.equal(left.result.onsenResult.exit.bodyEnergy,21);
+    assert.equal(left.result.onsenResult.exit.brainEnergy,23);
+    assert.equal(left.result.character.money,original.money);
+    assert.equal((await api(srv.url,"onsen/leave",{visitId})).result.onsenResult.replayed,true);
+    assert.equal((await api(srv.url,"state")).result.character.money,original.money);
+  }finally{await srv.stop();}
+});
+
+test("AP-05 多人 HTTP：本人浴池、禁止他人出浴及多人快轉，登出登入保存",async()=>{
+  const srv=await start("multi",directory=>{
+    const db=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{
+      db.exec("CREATE TABLE town_maps(town_id INTEGER PRIMARY KEY, original_name TEXT NOT NULL DEFAULT '', original_record TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, tiles_json TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+      const grid=Array(192).fill("");grid[0]="温泉";
+      db.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(?,?,?,?,?)").run(0,"京阪神ストリート","legacy-import",JSON.stringify(grid),Date.now());
+    }finally{db.close();}
+  });
+  try{
+    assert.equal((await api(srv.url,"onsen/enter",{bathKey:"futuu",requestId:"onsen-unauth-0001"})).status,401);
+    const a=await api(srv.url,"register",{username:"onsen_a",password:"onsen-pass-123"});
+    const b=await api(srv.url,"register",{username:"onsen_b",password:"onsen-pass-456"});
+    assert.equal(a.status,200);assert.equal(b.status,200);
+    for(const [account,name] of [[a,"浴池甲"],[b,"浴池乙"]])
+      assert.equal((await api(srv.url,"character",{name,gender:"other",stats:defaultStats()},account.cookie)).status,200);
+    const entry=await api(srv.url,"onsen/enter",{bathKey:"futuu",requestId:"onsen-multi-a-01"},a.cookie);
+    assert.equal(entry.status,200,JSON.stringify(entry.result));
+    const visitId=entry.result.onsen.active.id;
+    assert.equal((await api(srv.url,"onsen/leave",{visitId},b.cookie)).status,400);
+    assert.equal((await api(srv.url,"solo/time/advance",{preset:"5m"},a.cookie)).status,403);
+    assert.equal((await api(srv.url,"state",undefined,b.cookie)).result.onsen.active,null);
+    assert.equal((await api(srv.url,"logout",{},a.cookie)).status,200);
+    const login=await api(srv.url,"login",{username:"onsen_a",password:"onsen-pass-123"});
+    assert.equal(login.status,200);assert.equal(login.result.onsen.active.id,visitId);
+    assert.equal((await api(srv.url,"onsen/leave",{visitId},login.cookie)).status,200);
+  }finally{await srv.stop();}
+});
+
+
+test("M2 食堂真 HTTP：角色儲存故障回滾共用庫存、原狀態與重新用餐",async()=>{
+  const srv=await start("solo");
+  try{
+    const created=await api(srv.url,"character",{name:"食堂回滾居民",gender:"other",stats:defaultStats()});assert.equal(created.status,200);
+    const meal=created.result.meals.find(m=>!m.reason&&m.stock>2);assert.ok(meal);
+    const db=new DatabaseSync(join(srv.directory,"solo.sqlite"));
+    try{
+      const character=()=>({...db.prepare("SELECT money,weight,last_meal_at,stats_json FROM characters").get()});
+      const stock=()=>db.prepare("SELECT remaining FROM dining_stock WHERE meal_key=?").get(meal.key).remaining;
+      const before=character(),remaining=stock();
+      db.exec("CREATE TRIGGER m2_meal_save_failure BEFORE UPDATE ON characters WHEN NEW.last_meal_at<>OLD.last_meal_at BEGIN SELECT RAISE(ABORT,'m2-meal-save-failure'); END;");
+      const failed=await api(srv.url,"meal/eat",{key:meal.key});assert.ok([409,500].includes(failed.status),"既有外層 SQLite/error 映射");
+      assert.deepEqual(character(),before);assert.equal(stock(),remaining);
+      db.exec("DROP TRIGGER m2_meal_save_failure");
+      const success=await api(srv.url,"meal/eat",{key:meal.key});assert.equal(success.status,200);assert.equal(success.result.mealResult.paid,meal.price);
+      assert.equal(character().money,before.money-meal.price);assert.equal(character().weight,Math.round((before.weight+meal.calories/1000)*100)/100);assert.ok(character().last_meal_at>before.last_meal_at);assert.equal(stock(),remaining-1);
+      assert.equal((await api(srv.url,"meal/eat",{key:meal.key})).status,400);assert.equal(stock(),remaining-1);
+    }finally{db.close();}
   }finally{await srv.stop();}
 });
