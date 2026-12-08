@@ -7,9 +7,10 @@ import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./ban
 
 const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
 const positive=n=>Number.isSafeInteger(n)&&n>0;
-// Recycle purchase has the reviewed original append and stored f31 contract.
-// Its ordinary sale is not a return to the recycle shelf.
-const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__"]);
+// Recycle purchase and treasure grants have reviewed append/in-place and stored f31 contracts.
+// Ordinary sale is not a return to the recycle shelf or a new treasure draw.
+// The quote adapter still rejects any treasure row outside the verified count-unit, 無 effect path.
+const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__"]);
 
 const saleSchema=`
     CREATE TABLE IF NOT EXISTS inventory_direct_sales(

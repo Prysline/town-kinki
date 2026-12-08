@@ -1,3 +1,6 @@
+import {initBankTables} from "../src/banking.mjs";
+import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -464,6 +467,77 @@ test("普通持有物跨來源身份：寶箱保留本人已刪列、回滾、�
     db.close();db=undefined;
     db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
     assert.deepEqual(open(db,{requestId:"treasure_cross_self",now:NOW+301000}),{...result,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("普通出售接入真寶箱獎品：原標價f31、續抽原位、60秒、整列刪除及雙回執重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-treasure-direct-")),filename=join(dir,"sale.sqlite");
+  let db;
+  try{
+    db=setup({filename});initBankTables(db);initInventoryDirectSaleTables(db);
+    const item=source.pools.special[0];
+    assert.equal(item.name,"豪華クルージング");assert.equal(item.effect,"無");
+    const firstArgs={boxKey:"special",requestId:"treasure_direct_tx_first"};
+    const first=open(db,firstArgs);
+    const row=inventory(db)[0];
+    assert.equal(row.original_id,TREASURE_ORIGIN);
+    assert.equal(JSON.parse(row.raw_fields_json)[31],"16666666");
+    assert.deepEqual(readLegacyMonoOrder(db,1),[row.id]);
+    const args={itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,
+      requestId:"treasure_direct_tx_sale",day:"2026-11-22",now:NOW+60000};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order",
+      "legacy_inventory_identity","arcade_treasure_rounds","inventory_direct_sales",
+      "bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,now:NOW+59999}),/purchase-wait/);
+    assert.deepEqual(snapshot(),before);
+    const other=open(db,{userId:2,boxKey:"special",requestId:"treasure_direct_tx_other"});
+    const otherRow=inventory(db,2)[0];
+    assert.notEqual(otherRow.id,row.id);
+    const later=NOW+300000;
+    const secondArgs={boxKey:"special",requestId:"treasure_direct_tx_second",now:later};
+    const second=open(db,secondArgs);
+    const stacked=inventory(db,1,later)[0];
+    assert.equal(second.sourceLine,first.sourceLine);
+    assert.equal(stacked.id,row.id);
+    assert.equal(stacked.purchased_at,row.purchased_at);
+    assert.equal(stacked.durability,6);
+    const [perl]=originalTreasureRows(item,[],NOW);
+    const [perlNext]=originalTreasureRows(item,[perl],later);
+    const expected=[...perlNext];expected[26]="0";
+    assert.deepEqual(JSON.parse(stacked.raw_fields_json),expected);
+    assert.equal(expected[31],"16666666");
+    assert.equal(projectPurchasedDirectSale(stacked,later).price,99999996);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[row.id]);
+    const saleArgs={...args,now:later};
+    const prior=snapshot(),seen=legacyInventorySeenLine(db,1);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,saleArgs),/not-found/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("CREATE TRIGGER reject_treasure_direct BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'treasure sale receipt fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,saleArgs),/treasure sale receipt fault/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("DROP TRIGGER reject_treasure_direct");
+    const result=sellOrdinaryInventoryCandidate(db,1,saleArgs);
+    assert.deepEqual(result,{itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,amount:99999996,replayed:false});
+    assert.deepEqual(inventory(db,1,later),[]);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[]);
+    assert.equal(legacyInventorySeenLine(db,1),seen);
+    assert.equal(funds(db).money,198999996);
+    assert.equal(funds(db).bank,55555);
+    assert.equal(funds(db,2).money,99500000);
+    assert.equal(inventory(db,2,later)[0].id,otherRow.id);
+    assert.equal(inventory(db,2,later)[0].source_line,other.sourceLine);
+    assert.deepEqual(snapshot().arcade_treasure_rounds,prior.arcade_treasure_rounds);
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(open(db,firstArgs),{...first,replayed:true});
+    assert.deepEqual(open(db,secondArgs),{...second,replayed:true});
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,saleArgs),{...result,replayed:true});
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...saleArgs,requestId:"treasure_direct_tx_again"}),/not-found/);
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
