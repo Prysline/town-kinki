@@ -532,7 +532,8 @@ async function housingOffice(cdp,mode,manifest){
         if(available<total)expected.push(['付款狀態','餘額不足']);
       }
       const controls=[...panel.querySelectorAll('button,select,input,summary')].filter(x=>x.checkVisibility());
-      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.length+' / '+c.maxNormalHouses,
+      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.filter(h=>h.kind==='home').length+' / 1；全部建物：'+s.houses.length+' / 5',
+        normalLimit:c.maxNormalHouses,totalLimit:s.enterpriseCatalog.maxBuildings,canBuild:c.canBuild,expectedCanBuild:s.houses.length===0,
         designs:[...e('house-design').options].map(x=>({id:x.value,disabled:x.disabled})),
         expectedDesigns:c.designs.map(x=>({id:x.id,disabled:!x.supported})),
         ranks:[...e('house-interior').options].map(x=>x.value),expectedRanks:c.interiorOptions.map(x=>String(x.rank)),
@@ -546,7 +547,9 @@ async function housingOffice(cdp,mode,manifest){
         remodel:e('house-remodel-events').querySelectorAll('li').length,expectedRemodel:(s.houseRemodelEvents||[]).length,
         overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};
     })()`);
-    assert.equal(a.count,a.expectedCount);assert.deepEqual(a.designs,a.expectedDesigns);
+    assert.equal(a.count,a.expectedCount);
+    assert.equal(a.normalLimit,1);assert.equal(a.totalLimit,5);assert.equal(a.canBuild,a.expectedCanBuild);
+    assert.deepEqual(a.designs,a.expectedDesigns);
     assert.deepEqual(a.ranks,a.expectedRanks);assert.deepEqual(a.rows,a.expected);
     assert.equal(a.disabled,a.expectedDisabled);assert.equal(a.owned,a.expectedOwned);
     assert.equal(a.history,a.expectedHistory);assert.equal(a.remodel,a.expectedRemodel);

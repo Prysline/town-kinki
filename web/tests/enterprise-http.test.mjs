@@ -307,7 +307,12 @@ test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, ac
   assert.equal((await api(srv.url,"shop/visit?houseId="+homeId,undefined,b.cookie)).result.items.find(x=>x.sku===sku).stock,149);
   // Sell through the real route; manufactured stock is owner-owned, detached from the deleted shop.
   assert.equal((await api(srv.url,"house/sell",{houseId:homeId},b.cookie)).status,400);
-  assert.equal((await api(srv.url,"house/sell",{houseId:homeId},a.cookie)).status,200);
+  const soldHome=await api(srv.url,"house/sell",{houseId:homeId},a.cookie);
+  assert.equal(soldHome.status,200);
+  assert.deepEqual(soldHome.result.houses.map(h=>h.kind),["corporation"]);
+  assert.equal(soldHome.result.houseCatalog.maxNormalHouses,1);
+  assert.equal(soldHome.result.enterpriseCatalog.maxBuildings,5);
+  assert.equal(soldHome.result.houseCatalog.canBuild,false);
   assert.equal((await get(a.cookie)).status,400);
   const detached=new DatabaseSync(join(directory,"multi.sqlite"),{readOnly:true});
   let oldStock;
@@ -320,7 +325,10 @@ test("HS-04 controlled HTTP manufacture: own shop, preview, daily production, ac
   // command.pl L143-216: with ANY remaining building, original offers only additional kinds.
   const blocked=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
   assert.equal(blocked.status,400);assert.match(blocked.result.error,/第一筆一般住宅/);
-  assert.equal((await api(srv.url,"house/sell",{houseId:id},a.cookie)).status,200);
+  const soldLast=await api(srv.url,"house/sell",{houseId:id},a.cookie);
+  assert.equal(soldLast.status,200);
+  assert.deepEqual(soldLast.result.houses,[]);
+  assert.equal(soldLast.result.houseCatalog.canBuild,true);
   const rebuilt=await api(srv.url,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},a.cookie);
   assert.equal(rebuilt.status,200,JSON.stringify(rebuilt.result));
   const rebuiltId=rebuilt.result.houseResult.houseId;assert.notEqual(rebuiltId,homeId);
