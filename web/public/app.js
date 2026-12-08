@@ -1,3 +1,4 @@
+import {createApiClient} from "./modules/api-client.js";
 import {createBankView} from "./modules/bank-view.js";
 import {renderCharacterAbilities,renderCharacterCompactStatus} from "./modules/character-view.js";
 import { createDiningView } from "./modules/dining-view.js";
@@ -78,18 +79,7 @@ const labels = {
 };
 const money = n => new Intl.NumberFormat("zh-TW").format(n) + " 元";
 
-async function api(path, data) {
-  const response = await fetch("/api/" + path, {
-    method: data === undefined ? "GET" : "POST",
-    headers: data === undefined ? {} : { "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data),
-    credentials: "same-origin"
-  });
-  const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error || "操作失敗"),{status:response.status});
-  if(data!==undefined&&shouldReturnToTown(path,data,result))await returnTownFor(result,returnReceiptKey(path,data));
-  return result;
-}
+const api=createApiClient({fetch:(...args)=>fetch(...args),shouldReturnToTown,returnTownFor,returnReceiptKey});
 
 // Town return is a separate server transaction; a market fault never turns an already committed action into a failed action.
 const pendingTownReturns=new Map();
