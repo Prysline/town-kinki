@@ -19,8 +19,8 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=91d0e27c7f1375e455568733f559308f5768d6a2
-          TREE=d80e1c00b986341d5d7b48f833bdc8043d3f7fff
+          TARGET=3ed164057cd59398a70e3c9279a61d65715f7ea7
+          TREE=7a551b9e779b992b4f4dda584aad4b92b386f78c
           DIR="$RUNNER_TEMP/v119-auth-switch"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
@@ -28,7 +28,8 @@ jobs:
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = b8e88a065c9b6d61f868ef0d02de579d6a21c03a
           test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = 2f7eb69cd3f7dc48b7201c03876bdd7d9d42add6
           test "$(git -C "$DIR" rev-parse HEAD:web/public/modules/bank-view.js)" = 2184d8bea8d3394218a6a6698d5a0dbe3cf584f4
-          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ac8613fcd1cd9bb4a899102ceb5fb26b3eb9a65e
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ae87323615d72b23bed7d457a08b6f9e01aef7f9
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-bank-projection.mjs)" = 92dc458d803d8c77df1ca798aea6a52e09e54af8
           test "$(git -C "$DIR" rev-parse HEAD:web/src/session-identity.mjs)" = f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915
           test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-market-rotation.mjs)" = 92660e4fb9c45458f6e39114508f4b6f137cdada
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
@@ -55,22 +56,75 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse HEAD HEAD^{tree}
-          TARGET=91d0e27c7f1375e455568733f559308f5768d6a2
-          TREE=d80e1c00b986341d5d7b48f833bdc8043d3f7fff
+          TARGET=3ed164057cd59398a70e3c9279a61d65715f7ea7
+          TREE=7a551b9e779b992b4f4dda584aad4b92b386f78c
           DIR="$RUNNER_TEMP/v130-bank"
           git worktree add --detach "$DIR" "$TARGET"
           test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = 6bc7caaa73bd0df43f8f8259aacc1ad01089432a
           test "$(git -C "$DIR" rev-parse HEAD:web/public/app.js)" = 2f7eb69cd3f7dc48b7201c03876bdd7d9d42add6
           test "$(git -C "$DIR" rev-parse HEAD:web/public/modules/bank-view.js)" = 2184d8bea8d3394218a6a6698d5a0dbe3cf584f4
-          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ac8613fcd1cd9bb4a899102ceb5fb26b3eb9a65e
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ae87323615d72b23bed7d457a08b6f9e01aef7f9
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-bank-projection.mjs)" = 92dc458d803d8c77df1ca798aea6a52e09e54af8
           test "$(git -C "$DIR" rev-parse HEAD:web/src/solo-clock.mjs)" = 71a2795b771872576efeca1e48629f11596c013c
           test "$(git -C "$DIR" rev-parse HEAD:web/src/routes/solo-time.mjs)" = 34bec07f95745d48844549c62ecb56d437e167b1
           test "$(git -C "$DIR" rev-parse HEAD:web/tests/helpers/browser-readiness.mjs)" = 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
           test -z "$(git -C "$DIR" status --porcelain)"
           git -C "$DIR" rev-parse HEAD HEAD^{tree} HEAD:web/tests/u1-time-theme-browser.test.mjs
-          echo "V131_M59_EXACT target=$TARGET tree=$TREE variant=after human=false"
+          echo "V132_M60_EXACT target=$TARGET tree=$TREE variant=after human=false"
           cd "$DIR/web"
           node --check tests/u1-time-theme-browser.test.mjs
           U_VISUAL_VARIANT=after node --test tests/u1-time-theme-browser.test.mjs
           test -z "$(git status --porcelain)"
+  tax-onsen-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: v03-training
+            source: web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs
+            blob: e2b88b808db23362a654a9867037e73f26bbb6c7
+          - kind: v02
+            source: web/docs/validation/archive/pr-154/web/tests/v02-overnight-schema.test.mjs
+            blob: bfeed5279902616a70509683326f81ea37a72cd3
+          - kind: v03-onsen
+            source: web/docs/validation/archive/pr-157/web/tests/v03-monday-control.test.mjs
+            blob: fc27eac27300667a40a71508096da45606738711
+          - kind: v12
+            source: web/docs/validation/archive/pr-173/web/tests/v12-onsen-multi-tax.test.mjs
+            blob: 19e080e795ffc08a7eb58c8612e1bbea5a9f95c8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Replay original independent HTTP and SQLite test
+        env:
+          KIND: ${{ matrix.kind }}
+          SOURCE: ${{ matrix.source }}
+          BLOB: ${{ matrix.blob }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=3ed164057cd59398a70e3c9279a61d65715f7ea7
+          TREE=7a551b9e779b992b4f4dda584aad4b92b386f78c
+          DIR="$RUNNER_TEMP/v132-$KIND"
+          git worktree add --detach "$DIR" "$TARGET"
+          test "$(git -C "$DIR" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/server.mjs)" = ae87323615d72b23bed7d457a08b6f9e01aef7f9
+          test "$(git -C "$DIR" rev-parse HEAD:web/src/snapshot-bank-projection.mjs)" = 92dc458d803d8c77df1ca798aea6a52e09e54af8
+          test "$(git -C "$DIR" rev-parse "HEAD:$SOURCE")" = "$BLOB"
+          git -C "$DIR" rev-parse HEAD HEAD^{tree}
+          DEST="$DIR/web/tests/v132-$KIND-original.test.mjs"
+          test ! -e "$DEST"
+          git show "$TARGET:$SOURCE" > "$DEST"
+          test "$(git hash-object "$DEST")" = "$BLOB"
+          echo "V132_ORIGINAL kind=$KIND target=$TARGET tree=$TREE blob=$BLOB human=false"
+          node --test "$DEST"
+          rm "$DEST"
+          test -z "$(git -C "$DIR" status --porcelain)"
