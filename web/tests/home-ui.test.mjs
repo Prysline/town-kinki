@@ -745,7 +745,10 @@ test("郵件獨立分頁與城鎮快捷：純文字信、寄禮信同一信箱�
   assert.doesNotMatch(html,/id="gift-mail"/,"寄禮已統一至郵件分頁而非複製第二個信箱");
 });
 
+const feedbackModule=readFileSync(new URL("../public/modules/operation-feedback.js",import.meta.url),"utf8");
 test("共用交易結果依原版中央呈現，玩家確認後返回操作畫面，不再使用右下角 Toast",()=>{
+  assert.ok(script.includes('import {createOperationFeedback} from "./modules/operation-feedback.js";'));
+  assert.ok(script.includes('const {showInlineFeedback,showResultDialog}=createOperationFeedback({document,el,text});'));
   assert.match(html,/<dialog id="result-dialog"[^>]*aria-modal="true"/);
   assert.match(html,/id="result-dialog-title"/);
   assert.match(html,/id="result-dialog-message"/);
@@ -754,21 +757,21 @@ test("共用交易結果依原版中央呈現，玩家確認後返回操作畫�
   assert.match(css,/\.result-dialog::backdrop/);
   assert.match(css,/white-space:pre-line;overflow-wrap:anywhere/);
   assert.doesNotMatch(css,/#notice\{position:fixed/);
-  assert.match(script,/dialog\.showModal\(\)/);
-  assert.match(script,/dialog\.setAttribute\("role",error\?"alertdialog":"dialog"\)/);
-  assert.match(script,/el\("result-dialog-close"\)\.addEventListener\("click"/);
-  assert.match(script,/resultReturnFocus\.focus\(\{preventScroll:true\}\)/);
+  assert.match(feedbackModule,/dialog\.showModal\(\)/);
+  assert.match(feedbackModule,/dialog\.setAttribute\("role",error\?"alertdialog":"dialog"\)/);
+  assert.match(feedbackModule,/el\("result-dialog-close"\)\.addEventListener\("click"/);
+  assert.match(feedbackModule,/resultReturnFocus\.focus\(\{preventScroll:true\}\)/);
   for(const feature of ["work","bank","house/build","meal/eat","train"])
     assert.match(script,new RegExp('path === "'+feature.replace("/","\\/")+'"'));
   assert.match(script,/notify\(result\.replayed\?/);
 });
 test("表單與餘額驗證錯誤就地顯示；共用錯誤處理亦有中央後備畫面",()=>{
-  assert.match(script,/function showInlineFeedback\(message,error,source\)/);
-  assert.match(script,/event\.type==="submit"\?\(event\.submitter\|\|event\.target\)/);
-  assert.match(script,/const form=origin\.closest\("form"\)/);
-  assert.match(script,/note\.setAttribute\("role",error\?"alert":"status"\)/);
-  assert.match(script,/note\.textContent=String\(message\)/);
-  assert.match(script,/note\.scrollIntoView\(\{block:"nearest",behavior:"auto"\}\)/);
+  assert.match(feedbackModule,/function showInlineFeedback\(message,error,source\)/);
+  assert.match(feedbackModule,/event\.type==="submit"\?\(event\.submitter\|\|event\.target\)/);
+  assert.match(feedbackModule,/const form=origin\.closest\("form"\)/);
+  assert.match(feedbackModule,/note\.setAttribute\("role",error\?"alert":"status"\)/);
+  assert.match(feedbackModule,/note\.textContent=String\(message\)/);
+  assert.match(feedbackModule,/note\.scrollIntoView\(\{block:"nearest",behavior:"auto"\}\)/);
   assert.match(script,/if\(\(error\|\|inline\)&&showInlineFeedback\(message,error,source\)\)return/);
   assert.match(script,/showResultDialog\(message,title\|\|\(error\?"操作未完成":"操作結果"\),error\)/);
   assert.match(css,/\.operation-feedback\.error/);

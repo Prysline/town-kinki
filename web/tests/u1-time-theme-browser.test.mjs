@@ -1210,3 +1210,119 @@ test("U5b.3 真 Chrome：多人銀行轉帳、拒絕、貸款清償及定期不�
     rmSync(root,{recursive:true,force:true});
   }
 });
+
+// U5b.4: controlled funds only, separate from U5b.3's unseeded two-player flow.
+// Create the resident through the real UI; only after stopping the isolated
+// server seed the starting cash. Deposit and cancellation use the real UI/API.
+test("U5b.4 受控資金真 Chrome：超級定期成功存入、全額解約及重啟",{
+  timeout:180000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u5b4-term-")),dir=join(root,"solo");
+  let web=null,chrome=null;
+  const fixtureCash=2500000,principal=2000000;
+  const read=()=>evaluate(chrome,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json();
+    return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
+      term:s.bankAccount.termBalance,day:s.bankAccount.lastInterestDay,ledger:s.bankLedger};
+  })()`);
+  const fmt=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const open=async profile=>{
+    chrome=await openChrome(join(root,profile));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await chrome.trackBank();
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);
+  };
+  const close=async()=>{
+    if(chrome){await chrome.stop();chrome=null;}
+    if(web){await web.stop();web=null;}
+  };
+  const ready=async()=>{
+    await until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","controlled resident real reload");
+    await viewport(chrome,375,812);await bankTab(chrome);
+    if(!await evaluate(chrome,"document.querySelector('#bank-panel .bank-advanced').open"))
+      await click(chrome,"#bank-panel .bank-advanced>summary");
+    assert.equal(await evaluate(chrome,"document.querySelector('#bank-panel .bank-advanced').open"),true);
+  };
+  const receipt=async text=>{
+    await until(chrome,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(text)+")",text);
+    await closeResult(chrome);
+  };
+  const shown=async s=>{
+    const a=await evaluate(chrome,`(()=>({width:innerWidth,
+      cash:document.querySelector('#bank-available-cash').textContent,
+      bank:document.querySelector('#bank-available-balance').textContent,
+      term:document.querySelector('#term-balance').textContent,
+      cancel:document.querySelector('#term-cancel').disabled,
+      rows:[...document.querySelectorAll('#bank-ledger-list li')].map(e=>({text:e.textContent,visible:e.checkVisibility()}))
+    }))()`);
+    assert.equal(a.width,375);assert.equal(a.cash,fmt(s.cash));assert.equal(a.bank,fmt(s.bank));
+    assert.equal(a.term,"目前定期存款："+fmt(s.term));assert.equal(a.cancel,s.term===0);
+    assert.equal(a.rows.length,s.ledger.length);assert.ok(a.rows.every(e=>e.visible));
+    return a.rows.map(e=>e.text);
+  };
+  const entry=(s,action,debit,credit,balance)=>{
+    const rows=s.ledger.filter(e=>e.action===action);
+    assert.equal(rows.length,1,action);
+    assert.deepEqual({type:rows[0].type,debit:rows[0].debit,credit:rows[0].credit,balance:rows[0].balance},
+      {type:"term",debit,credit,balance});
+  };
+  const traffic=action=>{
+    const a=chrome.bankTraffic().filter(e=>e.path==="/api/bank/term");
+    assert.equal(a.length,1);assert.equal(a[0].status,200);assert.equal(a[0].body.action,action);
+    return a[0];
+  };
+  try{
+    web=await startWeb(dir,"solo");
+    // Keep the controlled single-day case away from midnight; no interest or
+    // tax assertions are removed from other tests.
+    const midnight=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000+86400000;
+    seedClock(dir,midnight+(10*60+15)*60000);
+    await open("create");
+    await createResident(chrome,"U定期受控居民");
+    await close();
+    const db=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{
+      const rows=db.prepare("SELECT user_id,name,money FROM characters").all();
+      assert.equal(rows.length,1);assert.equal(rows[0].name,"U定期受控居民");
+      assert.equal(db.prepare("UPDATE characters SET money=? WHERE user_id=? AND name=?")
+        .run(fixtureCash,rows[0].user_id,rows[0].name).changes,1);
+    }finally{db.close();}
+    web=await startWeb(dir,"solo");await open("deposit");await ready();
+    const initial=await read();
+    assert.equal(initial.name,"U定期受控居民");assert.equal(initial.cash,fixtureCash);assert.equal(initial.term,0);
+    await shown(initial);
+    await type(chrome,'#term-deposit-form [name="units"]',"2");
+    await click(chrome,'#term-deposit-form button[type="submit"]');
+    await receipt("已存入超級定期");
+    const deposited=await read();
+    assert.equal(deposited.day,initial.day);assert.equal(deposited.cash,initial.cash-principal);
+    assert.equal(deposited.bank,initial.bank);assert.equal(deposited.term,principal);
+    entry(deposited,"超級定期存入",0,principal,principal);
+    assert.equal(traffic("deposit").body.units,2);
+    assert.ok((await shown(deposited)).some(x=>x.includes("超級定期存入")&&x.includes(fmt(principal))));
+    const depositTraffic=chrome.bankTraffic();
+    // Real server/process and browser restart, not a synthetic state replacement.
+    await close();web=await startWeb(dir,"solo");await open("cancel");await ready();
+    assert.deepEqual(await read(),deposited);await shown(deposited);
+    const native=chrome.expectConfirm("確定解約全部超級定期存款嗎？");
+    const [prompt]=await Promise.all([native,click(chrome,"#term-cancel")]);
+    assert.ok(prompt.includes(fmt(principal))&&prompt.includes("不能部分提款"));
+    await receipt("超級定期已解約");
+    const cancelled=await read();
+    assert.equal(cancelled.day,initial.day);assert.equal(cancelled.cash,fixtureCash);
+    assert.equal(cancelled.bank,initial.bank);assert.equal(cancelled.term,0);
+    entry(cancelled,"超級定期存入",0,principal,principal);
+    entry(cancelled,"超級定期解約",principal,0,0);
+    assert.deepEqual(traffic("cancel").body,{action:"cancel"});
+    assert.ok((await shown(cancelled)).some(x=>x.includes("超級定期解約")&&x.includes(fmt(principal))));
+    const cancelTraffic=chrome.bankTraffic();
+    await navigate(chrome,web.url);await ready();
+    assert.deepEqual(await read(),cancelled);await shown(cancelled);
+    console.log("U5B4_TERM_CONTROLLED "+JSON.stringify({mode:"solo",width:375,controlledFunds:true,controlledClock:true,
+      fixtureCash,principal,depositCash:deposited.cash,cancelCash:cancelled.cash,ordinaryUnchanged:true,
+      processRestart:true,reload:true,depositTraffic,cancelTraffic,human:false}));
+  }finally{
+    await close();rmSync(root,{recursive:true,force:true});
+  }
+});
