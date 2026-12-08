@@ -497,6 +497,184 @@ async function assertTownDisclosures(cdp,solo){
   await viewport(cdp,1440,900);
   await top(cdp);
 }
+// U5d: existing house catalog and selected real map lot, with native controls.
+// No manufactured house or balance. Build/remodel/sale authority and previous tests stay intact.
+async function housingOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-house");
+  await until(cdp,"!document.querySelector('#facility-pane-house').hidden&&document.querySelector('#house-design').options.length>0","actual housing catalog");
+  const choose=async(selector,key,code,value)=>{
+    await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),selector.slice(1));
+    for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector("+JSON.stringify(selector)+").value==="+JSON.stringify(value),"native housing selection "+selector);
+  };
+  const check=async(lot=null)=>{
+    const a=await evaluate(cdp,`(async()=>{
+      const s=await(await fetch('/api/state')).json(),c=s.houseCatalog,e=id=>document.getElementById(id);
+      const panel=e('housing-panel'),money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+      const design=c.designs.find(x=>x.id===e('house-design').value),rank=c.interiorOptions.find(x=>String(x.rank)===e('house-interior').value);
+      const total=design?.supported&&rank?(c.landWan+design.priceWan+rank.priceWan)*10000:null;
+      const p=e('house-payment').value,bounds=panel.getBoundingClientRect();
+      const rows=[...e('house-quote').querySelectorAll('div')].map(x=>[x.querySelector('dt').textContent,x.querySelector('dd').textContent]);
+      const expected=[['城鎮地價',money(c.landWan*10000)],['房屋外觀',design?.supported?money(design.priceWan*10000):'不支援'],['室內等級',rank?money(rank.priceWan*10000):'請選擇'],['建造總額',total===null?'無法計算':money(total)]];
+      const lot=${JSON.stringify(lot)};
+      if(lot&&c.canBuild&&total!==null){
+        const available=p==='cash'?s.character.money:s.character.bank;
+        expected.push(['可用餘額',money(available)]);
+        if(available<total)expected.push(['付款狀態','餘額不足']);
+      }
+      const controls=[...panel.querySelectorAll('button,select,input,summary')].filter(x=>x.checkVisibility());
+      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.length+' / '+c.maxNormalHouses,
+        designs:[...e('house-design').options].map(x=>({id:x.value,disabled:x.disabled})),
+        expectedDesigns:c.designs.map(x=>({id:x.id,disabled:!x.supported})),
+        ranks:[...e('house-interior').options].map(x=>x.value),expectedRanks:c.interiorOptions.map(x=>String(x.rank)),
+        rows,expected,target:e('house-target').textContent,disabled:e('house-submit').disabled,
+        expectedDisabled:!c.canBuild||!lot||total===null,
+        preview:e('house-preview').getAttribute('src'),expectedPreview:design?.supported?'/legacy-assets/'+design.image:null,
+        radius:getComputedStyle(e('house-quote')).borderRadius,
+        controls:controls.map(x=>{const r=x.getBoundingClientRect();return {height:r.height,inside:r.left>=bounds.left-1&&r.right<=bounds.right+1}}),
+        owned:e('owned-houses').querySelectorAll('.owned-house').length,expectedOwned:s.houses.length,
+        history:e('house-events').querySelectorAll('li').length,expectedHistory:(s.houseEvents||[]).length,
+        remodel:e('house-remodel-events').querySelectorAll('li').length,expectedRemodel:(s.houseRemodelEvents||[]).length,
+        overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};
+    })()`);
+    assert.equal(a.count,a.expectedCount);assert.deepEqual(a.designs,a.expectedDesigns);
+    assert.deepEqual(a.ranks,a.expectedRanks);assert.deepEqual(a.rows,a.expected);
+    assert.equal(a.disabled,a.expectedDisabled);assert.equal(a.owned,a.expectedOwned);
+    assert.equal(a.history,a.expectedHistory);assert.equal(a.remodel,a.expectedRemodel);
+    if(a.expectedPreview)assert.equal(a.preview,a.expectedPreview);
+    assert.ok(a.target);
+    if(lot)assert.ok(a.target.includes(lot),"actual chosen lot "+a.target);
+    if(VARIANT==="after"){
+      assert.equal(a.radius,"7px");assert.ok(!a.overflow&&a.controls.length>=5&&a.controls.every(x=>x.height>=44&&x.inside),JSON.stringify(a.controls));
+    }
+  };
+  const choices=await evaluate(cdp,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),c=s.houseCatalog;
+    const lots=s.map.cells.map((x,i)=>({raw:x.raw,index:i})).filter(x=>['空地','空地2','空地3','空地4'].includes(x.raw));
+    return {lot:lots[0]?.index??null,ranks:c.interiorOptions.map(x=>String(x.rank)),designs:c.designs.filter(x=>x.supported).map(x=>x.id)};
+  })()`);
+  assert.ok(choices.ranks.length>=2&&choices.designs.length>0);
+  await check();
+  let lot=null;
+  if(choices.lot!==null){
+    lot="ABCDEFGHIJKL"[Math.floor(choices.lot/16)]+(choices.lot%16+1);
+    await click(cdp,"#town-map button.map-cell:nth-of-type("+(choices.lot+1)+")");
+    await until(cdp,"!document.querySelector('#facility-pane-house').hidden&&document.querySelector('#house-target').textContent.includes("+JSON.stringify(lot)+")","real map lot");
+  }
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    await choose("#house-interior","Home",36,choices.ranks[0]);
+    await choose("#house-payment","Home",36,"cash");
+    await check(lot);
+    await evaluate(cdp,"document.querySelector('#house-preview').scrollIntoView({behavior:'instant',block:'center'});true");
+    await until(cdp,"document.querySelector('#house-preview').complete&&document.querySelector('#house-preview').naturalWidth>0","original house image decoded");
+    await capture(cdp,mode+"-housing-quote-"+width,manifest);
+    await choose("#house-interior","End",35,choices.ranks.at(-1));
+    await choose("#house-payment","End",35,"bank");
+    await check(lot);
+    await evaluate(cdp,"document.querySelector('#house-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-housing-bank-quote-"+width,manifest);
+  }
+  const history="#housing-panel .history-details>summary";
+  await click(cdp,history);
+  assert.ok(await evaluate(cdp,"document.querySelector('#housing-panel .history-details').open&&document.querySelector('#house-events').checkVisibility()&&document.querySelector('#house-remodel-events').checkVisibility()"));
+  await check(lot);
+  await click(cdp,history);
+  assert.equal(await evaluate(cdp,"document.querySelector('#housing-panel .history-details').open"),false);
+  await choose("#house-payment","Home",36,"cash");
+  await choose("#house-interior","Home",36,choices.ranks[0]);await check(lot);
+  console.log("U5D_HOUSING "+JSON.stringify({mode,lot,realCatalog:true,designs:choices.designs.length,quote:true,history:true,widths:[1440,768,375],human:false,transactions:false}));
+  await viewport(cdp,1440,900);await top(cdp);
+}
+// U5e: real catalog, native controls and true unavailable store state.
+// The isolated solo test may explicitly create the Web starter map via the
+// product's existing player action, never as an original historical map.
+async function retailOffice(cdp,mode,manifest){
+  let starter=false;
+  if(mode==="solo"&&await evaluate(cdp,"!document.querySelector('#solo-starter-town').hidden")){
+    const native=cdp.expectConfirm("這不是遺失的原版地圖");
+    await Promise.all([native,click(cdp,"#solo-starter-create")]);
+    console.log("U5E_STARTER_NATIVE_CONFIRM accepted");
+    await until(cdp,"document.querySelector('#solo-starter-town').hidden&&!document.querySelector('#solo-play-guide').hidden","player-selected Web starter map");
+    await closeResult(cdp);starter=true;
+  }
+  await click(cdp,"#facility-tab-shops");
+  await until(cdp,"!document.querySelector('#facility-pane-shops').hidden&&document.querySelector('#retail-status').textContent.length>0","real retail availability");
+  const check=async()=>{
+    const a=await evaluate(cdp,`(async()=>{
+      const s=await(await fetch('/api/state')).json(),p=document.querySelector('#retail-panel'),
+        sel=document.querySelector('#retail-shop-select'),search=document.querySelector('#retail-search').value.trim().toLocaleLowerCase('zh-TW');
+      const tr=await import('/static/retail-item-translations.js'),money=n=>new Intl.NumberFormat('zh-TW').format(n)+' 元';
+      const goods=(s.retailGoods||[]).filter(x=>x.shop===sel.value&&[x.name,tr.displayRetailItemName(x.name),x.category,tr.displayRetailItemCategory(x.category)].some(v=>v.toLocaleLowerCase('zh-TW').includes(search)));
+      const bounds=p.getBoundingClientRect(),rows=[...p.querySelectorAll('.shop-product-row')];
+      const controls=[...p.querySelectorAll('#retail-shop-select,#retail-search,.explain>summary,.shop-detail-toggle,.shop-product-name,.shop-checkout select,.shop-checkout>button')];
+      const checked=p.querySelector('input[type=radio]:checked'),chosen=goods.find(x=>x.sku===checked?.value);
+      const q=p.querySelector('.shop-checkout select'),buy=p.querySelector('.shop-checkout>button'),quote=p.querySelector('.shop-checkout p');
+      const total=chosen?chosen.price*Number(q.value):0;
+      const card=p.querySelector('.shop-checkout label:nth-child(2) select')?.value;
+      const available=card?.startsWith('card:')?s.character.bank:s.character.money;
+      return {shop:sel.value,choices:s.retailAvailable||[],options:[...sel.options].map(x=>({id:x.value,disabled:x.disabled})),
+        expectedOptions:[...sel.options].map(x=>({id:x.value,disabled:!(s.retailAvailable||[]).includes(x.value)})),
+        mapSource:s.map.source,rows:rows.map(row=>({sku:row.querySelector('input').value,name:row.querySelector('label').textContent,
+        disabled:row.querySelector('input').disabled,price:row.querySelector('.shop-price').textContent,stock:row.querySelector('.shop-stock').textContent})),
+        expected:goods.map(x=>({sku:x.sku,name:tr.displayRetailItemName(x.name),disabled:x.stock<=0,price:money(x.price),
+        stock:(x.stock<=0?'售完':'庫存 '+x.stock)+'｜耐久 '+x.durability+x.unit})),
+        candidate:goods.find(x=>x.stock>0)?.sku??null,chosen:chosen?.sku??null,
+        expectedDisabled:!chosen||chosen.stock<Number(q?.value)||total>available,
+        disabled:buy?.disabled??null,quote:quote?.textContent??'',total:money(total),
+        count:document.querySelector('#retail-purchases').querySelectorAll('li').length,
+        expectedCount:(s.retailPurchases||[]).filter(x=>x.shop!=='vending').length,
+        radius:getComputedStyle(document.querySelector('#retail-status')).borderLeftWidth,
+        controls:controls.map(x=>{const r=x.getBoundingClientRect();return {height:r.height,inside:r.left>=bounds.left-1&&r.right<=bounds.right+1}}),
+        overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8,
+        status:document.querySelector('#retail-status').textContent,empty:document.querySelector('#retail-items').textContent};
+    })()`);
+    assert.deepEqual(a.options,a.expectedOptions);assert.deepEqual(a.rows,a.expected);assert.equal(a.count,a.expectedCount);
+    if(a.choices.length){assert.ok(a.choices.includes(a.shop));assert.match(a.status,/符合搜尋的商品/);}
+    else {assert.match(a.status,/沒有已配置的百貨店/);assert.match(a.empty,/尚無可進入的百貨店/);assert.equal(a.rows.length,0);}
+    if(a.rows.length){assert.equal(a.disabled,a.expectedDisabled);if(a.chosen)assert.ok(a.quote.includes(a.total));}
+    if(VARIANT==="after"){assert.equal(a.radius,"3px");assert.ok(!a.overflow&&a.controls.every(x=>x.height>=44&&x.inside),JSON.stringify(a.controls.filter(x=>x.height<44||!x.inside)));}
+    return a;
+  };
+  const clear=async()=>{
+    for(const [key,code,modifiers] of [["a","KeyA",2],["Backspace","Backspace",0]])for(const type of ["keyDown","keyUp"])
+      await cdp.send("Input.dispatchKeyEvent",{type,key,code,modifiers,windowsVirtualKeyCode:key==="a"?65:8});
+    await until(cdp,"document.querySelector('#retail-search').value===''","clear native retail search");
+  };
+  let a=await check();
+  if(starter)assert.equal(a.mapSource,"web-solo-starter");
+  if(mode==="solo")assert.ok(a.rows.length>0&&a.candidate,"real solo retail shelf");
+  const selected=a.candidate;
+  const radio=selected?'#retail-items input[type=radio][value='+JSON.stringify(selected)+']':null;
+  if(radio){
+    const productLabel=await evaluate(cdp,"document.querySelector("+JSON.stringify(radio)+").closest('label').textContent");
+    await type(cdp,"#retail-search",productLabel);
+    await until(cdp,"Boolean(document.querySelector("+JSON.stringify(radio)+"))","translated real product search");
+    await check();await clear();
+    await click(cdp,radio);assert.equal((await check()).chosen,selected);
+  }
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);a=await check();
+    await evaluate(cdp,"document.querySelector('#retail-panel #retail-status').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-retail-shelf-"+width,manifest);
+    if(radio){
+      const toggle='#retail-items .shop-product-row:has(input[value='+JSON.stringify(selected)+']) .shop-detail-toggle';
+      await click(cdp,toggle);
+      const d=await evaluate(cdp,`(()=>{const b=document.querySelector(${JSON.stringify(toggle)}),row=document.getElementById(b.getAttribute('aria-controls'));return {open:b.getAttribute('aria-expanded'),visible:row.checkVisibility(),lines:[...row.querySelectorAll('.retail-item-effects p')].map(x=>x.textContent)}})()`);
+      assert.equal(d.open,"true");assert.ok(d.visible&&d.lines.length===6&&d.lines[5].includes("Web 生效狀態"));
+      await capture(cdp,mode+"-retail-detail-"+width,manifest);
+      await click(cdp,toggle);
+      assert.equal(await evaluate(cdp,"document.querySelector("+JSON.stringify(toggle)+").getAttribute('aria-expanded')"),"false");
+      await evaluate(cdp,"document.querySelector('#retail-items .shop-checkout').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-retail-checkout-"+width,manifest);
+    }
+  }
+  await type(cdp,"#retail-search","U5E_NO_MATCH_9C7D");
+  assert.equal((await check()).rows.length,0);await clear();await check();
+  console.log("U5E_RETAIL "+JSON.stringify({mode,starter,source:a.mapSource,choices:a.choices,rows:a.rows.length,selected,search:true,details:!!selected,widths:[1440,768,375],transactions:false,human:false}));
+  await viewport(cdp,1440,900);await top(cdp);
+}
 // U5c: compare the real two daily menus with the server DTO, including
 // unavailable reasons. Use native select keys and the original disclosure.
 // The existing meal purchase/stock/cooldown/reload browser test stays intact.
@@ -745,6 +923,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankOffice(chrome,"solo",manifest);
     await jobOffice(chrome,"solo",manifest);
     await diningOffice(chrome,"solo",manifest);
+    await housingOffice(chrome,"solo",manifest);
     // Other phases use isolated database offsets, followed by an actual
     // document reload and real server snapshot. No direct DOM theme assignment.
     for(const [h,m,phase] of [[10,15,"day"],[16,15,"sunset"],[18,15,"evening"],[22,15,"night"]]){
@@ -755,6 +934,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
       assert.equal((await state(chrome)).name,"U視覺居民");
       await capture(chrome,"solo-game-"+phase+"-1440",manifest);
     }
+    await retailOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -785,6 +965,8 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await bankOffice(chrome,"multi",manifest);
     await jobOffice(chrome,"multi",manifest);
     await diningOffice(chrome,"multi",manifest);
+    await housingOffice(chrome,"multi",manifest);
+    await retailOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
