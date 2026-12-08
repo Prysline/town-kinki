@@ -1,0 +1,72 @@
+name: V134 M62 original training and jobs differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v134-m62-training-jobs-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [http, chrome, tax]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Original tests, exact historical pair
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=cd1a64d40edaab6526c7b9dcf017da99c90f482a
+            TREE=f877aea64488b6e849fc624adbdd8be6cf038bd9
+            SERVER=ae87323615d72b23bed7d457a08b6f9e01aef7f9
+          else
+            TARGET=4bec58b655ba80d74ea3acc963dde026c2420ed0
+            TREE=df349fe7aaa162b7d318adfb3fbe075dd6da5d82
+            SERVER=ad2c2e2e2d6db9ffcaa6f25658525dc5a6a291a7
+          fi
+          D="$RUNNER_TEMP/v134-original"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = "$SERVER"
+          if [ "$VARIANT" = after ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/src/snapshot-training-jobs.mjs)" = aa194614a3fb059134432be888532fe9d5b8999e
+          fi
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/src/server.mjs
+          echo "V134_M62 variant=$VARIANT kind=$KIND controlled=true human=false"
+          case "$KIND" in
+            http)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+              node --test --test-name-pattern='單機：原版配點限制|單機獨立教室|教室信用付款|多人教室信用卡|薪資去向|M2 工作 HTTP|單機：學校與健身房|單機 HTTP：健身房|單機：疾病指數|單機快轉：5 分鐘|單機跨日快轉|第48階段 HTTP|第48階段單機完整循環|第48階段多人登入|階段F現況：工作教室|三棟訓練信用付款 HTTP|WK-01：舊 Web 工作公式' "$D/web/tests/server.test.mjs"
+              ;;
+            chrome)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+              node --test --test-name-pattern='Chrome：桌面→768px|Chrome：健身房減重|M1 Chrome 職業介紹所|Chrome：三棟訓練共用付款列' "$D/web/tests/browser-viewport-smoke.test.mjs"
+              ;;
+            tax)
+              SRC=web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs
+              BLOB=e2b88b808db23362a654a9867037e73f26bbb6c7
+              test "$(git -C "$D" rev-parse "HEAD:$SRC")" = "$BLOB"
+              DEST="$D/web/tests/v134-v03-original.test.mjs"
+              test ! -e "$DEST"
+              git show "$TARGET:$SRC" > "$DEST"
+              test "$(git hash-object "$DEST")" = "$BLOB"
+              trap 'rm -f "$DEST"' EXIT
+              node --test "$DEST"
+              rm "$DEST"
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$D" status --porcelain)"
