@@ -1131,7 +1131,7 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
     const s=await r.json();return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
       health:s.health,hospital:s.hospital,onsen:s.onsen,ms:s.gameTimeMs};
   })()`);
-  const ready=()=>until(chrome,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","resident/map");
+  const ready=()=>until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","resident/map");
   const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
   const check=async(panel,width,stage)=>{
     const x=await evaluate(chrome,`(()=>{const p=document.querySelector(${JSON.stringify(panel)}),b=p.getBoundingClientRect();
@@ -1199,7 +1199,7 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
       await check("#onsen-active-screen",w,"active");
     }
     await navigate(chrome,web.url);
-    await until(chrome,"!document.querySelector('#onsen-active-screen').hidden&&document.querySelector('#game').hidden","bath retained on reload");
+    await until(chrome,"document.querySelector('#onsen-active-screen')?.hidden===false&&document.querySelector('#game')?.hidden===true","bath retained on reload");
     assert.equal((await read()).onsen.active.id,entered.onsen.active.id);
     await click(chrome,"#onsen-leave");
     await ready();await closeResult(chrome);
