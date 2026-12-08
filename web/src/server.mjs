@@ -1,3 +1,4 @@
+import {projectSnapshotBank} from "./snapshot-bank-projection.mjs";
 import {settleSnapshotMarkets} from "./snapshot-market-rotation.mjs";
 import {createSessionIdentity} from "./session-identity.mjs";
 import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
@@ -306,14 +307,7 @@ function snapshot(user) {
     user: user ? { username: MODE === "solo" ? "單機玩家" : user.username } : null,
     character: updated,
     legacyPlayerIcon: updated ? legacyPlayerIcon(db,user.id) : { status: "none" },
-    bankAccount: updated ? bankOverview(db,user.id) : null,
-    bankTax: updated ? bankTaxOverview(db,user.id) : null,
-    bankLoan: updated ? bankLoanOverview(db,user.id,currentJob) : null,
-    bankLedger: updated ? bankLedger(db,user.id) : [],
-    bankTransferRules: MODE === "multi" && updated ? {
-      maxAmount: BANK_TRANSFER_LIMIT, newMemberDays: NEW_MEMBER_DAYS,
-      newMemberMaxExclusive: NEW_MEMBER_TRANSFER_LIMIT
-    } : null,
+    ...projectSnapshotBank({db,bankOverview,bankTaxOverview,bankLoanOverview,bankLedger,BANK_TRANSFER_LIMIT,NEW_MEMBER_DAYS,NEW_MEMBER_TRANSFER_LIMIT},user,updated,currentJob,MODE),
     currentJob: projectResidentJob(currentJob,updated),
     condition: updated ? conditionWithIllness(deriveCondition(updated,
       maxBodyEnergy(updated.stats),maxBrainEnergy(updated.stats),now),updated) : null,

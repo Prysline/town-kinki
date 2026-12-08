@@ -773,8 +773,13 @@ test("現金與普通存款同時出現在固定狀態列及銀行表單，交�
   const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
   assert.match(characterView,/text\("compact-money",money\(character\.money\)\)/);
   assert.match(characterView,/text\("compact-bank",money\(character\.bank\)\)/);
-  assert.match(script,/text\("bank-available-cash",money\(state\.character\.money\)\)/);
-  assert.match(script,/text\("bank-available-balance",money\(state\.character\.bank\)\)/);
+  const bankView=readFileSync(new URL("../public/modules/bank-view.js",import.meta.url),"utf8");
+  assert.match(script,/createBankView\(\{getState:\(\)=>state,el,text,money,document\}\)/);
+  assert.match(script,/renderBank\(\);/);
+  assert.match(script,/el\("bank-ledger-filter"\)\.addEventListener\("change", renderBank\)/);
+  assert.match(script,/el\("loan-plan"\)\.addEventListener\("change", updateLoanQuote\)/);
+  assert.match(bankView,/text\("bank-available-cash",money\(state\.character\.money\)\)/);
+  assert.match(bankView,/text\("bank-available-balance",money\(state\.character\.bank\)\)/);
   assert.match(script,/const result=state\.bankResult/);
   assert.match(script,/目前現金：/);
   assert.match(script,/普通銀行存款：/);
