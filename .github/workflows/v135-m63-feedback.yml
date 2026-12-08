@@ -1,0 +1,79 @@
+name: V135 M63 original feedback differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v135-m63-feedback-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [auth, bank, feedback, market]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original Chrome checks
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=b2aa549a8af552d9369ab85f41b8e438d7daf2bc
+            TREE=66010d44b57d5c503a7fa259bbe3994f2fb90423
+            APP=5e9867f70b0fe894bf705eeb6ee10af4b2178ccc
+          else
+            TARGET=5ef44c362ee1affc6e6af261cdbf9f032ce552dd
+            TREE=96c7abba25c5adc26249668bec9050a2798fc76a
+            APP=d5412b22085915b96f8e39c91aebda1e2a3a5e55
+          fi
+          D="$RUNNER_TEMP/v135"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/public/app.js)" = "$APP"
+          if [ "$VARIANT" = after ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/public/modules/operation-feedback.js)" = 741e8732eb5c412a25e0307f79e1d533c48af565
+          fi
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/public/app.js
+          echo "V135_M63 variant=$VARIANT kind=$KIND human=false"
+          case "$KIND" in
+            auth)
+              HIST=244694f1f7ef7c6ffad0d5f8732ab97dabe5c44c
+              SRC=web/scripts/v119-auth-account-switch.mjs
+              BLOB=2eda3c216776407924b9ff5f87fb88f77a6b25ec
+              git cat-file -e "$HIST^{commit}" || git fetch --no-tags origin "$HIST"
+              test "$(git rev-parse "$HIST:$SRC")" = "$BLOB"
+              DEST="$D/web/tests/v135-auth-original.test.mjs"
+              test ! -e "$DEST"
+              git show "$HIST:$SRC" > "$DEST"
+              test "$(git hash-object "$DEST")" = "$BLOB"
+              trap 'rm -f "$DEST"' EXIT
+              (cd "$D/web" && node --test tests/v135-auth-original.test.mjs)
+              rm "$DEST"
+              ;;
+            bank)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = 724d80b2528d3664cf0d9dec92b3132ce2500fee
+              (cd "$D/web" && node --test tests/u1-time-theme-browser.test.mjs)
+              ;;
+            feedback|market)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+              if [ "$KIND" = feedback ]; then
+                PATTERN='Chrome：桌面→768px|Chrome：三棟訓練共用付款列|M1/M2 Chrome 骰子|BK-05 Chrome'
+              else
+                PATTERN='Chrome M1：自販機|Chrome M1：回收商店|Chrome M1：裝備屋|Chrome M1：食堂|Chrome M1：多人住宅商店|Chrome M1：多人信箱'
+              fi
+              (cd "$D/web" && node --test --test-name-pattern="$PATTERN" tests/browser-viewport-smoke.test.mjs)
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$D" status --porcelain)"
