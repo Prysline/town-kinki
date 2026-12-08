@@ -1,0 +1,131 @@
+name: V133 market rotation, reload diagnosis, API independent (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v133-market-reload-api-20261208']
+permissions:
+  contents: read
+jobs:
+  market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact independent verification
+        env:
+          TZ: UTC
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then TARGET=224d5323f3e5c57ac3d1af305c05177268e5b40f; TREE=dd67ad4a218046e0ac438029e89a4447a6434f67; else TARGET=85ef8091353bf60c4ab2f46bac951c11a1df8483; TREE=2c394b60ed980f2c3f743e64108103853dc16d28; fi
+          D="$RUNNER_TEMP/v133-market"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          echo "V133_MARKET $VARIANT"
+          node --test --test-name-pattern='原版問屋 HTTP|單機：食堂每日|原版自販機 HTTP' "$D/web/tests/server.test.mjs"
+          node --test "$D/web/tests/wholesale.test.mjs" "$D/web/tests/dining.test.mjs" "$D/web/tests/retail.test.mjs" "$D/web/tests/vending.test.mjs" "$D/web/tests/fishing.test.mjs"
+          cat "$D/web/tests/server.test.mjs" web/scripts/v133-market-supplement.mjs > "$D/web/tests/v133-market-derived.mjs"
+          node --test --test-name-pattern='V133 五市場' "$D/web/tests/v133-market-derived.mjs"
+          rm "$D/web/tests/v133-market-derived.mjs"
+          test -z "$(git -C "$D" status --porcelain)"
+  reload-diagnosis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [observe, guarded]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact independent verification
+        env:
+          TZ: UTC
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=35d7eacf456cd0af8f00810416dadb71bc76e2ce
+          TREE=779d854faa9cba2ac1b7b2bf14a79313e92d7125
+          D="$RUNNER_TEMP/v133-reload"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v133-reload-diagnosis.mjs "$D/web/tests/browser-viewport-smoke.test.mjs" "$D/web/tests/v133-reload-derived.mjs" "$VARIANT"
+          git hash-object "$D/web/tests/v133-reload-derived.mjs"
+          node --check "$D/web/tests/v133-reload-derived.mjs"
+          trap 'rm -f "$D/web/tests/v133-reload-derived.mjs"' EXIT
+          echo "V133_RELOAD variant=$VARIANT controlled=true human=false"
+          node --test --test-name-pattern='Chrome 戰鬥事件 #38' "$D/web/tests/v133-reload-derived.mjs"
+  api-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact independent verification
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=d0c264c87b9ba7e30cc2a5171b38dd2f3c2640c2
+          TREE=a43bb232e6075a9179941f1b3f97901c278114cf
+          D="$RUNNER_TEMP/v133-api"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          test "$(git -C "$D" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = 6bc7caaa73bd0df43f8f8259aacc1ad01089432a
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          git show 244694f1f7ef7c6ffad0d5f8732ab97dabe5c44c:web/scripts/v119-auth-account-switch.mjs > "$D/web/tests/v119-auth-account-switch.mjs"
+          test "$(git hash-object "$D/web/tests/v119-auth-account-switch.mjs")" = 2eda3c216776407924b9ff5f87fb88f77a6b25ec
+          node --test "$D/web/tests/v119-auth-account-switch.mjs"
+          rm "$D/web/tests/v119-auth-account-switch.mjs"
+          U_VISUAL_VARIANT=after node --test "$D/web/tests/u1-time-theme-browser.test.mjs"
+          node --test --test-name-pattern='BK-05 Chrome actual stock|M1/M2 Chrome 骰子' "$D/web/tests/browser-viewport-smoke.test.mjs"
+          test -z "$(git -C "$D" status --porcelain)"
+  current-ui-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact independent verification
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=cd1a64d40edaab6526c7b9dcf017da99c90f482a
+          TREE=f877aea64488b6e849fc624adbdd8be6cf038bd9
+          D="$RUNNER_TEMP/v133-ui"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/u1-time-theme-browser.test.mjs
+          U_VISUAL_VARIANT=after node --test "$D/web/tests/u1-time-theme-browser.test.mjs"
+          node --test --test-name-pattern='Chrome：桌面→768px|Chrome M1：多人住宅商店' "$D/web/tests/browser-viewport-smoke.test.mjs"
+          test -z "$(git -C "$D" status --porcelain)"
