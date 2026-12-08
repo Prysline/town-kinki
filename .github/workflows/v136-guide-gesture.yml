@@ -1,0 +1,48 @@
+name: V136 TAP132 real guide gesture diagnostic (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v136-tap132-guide-gesture-20261209']
+permissions:
+  contents: read
+jobs:
+  guide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [original, observe, settle]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact failed synthetic tree, original or derived instrumentation
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=586f854d8838697604d6f2e04dd4464d70eb2e91
+          git cat-file -e "$TARGET^{commit}" || git fetch --no-tags origin "$TARGET"
+          D="$RUNNER_TEMP/v136"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 7c3a7e48e9484d997a2b1be33d5cff7ec46d6e92
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs
+          echo "V136_TAP132 mode=$VARIANT human=false original only when mode=original"
+          DEST="$D/web/tests/v136-guide-derived.test.mjs"
+          if [ "$VARIANT" = original ]; then
+            (cd "$D/web" && node --test --test-name-pattern='Chrome：桌面→768px' tests/browser-viewport-smoke.test.mjs)
+          else
+            test ! -e "$DEST"
+            node web/scripts/v136-guide-diagnosis.mjs "$D/web/tests/browser-viewport-smoke.test.mjs" "$DEST" "$VARIANT"
+            trap 'rm -f "$DEST"' EXIT
+            node --check "$DEST"
+            (cd "$D/web" && node --test --test-name-pattern='Chrome：桌面→768px' tests/v136-guide-derived.test.mjs)
+            rm "$DEST"
+          fi
+          test -z "$(git -C "$D" status --porcelain)"
