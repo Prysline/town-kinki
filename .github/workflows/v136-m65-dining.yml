@@ -1,0 +1,66 @@
+name: V136 M65 original dining differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v136-m65-dining-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [http, chrome, units]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original dining and physique checks
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=35d80b173cab2e7c91d50c9ccab2c42bba75d58b
+            TREE=e2791bc7aacebf68a52fedc2ef19e18440ef6e3a
+            SERVER=7dda58cda6043d047a7dfcdd85f651e086a14fa1
+          else
+            TARGET=b9a8ca6545f81a90f30a36f2dfa0734abc4d25bf
+            TREE=36b78c49114f93be45f04d25453f5290186ef4bc
+            SERVER=54f6144a67aa8ae8736d8ed5913124cc7c98322a
+          fi
+          D="$RUNNER_TEMP/v136-dining"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = "$SERVER"
+          if [ "$VARIANT" = after ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/src/snapshot-dining-projection.mjs)" = 65c5657a56da57086512f2b3798d4c52a66c6303
+          fi
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/src/server.mjs
+          echo "V136_M65 variant=$VARIANT kind=$KIND human=false"
+          case "$KIND" in
+            http)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+              (cd "$D/web" && node --test --test-name-pattern='單機獨立教室|單機 HTTP：健身房|食堂|用餐|第48階段單機完整循環' tests/server.test.mjs)
+              ;;
+            chrome)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+              (cd "$D/web" && node --test --test-name-pattern='Chrome M1：食堂|Chrome：健身房減重' tests/browser-viewport-smoke.test.mjs)
+              ;;
+            units)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/dining-stock.test.mjs)" = b5d095bbf2728c28405867f78dbc3edf45ae4302
+              test "$(git -C "$D" rev-parse HEAD:web/tests/dining.test.mjs)" = 5afd297e43db54285aa9f26a1081fb91b5164d71
+              test "$(git -C "$D" rev-parse HEAD:web/tests/meal-translation.test.mjs)" = 67d0cec80e23e89d9eefea88a2ae7f8cd3bd3185
+              (cd "$D/web" && node --test tests/dining.test.mjs tests/dining-stock.test.mjs tests/meal-translation.test.mjs)
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$D" status --porcelain)"
