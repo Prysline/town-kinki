@@ -1,3 +1,5 @@
+import {projectSnapshotTrainingJobs} from "./snapshot-training-jobs.mjs";
+import {projectSnapshotBank} from "./snapshot-bank-projection.mjs";
 import {settleSnapshotMarkets} from "./snapshot-market-rotation.mjs";
 import {createSessionIdentity} from "./session-identity.mjs";
 import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
@@ -327,14 +329,7 @@ function snapshot(user) {
     user: user ? { username: MODE === "solo" ? "單機玩家" : user.username } : null,
     character: updated,
     legacyPlayerIcon: updated ? legacyPlayerIcon(db,user.id) : { status: "none" },
-    bankAccount: updated ? bankOverview(db,user.id) : null,
-    bankTax: updated ? bankTaxOverview(db,user.id) : null,
-    bankLoan: updated ? bankLoanOverview(db,user.id,currentJob) : null,
-    bankLedger: updated ? bankLedger(db,user.id) : [],
-    bankTransferRules: MODE === "multi" && updated ? {
-      maxAmount: BANK_TRANSFER_LIMIT, newMemberDays: NEW_MEMBER_DAYS,
-      newMemberMaxExclusive: NEW_MEMBER_TRANSFER_LIMIT
-    } : null,
+    ...projectSnapshotBank({db,bankOverview,bankTaxOverview,bankLoanOverview,bankLedger,BANK_TRANSFER_LIMIT,NEW_MEMBER_DAYS,NEW_MEMBER_TRANSFER_LIMIT},user,updated,currentJob,MODE),
     currentJob: projectResidentJob(currentJob,updated),
     condition: updated ? conditionWithIllness(deriveCondition(updated,
       maxBodyEnergy(updated.stats),maxBrainEnergy(updated.stats),now),updated) : null,
@@ -425,35 +420,7 @@ function snapshot(user) {
     roomTypes: updated ? ROOM_TYPES : [],
     houseCatalog: updated ? publicHouseCatalog(houseCatalog, updated.townId, ownedHouses.length) : null,
     residents,
-    workCooldownMs: updated ? (updated.lastWorkAt === 0 ? 0 : Math.max(0, WORK_COOLDOWN_MS - (now - updated.lastWorkAt))) : 0,
-    schoolRemainingToday: updated ? updated.lastSchoolDay === today : false,
-    gymCooldownMs: updated ? Math.max(0, updated.gymReadyAt - now) : 0,
-    classroomCooldownMs: updated ? Math.max(0, (updated.classroomReadyAt??0) - now) : 0,
-    classroomCreditCards,
-    trainingLessons: updated ? trainingLessons.map(lesson => {
-      const cashReason=trainingAvailability(updated,lesson,now,today);
-      const creditReason=classroomCreditCards.length?
-        trainingAvailability(updated,lesson,now,today,"credit"):"沒有有效且屬於本人的原版信用卡";
-      return {
-        key:lesson.key,type:lesson.type,name:lesson.name,
-        price:lesson.price,energyCost:lesson.energyCost,
-        bodyCost:lesson.bodyCost,brainCost:lesson.brainCost,
-        weightLoss:lesson.weightLoss,gains:lesson.gains,
-        cooldownMs:lesson.cooldownMs,
-        cashReason,creditReason,
-        reason:cashReason&&classroomCreditCards.length&&creditReason===null?null:cashReason
-      };
-    }) : [],
-    jobs: updated ? jobs.map(job => ({
-      key: job.key, name: job.name, originalName: job.originalName,
-      translated: job.translated, rank: job.rank,
-      requirements: job.requirements, bmiMin: job.bmiMin, bmiMax: job.bmiMax,
-      gender: job.gender, minHeight: job.minHeight,
-      salary: job.salary, payEvery: job.payEvery, bonusRate: job.bonusRate,
-      raiseRate: job.raiseRate, bodyCost: job.bodyCost,
-      brainCost: job.brainCost, previousJob: job.previousJob,
-      reason: jobEligibility(updated, job)
-    })) : []
+    ...projectSnapshotTrainingJobs({WORK_COOLDOWN_MS,trainingAvailability,jobEligibility},updated,now,today,classroomCreditCards,trainingLessons,jobs)
   };
 }
 

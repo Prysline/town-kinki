@@ -52,7 +52,10 @@ test("兩則玩家商店錯誤與既有銀行帳簿品名只轉換顯示，玩�
   }
   assert.equal(displayBankLedgerAction("教室信用付款（受講料）"),"教室信用付款（學費）");
   assert.equal(displayBankLedgerAction("轉帳給：コンビニ店員"),"轉帳給：コンビニ店員");
-  assert.ok(app.includes('displayBankLedgerAction(item.action)'));
+  const bankView=read("../public/modules/bank-view.js");
+  assert.ok(bankView.includes('displayBankLedgerAction(item.action)'));
+  assert.ok(bankView.includes('import {displayBankLedgerAction} from "../game-display-translations.js";'));
+  assert.ok(app.includes('const {renderBank,updateLoanQuote}=createBankView({getState:()=>state,el,text,money,document});'));
 });
 test("六種聖誕獎品成功、容量不足及舊歷史都用共用品名；河中書名保持原規則",()=>{
   for(const [i,row] of SANTA_FIGHT_ITEMS.entries()){
