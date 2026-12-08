@@ -1,0 +1,2 @@
+# M62 主狀態工作／訓練／職業投影（M4/M5）
+基線 3ed164057cd59398a70e3c9279a61d65715f7ea7。原 snapshot 末七欄（工作、學校、健身房、教室冷卻、信用卡、課程、職業）及其原表達式逐字移到 projectSnapshotTrainingJobs；原位置 spread，反向還原 server 全文等於基線。保留已結算 updated、既有單次 now/today、先前取得的信用卡、同一陣列及原欄序，原現金→信用卡→下個課程→職業評估順序、無角色空值、原拒絕及例外。原 trainingAvailability/jobEligibility 真函式仍由 caller 傳入，不改 SQL、時鐘、稅基、交易、規則、住宅、背包或 A 實體券。三新增受控投影測試使用真 engine/training 規則與順序觀測；非真人、非真 HTTP，既有全套 HTTP/SQLite/Chrome 不變。預期本基線1073+3=1076，仍須 actual CI。回滾限定本切片。
