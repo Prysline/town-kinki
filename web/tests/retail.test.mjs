@@ -11,6 +11,9 @@ import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-use.mjs";
 import {initBankTables,settleBankInterest} from "../src/banking.mjs";
 import {initInventoryDirectSaleTables,sellOrdinaryInventoryCandidate} from "../src/inventory-direct-sale-transaction.mjs";
+import {initGiftTables,convertToGift,sendGift} from "../src/gift-shop.mjs";
+import {heldInventoryRows} from "../src/inventory-life.mjs";
+import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {parseLegacyInsurance,inventoryOverview,hasActiveHealthInsurance,buyHealthInsurance,DAY_MS} from "../src/inventory.mjs";
 import {parseLegacyRetailCatalog,retailItemDetails,initRetailTables,ensureRetailDay,listRetailStock,buyRetailItem,listRetailPurchases} from "../src/retail.mjs";
 const original=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));
@@ -653,6 +656,82 @@ test("普通出售原版明確零單價：舊正價回執schema升級、空白�
     assert.deepEqual(sellOrdinaryInventoryCandidate(db,2,bArgs),{...result,replayed:true});
     assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,aArgs),{...prior,replayed:true});
     assert.equal(db.prepare("SELECT COUNT(*) n FROM inventory_direct_sales").get().n,2);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("普通出售接入真百貨購入及受贈非食品：原版明確零價、未寄禮隔離、原序、回滾與重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-received-gift-sale-")),filename=join(dir,"sale.sqlite");
+  const giftNow=Date.parse("2026-11-20T12:00:00Z"),giftDay="2026-11-20";
+  let db;
+  try{
+    db=fixture(filename);
+    db.exec("ALTER TABLE characters ADD COLUMN name TEXT; UPDATE characters SET name=CASE user_id WHEN 1 THEN '寄件人' ELSE '收件人' END");
+    initGiftTables(db);initInventoryDirectSaleTables(db);
+    const paper=catalog.find(x=>x.name==="油取り紙");
+    assert.equal(paper.effect,"無");assert.equal(paper.durabilityUnit,"回");
+    ensureRetailDay(db,[paper],giftDay,randomIndex);
+    const buyArgs={...options("depart1",paper.sku,"gift_direct_buy"),now:giftNow,day:giftDay};
+    const bought=buyRetailItem(db,1,[paper],buyArgs);
+    const converted=convertToGift(db,1,{sourceLine:bought.sourceLine,quantity:3,
+      requestId:"gift_direct_convert",now:giftNow,hasBuilding:()=>true});
+    assert.equal(converted.moved,3);
+    const sendArgs={sourceLine:converted.giftSourceLine,quantity:2,recipientName:"收件人",
+      requestId:"gift_direct_send",now:giftNow};
+    const sent=sendGift(db,1,sendArgs);
+    const unsent=heldInventoryRows(db,1,giftNow).find(r=>r.source_line===converted.giftSourceLine);
+    const row=heldInventoryRows(db,2,giftNow).find(r=>r.source_line===sent.giftSourceLine);
+    assert.equal(unsent.category,"ギフト");
+    assert.equal(unsent.durability,1);
+    assert.equal(row.original_id,"__web_gift__");
+    assert.equal(row.category,"ギフト商品");assert.equal(row.effect,"無");assert.equal(row.durability,2);
+    const raw=JSON.parse(row.raw_fields_json);
+    assert.equal(raw[31],"0");assert.equal(raw[30],String(giftNow/1000));
+    assert.deepEqual(readLegacyMonoOrder(db,2),[row.id]);
+    assert.equal(projectPurchasedDirectSale(unsent,giftNow+60000),null);
+    const bad=[...raw];bad[31]="1";
+    assert.equal(projectPurchasedDirectSale({...row,raw_fields_json:JSON.stringify(bad)},giftNow+60000),null);
+    const blank=[...raw];blank[31]="";
+    assert.equal(projectPurchasedDirectSale({...row,raw_fields_json:JSON.stringify(blank)},giftNow+60000),null);
+    const food=[...raw];food[9]="食料品";
+    assert.equal(projectPurchasedDirectSale({...row,effect:"食料品",raw_fields_json:JSON.stringify(food)},giftNow+60000),null);
+    const args={itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,
+      requestId:"gift_direct_sale",day:giftDay,now:giftNow+60000};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order",
+      "legacy_inventory_identity","retail_purchases","retail_stock","gift_events","gift_mail_messages",
+      "bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const prior=snapshot(),seen=legacyInventorySeenLine(db,2);
+    assert.equal(projectPurchasedDirectSale(row,args.now).price,0);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,{...args,now:giftNow+59999}),/purchase-wait/);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,args),/not-found/);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,itemId:unsent.id,sourceLine:unsent.source_line,
+      name:unsent.original_name,category:unsent.category,requestId:"gift_direct_unsent"}),/not-found/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("CREATE TRIGGER reject_received_gift_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'gift sale receipt fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,args),/gift sale receipt fault/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("DROP TRIGGER reject_received_gift_sale");
+    const result=sellOrdinaryInventoryCandidate(db,2,args);
+    assert.deepEqual(result,{itemId:row.id,sourceLine:row.source_line,name:row.original_name,
+      category:row.category,amount:0,replayed:false});
+    assert.deepEqual(heldInventoryRows(db,2,args.now),[]);
+    assert.deepEqual(readLegacyMonoOrder(db,2),[]);
+    assert.equal(legacyInventorySeenLine(db,2),seen);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,
+      prior.characters.find(x=>x.user_id===2).money);
+    for(const table of ["gift_events","gift_mail_messages","retail_purchases","retail_stock"])
+      assert.deepEqual(snapshot()[table],prior[table]);
+    assert.deepEqual(snapshot().legacy_inventory_items.filter(x=>x.user_id===1),
+      prior.legacy_inventory_items.filter(x=>x.user_id===1));
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(buyRetailItem(db,1,[paper],buyArgs),{...bought,replayed:true});
+    const replay=sendGift(db,1,sendArgs);
+    assert.equal(replay.replayed,true);assert.equal(replay.giftSourceLine,sent.giftSourceLine);
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,2,args),{...result,replayed:true});
+    assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

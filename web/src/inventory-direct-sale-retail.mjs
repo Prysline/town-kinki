@@ -5,16 +5,19 @@ import {projectDirectSale} from "./inventory-direct-sale-source.mjs";
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 
-// Only origins whose real purchase path writes the numeric held-row f31.
-// Keep this allowlist narrow: no assumption that a blank acquisition price is zero.
+// Only reviewed acquisition paths writing a numeric held-row f31.
+// Received gifts have an explicit zero, not a blank acquisition price.
 export function projectPurchasedDirectSale(row,now){
-  if(!row||!["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__"].includes(row.original_id)||
+  if(!row||!["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__","__web_gift__"].includes(row.original_id)||
      // Frozen treasure pool only grants ordinary count-unit inventory; the sole
      // day-unit prize is the excluded final entry and has an immediate effect.
      (row.original_id==="__web_treasure__"&&(row.durability_unit!=="回"||row.effect!=="無"))||
      // Fishing catches share the origin, but all twelve obtainable catches
      // preserve an empty f31. Only the actual purchased bait category is covered.
      (row.original_id==="__web_fishing__"&&(row.category!=="餌"||row.durability_unit!=="回"||row.effect!=="無"))||
+     // Only the verified non-food, ordinary count-unit received-gift path.
+     // The same origin also holds converted, unsent gifts; never sell those.
+     (row.original_id==="__web_gift__"&&(row.category!=="ギフト商品"||row.durability_unit!=="回"||row.effect!=="無"))||
      row.category==="ギフト"||row.original_name==="健康保険"||row.original_name==="クーポン"||
      row.original_name==="クレジットカード"||row.effect==="クレジット"||
      !integer(now)||!integer(row.id)||row.id===0||
@@ -27,7 +30,8 @@ export function projectPurchasedDirectSale(row,now){
      f[1]!==row.original_name||f[9]!==row.effect||
      !field(f[21])||Number(f[21])!==row.durability||
      f[22]!==row.durability_unit||!field(f[30])||
-     Number(f[30])!==row.purchased_at||!field(f[31])||!field(f[23]))return null;
+     Number(f[30])!==row.purchased_at||!field(f[31])||!field(f[23])||
+     (row.original_id==="__web_gift__"&&f[31]!=="0"))return null;
   const life=inventoryLife(row,now);
   if(!life.visible||life.remaining<=0||row.purchased_at>Math.floor(now/1000))return null;
   const usage=row.web_remaining;

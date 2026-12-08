@@ -12,7 +12,9 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 // The quote adapter still rejects any treasure row outside the verified count-unit, 無 effect path.
 // Fishing contributes its verified append/in-place order; only purchased bait has a reviewed numeric quote.
 // A catch with blank f31 stays a non-saleable row in this candidate, not a market-price or zero-price sale.
-const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__"]);
+// Gift conversion and receipt have reviewed in-place / append order. The
+// quote still rejects unsent gifts, food, special assets and nonzero receipt prices.
+const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__","__web_gift__"]);
 
 const saleSchema=`
     CREATE TABLE IF NOT EXISTS inventory_direct_sales(
