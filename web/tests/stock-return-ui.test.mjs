@@ -19,7 +19,10 @@ test("BK-05 SPA return semantics: original completed town actions, not GET/poll/
   assert.equal(returnReceiptKey("bank/transfer",{requestId:"abcdefgh"}),"stock_return_bank_transfer_abcdefgh");
   assert.equal(returnReceiptKey("manual",{},()=>"abcdefghijkl"),"stock_return_abcdefghijkl");
   const script=readFileSync(new URL("../public/app.js",import.meta.url),"utf8");
-  assert.match(script,/if\(data!==undefined&&shouldReturnToTown\(path,data,result\)\)/);
+  const client=readFileSync(new URL("../public/modules/api-client.js",import.meta.url),"utf8");
+  assert.match(client,/if\(data!==undefined&&shouldReturnToTown\(path,data,result\)\)/);
+  assert.match(script,/import \{createApiClient\} from "\.\/modules\/api-client\.js";/);
+  assert.ok(script.includes('const api=createApiClient({fetch:(...args)=>fetch(...args),shouldReturnToTown,returnTownFor,returnReceiptKey});'));
   const poll=script.slice(script.lastIndexOf("setInterval(async () => {"));
   assert.match(poll,/const next=await api\("state"\);/);
   assert.match(poll,/state=next;render\(\);/);
