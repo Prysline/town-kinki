@@ -10,7 +10,9 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 // Recycle purchase and treasure grants have reviewed append/in-place and stored f31 contracts.
 // Ordinary sale is not a return to the recycle shelf or a new treasure draw.
 // The quote adapter still rejects any treasure row outside the verified count-unit, 無 effect path.
-const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__"]);
+// Fishing contributes its verified append/in-place order; only purchased bait has a reviewed numeric quote.
+// A catch with blank f31 stays a non-saleable row in this candidate, not a market-price or zero-price sale.
+const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__"]);
 
 const saleSchema=`
     CREATE TABLE IF NOT EXISTS inventory_direct_sales(

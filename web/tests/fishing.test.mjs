@@ -1,3 +1,6 @@
+import {initBankTables} from "../src/banking.mjs";
+import {readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 import {createFishingRoutes} from "../src/routes/fishing.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -465,6 +468,71 @@ test("普通持有物跨來源身份：買餌與漁獲新列、原交易回滾�
     assert.deepEqual(buy(db,sku,"fish_cross_buy",now+100000),{...bait,replayed:true});
     assert.deepEqual(cast(db,bait.sourceLine,"fish_cross_cast",now+100000,noRng),{...caught,replayed:true});
     assert.deepEqual(sell(db,caught.catchSourceLine,"fish_cross_sell",now+100000,noRng),{...sold,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("普通出售接入真販售1魚餌：出釣後剩餘耐久、漁獲空價隔離、原序回滾與重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-fishing-direct-")),filename=join(dir,"sale.sqlite");
+  let db;
+  try{
+    db=setup({filename});
+    db.exec("ALTER TABLE characters ADD COLUMN bank INTEGER NOT NULL DEFAULT 0");
+    initBankTables(db);initInventoryDirectSaleTables(db);
+    const item=source.bait.find(x=>x.name==="魚ルアー（小）");
+    assert.equal(item.price,500);assert.equal(item.durability,5);
+    const first=buy(db,item.sku,"fish_direct_tx_buy");
+    const row=held(db)[0],raw=JSON.parse(row.raw_fields_json);
+    assert.equal(raw[31],"100");
+    assert.deepEqual(readLegacyMonoOrder(db,1),[row.id]);
+    const args={itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,
+      requestId:"fish_direct_tx_sale",day,now:now+60000};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order",
+      "legacy_inventory_identity","fishing_transactions","fishing_bait_stock","fishing_stock_day",
+      "fishing_cooldown","inventory_direct_sales","bank_accounts","bank_tax_state",
+      "bank_tax_assessments","bank_ledger","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,now:now+59999}),/purchase-wait/);
+    assert.deepEqual(snapshot(),before);
+    const caught=cast(db,first.sourceLine,"fish_direct_tx_cast",now,()=>0);
+    assert.equal(caught.caught,true);
+    const later=now+Math.max(60000,Number(raw[23])*60000);
+    const saleArgs={...args,now:later};
+    const rows=heldInventoryRows(db,1,later);
+    const bait=rows.find(x=>x.id===row.id),fish=rows.find(x=>x.source_line===caught.catchSourceLine);
+    assert.equal(bait.web_remaining,4);
+    assert.equal(fish.original_name,"小魚");assert.equal(JSON.parse(fish.raw_fields_json)[31],"");
+    assert.deepEqual(readLegacyMonoOrder(db,1),[row.id,fish.id]);
+    assert.equal(projectPurchasedDirectSale(bait,later).price,400);
+    const prior=snapshot(),seen=legacyInventorySeenLine(db,1);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,saleArgs),/not-found/);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...saleArgs,itemId:fish.id,sourceLine:fish.source_line,
+      name:fish.original_name,category:fish.category,requestId:"fish_direct_tx_blank"}),/blocked-row/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("CREATE TRIGGER reject_fish_direct BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'fish sale receipt fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,saleArgs),/fish sale receipt fault/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("DROP TRIGGER reject_fish_direct");
+    const result=sellOrdinaryInventoryCandidate(db,1,saleArgs);
+    assert.deepEqual(result,{itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,amount:400,replayed:false});
+    assert.equal(balance(db),99900);
+    assert.deepEqual(held(db).map(x=>x.id),[fish.id]);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[fish.id]);
+    assert.equal(legacyInventorySeenLine(db,1),seen);
+    for(const table of ["fishing_transactions","fishing_bait_stock","fishing_stock_day","fishing_cooldown"])
+      assert.deepEqual(snapshot()[table],prior[table]);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=2").get().money,100000);
+    const market=sell(db,fish.source_line,"fish_direct_tx_market",later,()=>0);
+    assert.equal(market.paid,51);assert.equal(balance(db),99951);
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(buy(db,item.sku,"fish_direct_tx_buy"),{...first,replayed:true});
+    assert.deepEqual(cast(db,first.sourceLine,"fish_direct_tx_cast",now,()=>{throw Error("unexpected draw");}),{...caught,replayed:true});
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,saleArgs),{...result,replayed:true});
+    assert.deepEqual(sell(db,fish.source_line,"fish_direct_tx_market",later,()=>{throw Error("unexpected draw");}),{...market,replayed:true});
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
