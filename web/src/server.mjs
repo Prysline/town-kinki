@@ -1,3 +1,4 @@
+import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
 import {projectSnapshotTrainingJobs} from "./snapshot-training-jobs.mjs";
 import {projectSnapshotBank} from "./snapshot-bank-projection.mjs";
 import {settleSnapshotMarkets} from "./snapshot-market-rotation.mjs";
@@ -328,11 +329,7 @@ function snapshot(user) {
     onsen:updated?onsenOverview(db,user.id,onsenConfig,now):null,
     stock:updated?stockOverview(db,user.id):null,
     cockroachChallenge: updated ? getCockroachChallenge(db,user.id,now) : null,
-    hospital: updated ? getTreatmentQuote(updated,hasActiveHealthInsurance(db,user.id,insuranceItem,now)) : null,
-    insurance: updated ? inventoryOverview(db,user.id,insuranceItem,now) : null,
-    insurancePurchases: updated ? listInsurancePurchases(db,user.id) : [],
-    legacyInventory: updated ? listLegacyInventoryItems(db,user.id,50,retailItemDetails,now) : [],
-    inventoryCapacity: updated ? inventorySlotUsage(db,user.id,now) : null,
+    ...projectSnapshotInventory({db,getTreatmentQuote,hasActiveHealthInsurance,inventoryOverview,insuranceItem,listInsurancePurchases,listLegacyInventoryItems,retailItemDetails,inventorySlotUsage},user,updated,now),
     retailAvailable,retailGoods,retailDay:updated?today:null,
     retailPurchases:updated?listRetailPurchases(db,user.id):[],
     vendingAvailable,vendingGoods,
