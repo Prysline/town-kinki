@@ -1,0 +1,69 @@
+name: V132 M54 original market differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v132-m54-market-original-diff-20261208']
+permissions:
+  contents: read
+jobs:
+  market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [retail, vending, dining, fishing]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact historical formal pair, original scenarios
+        env:
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          A="$RUNNER_TEMP/v132-before"
+          B="$RUNNER_TEMP/v132-after"
+          C="$RUNNER_TEMP/v132-session"
+          git worktree add --detach "$A" 224d5323f3e5c57ac3d1af305c05177268e5b40f
+          git worktree add --detach "$B" 85ef8091353bf60c4ab2f46bac951c11a1df8483
+          test "$(git -C "$A" rev-parse HEAD^{tree})" = dd67ad4a218046e0ac438029e89a4447a6434f67
+          test "$(git -C "$B" rev-parse HEAD^{tree})" = 2c394b60ed980f2c3f743e64108103853dc16d28
+          test "$(git -C "$B" rev-parse HEAD:web/src/snapshot-market-rotation.mjs)" = 92660e4fb9c45458f6e39114508f4b6f137cdada
+          git -C "$A" rev-parse HEAD HEAD^{tree}
+          git -C "$B" rev-parse HEAD HEAD^{tree}
+          echo "V132_M54_EXACT kind=$KIND controlled=true human=false"
+          case "$KIND" in
+            retail)
+              git show 3310bcc7f9542341563a82c206d7fa09ad5fa5c1:web/scripts/v13-retail-ui-diff.mjs > "$RUNNER_TEMP/v19-original.mjs"
+              node web/scripts/v132-retail-pin-adapter.mjs "$RUNNER_TEMP/v19-original.mjs" "$RUNNER_TEMP/v132-retail.mjs"
+              git hash-object "$RUNNER_TEMP/v132-retail.mjs"
+              node "$RUNNER_TEMP/v132-retail.mjs" "$A" "$B"
+              ;;
+            vending)
+              test "$(git hash-object web/scripts/v26-vending-diff.mjs)" = ee25f554ee86f2181ea6b56080daac4fb0630fa1
+              test "$(git hash-object web/scripts/v26-vending-scenario.mjs)" = 450ebf3eaa39101192765b8c2478580dd2028530
+              node web/scripts/v26-vending-diff.mjs "$A" "$B"
+              ;;
+            dining)
+              test "$(git hash-object web/scripts/v32-dining-diff.mjs)" = 44ba0114e7d00ae052b784361ea1c7a00eca237c
+              test "$(git hash-object web/scripts/v32-dining-scenario.mjs)" = 6541ceca3cb201cc601f63961e79f5dc40a934d3
+              git worktree add --detach "$C" 9db8c6b25310a779e4832bb874ac036b208e9c3c
+              test "$(git -C "$C" rev-parse HEAD^{tree})" = b7b29e2c20af93947baa6ec49a87e35a3d028ee2
+              git -C "$C" rev-parse HEAD HEAD^{tree}
+              node web/scripts/v32-dining-diff.mjs "$A" "$B" "$C"
+              test -z "$(git -C "$C" status --porcelain)"
+              ;;
+            fishing)
+              test "$(git hash-object web/scripts/v37-fishing-diff.mjs)" = d84a0b41677e868031e662739c8b302a380162e0
+              test "$(git hash-object web/scripts/v37-fishing-scenario.mjs)" = 5cb5cac3e980d74411ad03663032aa95c3fc31c3
+              node web/scripts/v37-fishing-diff.mjs "$A" "$B"
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$A" status --porcelain)"
+          test -z "$(git -C "$B" status --porcelain)"
