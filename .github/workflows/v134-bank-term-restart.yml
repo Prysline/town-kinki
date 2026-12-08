@@ -1,0 +1,46 @@
+name: V134 bank term restart independent (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v134-bank-term-restart-20261209']
+permissions:
+  contents: read
+jobs:
+  bank:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [solo, multi]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal original plus independent process restart
+        env:
+          V134_MODE: ${{ matrix.mode }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v134-bank"
+          git worktree add --detach "$D" b2aa549a8af552d9369ab85f41b8e438d7daf2bc
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 66010d44b57d5c503a7fa259bbe3994f2fb90423
+          test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          if [ "$V134_MODE" = solo ]; then
+            node --test --test-name-pattern='單機：普通與定期存款' "$D/web/tests/server.test.mjs"
+          else
+            node --test --test-name-pattern='多人：普通帳戶與定期' "$D/web/tests/server.test.mjs"
+          fi
+          DEST="$D/web/tests/v134-bank-term-derived.mjs"
+          test ! -e "$DEST"
+          cat "$D/web/tests/server.test.mjs" web/scripts/v134-bank-term-restart.mjs > "$DEST"
+          trap 'rm -f "$DEST"' EXIT
+          node --check "$DEST"
+          node --test --test-name-pattern='V134 真 HTTP/SQLite' "$DEST"
+          rm "$DEST"
+          test -z "$(git -C "$D" status --porcelain)"
