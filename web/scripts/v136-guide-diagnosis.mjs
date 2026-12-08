@@ -2,7 +2,11 @@ import {readFileSync,writeFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const [src,dst,mode]=process.argv.slice(2);
 assert.ok(["observe","settle"].includes(mode));
-let source=readFileSync(src,"utf8");
+const full=readFileSync(src,"utf8");
+const first=full.indexOf('test("Chrome：桌面→768px');
+const end=full.indexOf("\ntest(",first+1);
+assert.ok(first>=0&&end>first,"original test block found");
+let source=full.slice(first,end);
 const inject=(needle,replacement)=>{assert.equal(source.split(needle).length,2,"unique source anchor");source=source.replace(needle,replacement);};
 const anchor="    await click(chrome,'#solo-play-guide button[data-facility=\"fishing-panel\"]');";
 inject(anchor,"    await evaluate(chrome,\"(function(){\\n const guide=\\\"#solo-play-guide button[data-facility='inventory-panel']\\\";\\n const state=()=>{const b=document.querySelector(guide),r=b?.getBoundingClientRect();return {t:performance.now(),y:scrollY,x:scrollX,rect:r?[r.x,r.y,r.width,r.height]:null,hidden:document.querySelector(\\\"#inventory-panel\\\")?.hidden,aria:document.querySelector(\\\"#profile-tab-inventory\\\")?.getAttribute(\\\"aria-selected\\\"),compact:document.querySelector(\\\"#compact-status\\\")?.hidden,active:document.activeElement?.id||\\\"\\\",dialog:document.querySelector(\\\"#result-dialog\\\")?.open}};\\n const out={events:[],frames:[],state,stop:false};window.__v136Guide=out;\\n for(const type of [\\\"pointerdown\\\",\\\"mousedown\\\",\\\"pointerup\\\",\\\"mouseup\\\",\\\"click\\\",\\\"scroll\\\",\\\"focusin\\\"]){document.addEventListener(type,e=>{if(out.stop)return;const t=e.target,b=t?.closest?.(\\\"button[data-facility]\\\"),hit=Number.isFinite(e.clientX)&&Number.isFinite(e.clientY)?document.elementFromPoint(e.clientX,e.clientY):null;if(out.events.length<240)out.events.push({type,trusted:e.isTrusted,target:t?.id||t?.tagName,facility:b?.dataset.facility||null,hit:hit?.closest?.(\\\"button[data-facility]\\\")?.dataset.facility||hit?.id||hit?.tagName||null,px:e.clientX,py:e.clientY,...state()});},true);}\\n const frame=()=>{if(out.stop)return;if(out.frames.length<240)out.frames.push(state());requestAnimationFrame(frame);};requestAnimationFrame(frame);return true;\\n})()\");\n"+anchor);
@@ -10,4 +14,4 @@ const target="    await click(chrome,'#solo-play-guide button[data-facility=\"in
 const waitCode="    const settled=await evaluate(chrome,\"(async function(){const p=window.__v136Guide;let stable=0,last=null;for(let i=0;i<120;i++){await new Promise(requestAnimationFrame);const s=p.state(),key=JSON.stringify([s.x,s.y,s.rect,s.compact]);stable=key===last?stable+1:0;last=key;if(stable>=10)return {stable,frames:i+1};}return {stable,frames:120};})()\");\n    console.log(\"V136_GUIDE_SETTLED \"+JSON.stringify(settled));assert.ok(settled.stable>=10,\"bounded stable geometry before real click\");\n";
 const traceCode="    }finally{const trace=await evaluate(chrome,\"(function(){const q=window.__v136Guide;q.stop=true;return {events:q.events,frames:q.frames,final:q.state()};})()\");console.log(\"V136_GUIDE_TRACE \"+JSON.stringify({mode:"+JSON.stringify(mode)+",...trace}));}";
 inject(target,(mode==="settle"?waitCode:"")+"    try{\n"+target+"\n"+traceCode);
-writeFileSync(dst,source);
+writeFileSync(dst,full.slice(0,first)+source+full.slice(end));

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [original, observe, settle]
+        variant: [observe, settle]
     steps:
       - uses: actions/checkout@v4
         with:
