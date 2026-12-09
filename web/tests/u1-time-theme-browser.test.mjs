@@ -935,6 +935,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
       await capture(chrome,"solo-game-"+phase+"-1440",manifest);
     }
     await retailOffice(chrome,"solo",manifest);
+    await multiCardOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -967,6 +968,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diningOffice(chrome,"multi",manifest);
     await housingOffice(chrome,"multi",manifest);
     await retailOffice(chrome,"multi",manifest);
+    await multiCardOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1542,3 +1544,95 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
     await stop();rmSync(root,{recursive:true,force:true});
   }
 });
+
+/* U5g.6: native course selection, exact source odds and true server
+   draw/settlement, shared multiplier, solo interval and persistence. */
+async function multiCardOffice(cdp,mode,manifest){
+  const panel="#arcade-cardw-panel";
+  const open=async()=>{
+    await click(cdp,"#facility-tab-games");
+    await until(cdp,"!document.querySelector('#facility-pane-games').hidden&&document.querySelector('#arcade-cardw-quote').textContent.includes('目前共用倍率')","actual Multi Card facility");
+  };
+  const read=()=>evaluate(cdp,"(async()=>{const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);"+
+    "const s=await r.json(),p=document.querySelector('#arcade-cardw-panel'),bounds=p.getBoundingClientRect(),sel=p.querySelector('#arcade-cardw-course'),"+
+    "controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const b=e.getBoundingClientRect();return {height:b.height,inside:b.left>=bounds.left-1&&b.right<=bounds.right+1}});"+
+    "return {info:s.multiCard,ms:s.gameTimeMs,cash:s.character.money,bank:s.character.bank,course:Number(sel.value),"+
+    "options:[...sel.options].map(o=>({value:Number(o.value),text:o.textContent})),disabled:p.querySelector('#arcade-cardw-submit').disabled,"+
+    "status:p.querySelector('#arcade-cardw-status').textContent,quote:p.querySelector('#arcade-cardw-quote').textContent,"+
+    "result:p.querySelector('#arcade-cardw-result').textContent,history:p.querySelector('#arcade-cardw-history').textContent,"+
+    "rows:p.querySelectorAll('#arcade-cardw-history li').length,controls,border:getComputedStyle(p.querySelector('#arcade-cardw-quote')).borderLeftWidth,"+
+    "overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};})()");
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const units=[10000,100000,1000000,10000000,100000000],thresholds=[80,65,50,35,20];
+  const check=x=>{
+    assert.deepEqual(x.options.map(o=>o.value),[0,1,2,3,4]);
+    assert.deepEqual(x.info.courses.map(c=>c.unit),units);
+    assert.deepEqual(x.info.courses.map(c=>c.displayPercent),thresholds);
+    assert.deepEqual(x.info.courses.map(c=>c.actualPercent),thresholds.map(n=>n-1));
+    assert.ok(x.info.courses.every(c=>c.originalCooldownMinutes===0&&c.stake===c.unit*x.info.cardCount));
+    for(const o of x.options){assert.ok(o.text.includes(thresholds[o.value]+"%")&&o.text.includes((thresholds[o.value]-1)+"%"));}
+    const c=x.info.courses[x.course];
+    assert.ok(x.quote.includes("目前共用倍率 "+x.info.cardCount)&&x.quote.includes(money(c.unit))&&x.quote.includes(money(c.stake))&&x.quote.includes("原版畫面機率 "+c.displayPercent+"%")&&x.quote.includes("實際執行機率 "+c.actualPercent+"%")&&x.quote.includes(money(x.cash)));
+    assert.equal(x.rows,x.info.history.length);
+    if(VARIANT==="after"){assert.equal(x.border,"3px");assert.ok(!x.overflow&&x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+  };
+  const choose=async(key,code,value)=>{
+    await evaluate(cdp,"document.querySelector('#arcade-cardw-course').focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),"arcade-cardw-course");
+    for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#arcade-cardw-course').value==="+JSON.stringify(String(value)),"native Multi Card course");
+  };
+  const screens=async(stage,selector)=>{
+    for(const [w,h] of SIZES){
+      await viewport(cdp,w,h);const x=await read();check(x);
+      await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-cardw-"+stage+"-"+w,manifest);
+    }
+  };
+  const receipt=async fragment=>{
+    await until(cdp,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(fragment)+")","actual Multi Card receipt");
+    await closeResult(cdp);await until(cdp,"document.querySelector('#result-dialog')?.open===false","Multi Card receipt closed");
+  };
+  await open();const initial=await read();check(initial);
+  assert.equal(initial.info.available,mode==="solo");assert.equal(initial.info.cardCount,1);
+  assert.equal(initial.info.soloRepeatMs,5000);assert.equal(initial.info.readyAt,null);assert.equal(initial.info.lastPlayerIsMe,false);
+  assert.deepEqual(initial.info.history,[]);assert.equal(initial.info.multiplayerAdjacentRepeatBlocked,false);
+  await viewport(cdp,375,812);await choose("End",35,4);
+  const expensive=await read();check(expensive);assert.ok(expensive.cash<expensive.info.courses[4].stake);assert.equal(expensive.disabled,true);assert.match(expensive.quote,/現金不足/);
+  await screens("expensive","#arcade-cardw-quote");
+  await choose("Home",36,0);const before=await read();check(before);
+  assert.equal(before.disabled,mode!=="solo"||before.cash<units[0]);
+  await screens("first","#arcade-cardw-quote");
+  await click(cdp,panel+" .explain>summary");assert.equal(await evaluate(cdp,"document.querySelector('#arcade-cardw-panel .explain').open"),true);
+  await click(cdp,panel+" .explain>summary");
+  if(mode==="solo"){
+    assert.ok(before.cash>=units[0]);assert.equal(before.disabled,false);
+    const native=cdp.expectConfirm("確認挑戰多卡");
+    const [prompt]=await Promise.all([native,click(cdp,"#arcade-cardw-submit")]);
+    assert.ok(prompt.includes(money(units[0]))&&prompt.includes("當前共用倍率 1")&&prompt.includes("真實成功機率 79%"));
+    await receipt("多卡抽出");
+    const played=await read();check(played);const r=played.info.history[0];
+    assert.equal(played.rows,1);assert.equal(r.course,0);assert.equal(r.cardsBefore,1);assert.equal(r.stake,units[0]);
+    assert.equal(r.displayPercent,80);assert.equal(r.actualPercent,79);
+    assert.ok(Number.isInteger(r.roll)&&r.roll>=1&&r.roll<=100);assert.equal(r.won,r.roll<80);
+    assert.equal(r.delta,r.won?r.stake:-r.stake);assert.equal(r.cardsAfter,r.won?2:1);
+    assert.equal(played.info.cardCount,r.cardsAfter);assert.equal(played.info.lastPlayerIsMe,true);
+    assert.equal(played.info.readyAt,r.playedAt+5000);assert.equal(played.info.multiplayerAdjacentRepeatBlocked,false);
+    assert.equal(played.cash,before.cash+r.delta);assert.equal(played.bank,before.bank);
+    assert.ok(played.result.includes("抽到"+r.roll)&&played.result.includes(money(r.stake))&&played.result.includes(r.cardsBefore+" → "+r.cardsAfter));
+    assert.ok(played.history.includes("抽到"+r.roll));
+    await screens("result","#arcade-cardw-result");
+    const url=await evaluate(cdp,"location.href");await navigate(cdp,url);
+    await until(cdp,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","Multi Card reload");
+    await open();const restored=await read();assert.deepEqual(restored.info,played.info);assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);
+    await click(cdp,'#solo-time-panel button[data-advance="5m"]');
+    await receipt("已將單機遊戲時間快轉 5 分鐘");
+    const advanced=await read();assert.ok(advanced.ms>=r.playedAt+5000);assert.deepEqual(advanced.info.history,played.info.history);
+    assert.equal(advanced.disabled,advanced.cash<advanced.info.courses[0].stake);
+    console.log("U5G6_MULTICARD "+JSON.stringify({mode,realRng:true,nativeConfirm:true,round:r,cashBefore:before.cash,cashAfter:played.cash,bankUnchanged:true,readyAt:played.info.readyAt,reload:true,fastForward:true,widths:[1440,768,375],human:false}));
+  }else{
+    assert.equal(before.disabled,true);assert.match(before.status,/沒有遊樂中心/);assert.equal(before.cash,initial.cash);assert.equal(before.bank,initial.bank);assert.deepEqual(before.info,initial.info);
+    console.log("U5G6_MULTICARD "+JSON.stringify({mode,unconfigured:true,disabled:true,widths:[1440,768,375],human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
