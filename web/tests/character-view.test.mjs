@@ -30,16 +30,20 @@ test("M48 角色能力顯示：原分組順序、文字、安全 DOM 與正規�
 });
 
 test("M48 固定角色摘要：保留顯示欄位、能量夾限與即時上限",()=>{
-  const fields=new Map(),bars={"compact-body-bar":{},"compact-brain-bar":{}};
+  const fields=new Map(),bars={"compact-body-bar":{},"compact-brain-bar":{},"body-energy-bar":{},"brain-energy-bar":{}};
   const deps={state:{maxBodyEnergy:100,maxBrainEnergy:40},text:(id,value)=>fields.set(id,value),money:n=>n+" 元",el:id=>bars[id]};
   const character={name:"角色",bodyEnergy:120,brainEnergy:-3,money:8,bank:9};
   renderCharacterCompactStatus(character,deps);
   assert.deepEqual([...fields],[["compact-character-name","角色"],["compact-body-energy","120 / 100"],["compact-brain-energy","-3 / 40"],["compact-money","8 元"],["compact-bank","9 元"]]);
   assert.equal(bars["compact-body-bar"].value,100);
   assert.equal(bars["compact-brain-bar"].value,0);
+  assert.equal(bars["body-energy-bar"].value,100);
+  assert.equal(bars["brain-energy-bar"].value,0);
   deps.state={maxBodyEnergy:0,maxBrainEnergy:80};
   renderCharacterCompactStatus({...character,brainEnergy:20},deps);
   assert.equal(bars["compact-body-bar"].value,0);
   assert.equal(bars["compact-brain-bar"].value,25);
+  assert.equal(bars["body-energy-bar"].value,0);
+  assert.equal(bars["brain-energy-bar"].value,25);
   assert.equal(fields.get("compact-brain-energy"),"20 / 80");
 });
