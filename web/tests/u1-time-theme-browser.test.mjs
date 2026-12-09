@@ -406,6 +406,32 @@ async function capture(cdp,name,manifest){
   writeFileSync(join(CAPTURE,name+".png"),bytes);
   manifest.push({file:name+".png",bytes:bytes.length});
 }
+// A #146: test the real energy display, not a second gameplay calculation.
+async function assertResidentEnergyPhase(cdp,mode,phase,width){
+  const readings=await evaluate(cdp,`["body","brain"].map(kind=>{
+    const number=document.getElementById(kind+"-energy");
+    const bar=document.getElementById(kind+"-energy-bar");
+    const compact=document.getElementById("compact-"+kind+"-bar");
+    const [current,max]=number.textContent.split("/").map(Number);
+    const r=bar.getBoundingClientRect(),row=number.parentElement.getBoundingClientRect();
+    return {kind,current,max,value:bar.value,compact:compact.value,
+      number:number.textContent,compactNumber:document.getElementById("compact-"+kind+"-energy").textContent,
+      count:document.querySelectorAll("#"+kind+"-energy-bar").length,
+      width:r.width,height:r.height,visible:bar.checkVisibility(),maxValue:bar.max,
+      compactHeight:parseFloat(getComputedStyle(compact).height),
+      label:bar.getAttribute("aria-label"),fits:r.left>=row.left-1&&r.right<=row.right+1};
+  })`);
+  for(const x of readings){
+    assert.ok(Number.isFinite(x.current)&&Number.isFinite(x.max)&&x.max>0,JSON.stringify(x));
+    assert.equal(x.number,x.compactNumber);
+    assert.equal(x.count,1);assert.equal(x.maxValue,100);
+    assert.equal(x.value,Math.max(0,Math.min(100,x.current/x.max*100)));
+    assert.equal(x.value,x.compact);assert.ok(x.visible&&x.width>0&&x.fits,JSON.stringify(x));
+    assert.equal(x.height,4);assert.equal(x.compactHeight,8);
+    assert.equal(x.label,x.kind==="body"?"身體能量比例":"頭腦能量比例");
+  }
+  console.log("A146_ENERGY_PHASE "+JSON.stringify({mode,phase,width,readings,human:false}));
+}
 async function views(cdp,mode,screen,phase,mapSelector,manifest){
   for(const [width,height] of SIZES){
     await top(cdp);
@@ -440,7 +466,7 @@ async function views(cdp,mode,screen,phase,mapSelector,manifest){
     }
     await capture(cdp,mode+"-"+screen+"-"+phase+"-"+width,manifest);
     if(screen==="game"){
-      if(VARIANT==="after"){await assertResidentCards(cdp);await assertResidentDetails(cdp);}
+      if(VARIANT==="after"){await assertResidentCards(cdp);await assertResidentDetails(cdp);await assertResidentEnergyPhase(cdp,mode,phase,width);}
       await evaluate(cdp,"document.querySelector('#money').scrollIntoView({behavior:'instant',block:'center'});true");
       await pause(250);
       await capture(cdp,mode+"-resident-"+phase+"-"+width,manifest);
@@ -944,6 +970,16 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
       await assertTheme(chrome,phase,"#town-map");
       assert.equal((await state(chrome)).name,"U視覺居民");
       await capture(chrome,"solo-game-"+phase+"-1440",manifest);
+      if(VARIANT==="after"){
+        for(const [width,height] of SIZES){
+          await viewport(chrome,width,height);
+          await assertTheme(chrome,phase,"#town-map");
+          await assertResidentEnergyPhase(chrome,"solo",phase,width);
+          await evaluate(chrome,"document.querySelector('#body-energy-bar').scrollIntoView({behavior:'instant',block:'center'});true");
+          await capture(chrome,"solo-energy-"+phase+"-"+width,manifest);
+        }
+        await viewport(chrome,1440,900);await top(chrome);
+      }
     }
     await retailOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;

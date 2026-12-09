@@ -1307,3 +1307,28 @@ test("車站顯示模組保留票價、現金門檻、公路禁用與原 move �
   render();
   assert.deepEqual(nodes.map(x=>x.disabled),[true,true,true,true]);
 });
+
+
+test("居民身體／頭腦能量條使用與固定摘要相同的比例，保留真實數值及邊界",()=>{
+  for(const [id,label] of [["body-energy-bar","身體能量比例"],["brain-energy-bar","頭腦能量比例"]]){
+    assert.ok(html.includes('id="'+id+'" max="100" value="0" aria-label="'+label+'"'));
+  }
+  const characterView=readFileSync(new URL("../public/modules/character-view.js",import.meta.url),"utf8");
+  const elements=new Map(),labels=new Map();
+  const state={maxBodyEnergy:200,maxBrainEnergy:80};
+  const deps={state,el:id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id)},
+    text:(id,value)=>labels.set(id,value),money:String};
+  const render=runInNewContext(characterView.replaceAll("export function","function")+"\nrenderCharacterCompactStatus;",{});
+  for(const [body,brain,maxBody,maxBrain,expectedBody,expectedBrain] of [[100,20,200,80,50,25],[0,80,200,80,0,100],[250,-5,200,80,100,0],[10,10,0,0,0,0]]){
+    Object.assign(state,{maxBodyEnergy:maxBody,maxBrainEnergy:maxBrain});
+    render({name:"測試",bodyEnergy:body,brainEnergy:brain,money:0,bank:0},deps);
+    assert.equal(elements.get("body-energy-bar").value,expectedBody);
+    assert.equal(elements.get("compact-body-bar").value,expectedBody);
+    assert.equal(elements.get("brain-energy-bar").value,expectedBrain);
+    assert.equal(elements.get("compact-brain-bar").value,expectedBrain);
+    assert.equal(labels.get("compact-body-energy"),body+" / "+maxBody);
+    assert.equal(labels.get("compact-brain-energy"),brain+" / "+maxBrain);
+  }
+  assert.ok(script.includes('text("body-energy", c.bodyEnergy + " / " + state.maxBodyEnergy);'));
+  assert.ok(script.includes('text("brain-energy", c.brainEnergy + " / " + state.maxBrainEnergy);'));
+});
