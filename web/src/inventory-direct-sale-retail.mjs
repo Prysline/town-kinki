@@ -1,7 +1,7 @@
 // A13.48: read-only bridge from actual retail holdings to the frozen sale rule.
 // No public action, row-selection authority, cleanup or cash mutation here.
 import {heldInventoryRows,inventoryLife} from "./inventory-life.mjs";
-import {projectDirectSale} from "./inventory-direct-sale-source.mjs";
+import {projectDirectSale,projectFrozenDirectSaleForms,resolveDirectSaleSelection} from "./inventory-direct-sale-source.mjs";
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 
@@ -116,4 +116,64 @@ export function resolvePurchasedDirectSaleCandidate({rows,userId,name,category,n
     return result("sold",pin,quote);
   }
   return result(waits.length?"purchase-wait":"not-found");
+}
+
+// Bridge the complete trusted Web row order to the frozen item forms and raw
+// name/category scan. Never convert a visible-row click into a different
+// item identity, including V113's hidden zero-durability first row.
+// This remains an internal candidate, not a public inventory endpoint.
+export function resolvePurchasedDirectSaleFormCandidate({rows,userId,name,category,now,itemId,sourceLine,mealCooldownUntilMs}={}){
+  const args={rows,userId,name,category,now,itemId,sourceLine};
+  const selection=resolvePurchasedDirectSaleCandidate(args);
+  if(!integer(mealCooldownUntilMs))throw Error("無效本人食事時間");
+  if(selection.status==="not-found")return selection;
+  const deny=(status,selected=null)=>({status,selected,quote:null,waits:[]});
+  const sourceRows=[];
+  const lastMs=[];
+  for(const row of rows){
+    let f;
+    try{f=JSON.parse(row.raw_fields_json);}catch{return deny("form-source-unknown");}
+    if(!Array.isArray(f)||f.length!==33||f[0]!==row.category||f[1]!==row.original_name||
+       f[9]!==row.effect||f[22]!==row.durability_unit||
+       !field(f[21])||Number(f[21])!==row.durability||!field(f[30])||
+       Number(f[30])!==row.purchased_at||!field(f[23])||
+       !["回","日"].includes(row.durability_unit))return deny("form-source-unknown");
+    const durability=row.durability_unit==="回"?(row.web_remaining??row.durability):row.durability;
+    const rawLast=f[26]===""?0:field(f[26])?Number(f[26]):null;
+    if(rawLast===null)return deny("form-source-unknown");
+    const used=row.last_used_at_ms??rawLast*1000;
+    if(!integer(durability)||durability>row.durability||!integer(used)||used>now||
+       !integer(used+Number(f[23])*60000)||row.purchased_at>Math.floor(now/1000))
+      return deny("form-source-unknown");
+    lastMs.push(used);
+    sourceRows.push({name:row.original_name,category:row.category,durability,
+      unit:row.durability_unit,purchasedAt:row.purchased_at,lastUsedAt:Math.floor(used/1000),
+      intervalMinutes:Number(f[23]),unitPrice:field(f[31])?Number(f[31]):null});
+  }
+  const index=rows.findIndex(row=>row.id===itemId&&row.source_line===sourceLine&&
+    row.original_name===name&&row.category===category);
+  if(index<0)return deny("not-found");
+  const seconds=Math.floor(now/1000);
+  const forms=projectFrozenDirectSaleForms({rows:sourceRows,now:seconds,
+    mealCooldownUntil:Math.floor(mealCooldownUntilMs/1000)});
+  if(!forms[index].saleForm)return deny("form-blocked");
+  // Preserve Web's existing finer cooldown for the same complete name set.
+  if(sourceRows.some((r,i)=>r.name===name&&r.category!=="ギフト"&&
+     !(r.unit==="日"&&r.durability-Math.trunc((seconds-r.purchasedAt)/86400)<=0)&&
+     lastMs[i]+r.intervalMinutes*60000>now)||
+     (["食料品","ファーストフード"].includes(category)&&mealCooldownUntilMs>now))
+    return deny("form-blocked");
+  // An empty source price cannot be guessed to be zero. A matching row
+  // must not disappear from the original scan merely because it cannot
+  // be projected by Web. Earlier unknown prices conservatively block.
+  if(sourceRows.some(r=>r.name===name&&r.category===category&&r.unitPrice===null))
+    return deny("blocked-row");
+  const raw=resolveDirectSaleSelection({rows:sourceRows,name,category,now:seconds});
+  if(raw.status!=="sold")return deny(raw.status);
+  if(raw.index!==index){
+    const selected=rows[raw.index];
+    return deny("selection-mismatch",{itemId:selected.id,sourceLine:selected.source_line});
+  }
+  if(selection.status==="sold"&&selection.quote.price!==raw.price)return deny("blocked-row");
+  return selection;
 }

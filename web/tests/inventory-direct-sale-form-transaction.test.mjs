@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {decodeLegacyText} from "../src/engine.mjs";
+import {initBankTables} from "../src/banking.mjs";
+import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
+import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
+import {resolvePurchasedDirectSaleFormCandidate} from "../src/inventory-direct-sale-retail.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate} from "../src/inventory-direct-sale-transaction.mjs";
+
+const now=Date.parse("2026-12-10T02:00:00Z"), day="2026-12-10";
+function row(id,{name="same",category="A",remaining=3,last=0,price="12"}={}){
+  const f=Array(33).fill("0");
+  Object.assign(f,{0:category,1:name,9:"無",21:"3",22:"回",23:"1",26:"0",30:String(now/1000-120),31:price});
+  return {id,source_line:1000+id,user_id:1,original_id:"__web_retail__",original_name:name,
+    category,effect:"無",durability:3,durability_unit:"回",purchased_at:now/1000-120,
+    web_remaining:remaining,last_used_at_ms:last,raw_fields_json:JSON.stringify(f)};
+}
+function select(rows,target,at=now,mealCooldownUntilMs=0){
+  return resolvePurchasedDirectSaleFormCandidate({rows,userId:1,name:target.original_name,
+    category:target.category,itemId:target.id,sourceLine:target.source_line,now:at,mealCooldownUntilMs});
+}
+test("ordinary sale form bridge preserves same-name cross-category, meal, exact hidden-zero and explicit identity gates",()=>{
+  const a=row(1,{last:now-59000}), b=row(2,{category:"B"});
+  assert.equal(select([a,b],b).status,"form-blocked");
+  const fractional=row(1,{last:now-59999});
+  assert.equal(select([fractional,b],b).status,"form-blocked");
+  assert.equal(select([fractional,b],b,now+1).status,"sold");
+  const food=row(3,{name:"food",category:"食料品"});
+  assert.equal(select([food],food,now,now+1).status,"form-blocked");
+  assert.equal(select([food],food,now,now).status,"sold");
+  const drink=row(4,{name:"drink",category:"ドリンク"});
+  assert.equal(select([drink],drink,now,now+10000).status,"sold"); // frozen oyatu_kisei=no
+  const hidden=row(5,{remaining:0,last:now-60000}), visible=row(6);
+  // V113: the legitimate visible form targets name/category; raw item_do
+  // selects the hidden first row at the exact second, including +1 Web ms.
+  // Never turn that into deletion of the visible row or auto-select another ID.
+  for(const at of [now,now+1,now+999]){
+    const result=select([hidden,visible],visible,at);
+    assert.equal(result.status,"selection-mismatch");
+    assert.deepEqual(result.selected,{itemId:hidden.id,sourceLine:hidden.source_line});
+  }
+  assert.equal(select([hidden,visible],visible,now+1000).status,"sold");
+  assert.equal(select([row(7),visible],visible).status,"selection-mismatch");
+  assert.equal(select([row(8,{price:""}),visible],visible).status,"blocked-row");
+  assert.equal(select([row(9,{price:""}),row(10,{name:"other"})],row(10,{name:"other"})).status,"sold");
+  assert.throws(()=>select([{...a,user_id:2},b],b),/無效本人持有物/);
+});
+test("form-gated ordinary sale uses real retail identity, trusted actor meal field, atomic receipt and restart replay",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-sale-form-")),file=join(dir,"form.sqlite");
+  let db;
+  try{
+    db=new DatabaseSync(file);
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id),money INTEGER NOT NULL,bank INTEGER NOT NULL,town_id INTEGER NOT NULL,last_meal_at INTEGER NOT NULL DEFAULT 0); INSERT INTO users VALUES(1),(2); INSERT INTO characters(user_id,money,bank,town_id) VALUES(1,9999999,9999999,0),(2,9999999,9999999,0);");
+    initBankTables(db);initLegacyItemUseTables(db);initRetailTables(db);initInventoryDirectSaleTables(db);
+    const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+    const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+    ensureRetailDay(db,[paper],day,()=>0);
+    const purchased=buyRetailItem(db,1,[paper],{shop:"depart1",sku:paper.sku,requestId:"form_buy_001",now,day,hasBuilding:()=>true});
+    const held=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(purchased.sourceLine);
+    const args={itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,requestId:"form_sale_001",day,now:now+60000};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,{...args,now:now+59999}),/form-blocked/);
+    assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,2,args),/not-found/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("CREATE TRIGGER reject_sale_form BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'form receipt fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,args),/form receipt fault/);
+    assert.deepEqual(snapshot(),before);db.exec("DROP TRIGGER reject_sale_form");
+    const result=sellOrdinaryInventoryFormCandidate(db,1,args);
+    const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;
+    assert.deepEqual(result,{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,amount,replayed:false});
+    assert.equal(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(held.id),undefined);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before.characters.find(x=>x.user_id===1).money+amount);
+    const committed=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(file);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(sellOrdinaryInventoryFormCandidate(db,1,args),{...result,replayed:true});
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});

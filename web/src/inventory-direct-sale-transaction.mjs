@@ -2,7 +2,8 @@
 // Internal service only. HTTP actor, original form reachability, and remaining
 // lifecycle/origin contracts must be established before any public action.
 import {readLegacyMonoOrder,planLegacyMonoItemWriteback} from "./legacy-mono-order.mjs";
-import {resolvePurchasedDirectSaleCandidate} from "./inventory-direct-sale-retail.mjs";
+import {resolvePurchasedDirectSaleCandidate,resolvePurchasedDirectSaleFormCandidate} from "./inventory-direct-sale-retail.mjs";
+import {MEAL_COOLDOWN_MS} from "./dining.mjs";
 import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
 
 const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
@@ -76,7 +77,17 @@ function completeOrdinaryRows(db,userId,now){
 
 // userId/day/now must come from the trusted actor and game clock, never an
 // HTTP body. Selection checks are repeated inside the same write transaction.
-export function sellOrdinaryInventoryCandidate(db,userId,{itemId,sourceLine,name,category,requestId,day,now}={}){
+export function sellOrdinaryInventoryCandidate(db,userId,args){
+  return sellOrdinaryInventoryInternal(db,userId,args,false);
+}
+
+// The form-gated internal entry is deliberately separate from the older
+// source-transaction oracle. A future HTTP route must use this entry,
+// not accept a client flag to bypass form checks.
+export function sellOrdinaryInventoryFormCandidate(db,userId,args){
+  return sellOrdinaryInventoryInternal(db,userId,args,true);
+}
+function sellOrdinaryInventoryInternal(db,userId,{itemId,sourceLine,name,category,requestId,day,now}={},requireForm){
   if(!positive(userId)||!positive(itemId)||!positive(sourceLine)||!positive(now)||
      typeof requestId!=="string"||!REQUEST.test(requestId)||
      typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||
@@ -100,7 +111,15 @@ export function sellOrdinaryInventoryCandidate(db,userId,{itemId,sourceLine,name
     // state; any rejection or fault rolls back settlement and the sale.
     settleActorBankInterestInTransaction(db,userId,day,now);
     const rows=completeOrdinaryRows(db,userId,now);
-    const selection=resolvePurchasedDirectSaleCandidate({rows,userId,name,category,now,itemId,sourceLine});
+    const selectedArgs={rows,userId,name,category,now,itemId,sourceLine};
+    let selection;
+    if(requireForm){
+      const lastMeal=db.prepare("SELECT last_meal_at FROM characters WHERE user_id=?").get(userId)?.last_meal_at;
+      const deadline=lastMeal===0?0:lastMeal+MEAL_COOLDOWN_MS;
+      if(!Number.isSafeInteger(lastMeal)||lastMeal<0||lastMeal>now||
+         !Number.isSafeInteger(deadline))throw Error("本人食事時間尚未核證");
+      selection=resolvePurchasedDirectSaleFormCandidate({...selectedArgs,mealCooldownUntilMs:deadline});
+    }else selection=resolvePurchasedDirectSaleCandidate(selectedArgs);
     if(selection.status!=="sold")throw Error("普通出售拒絕："+selection.status);
     const amount=selection.quote.price;
     if(!Number.isSafeInteger(amount)||amount<0)throw Error("出售金額尚未核證");
