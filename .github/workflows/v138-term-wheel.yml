@@ -1,0 +1,67 @@
+name: V138 isolated term and wheel observation (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v138-term-wheel-20261209']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [term, wheel-observe]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Pinned independent real Chrome
+        env:
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v138-target"
+          if [ "$KIND" = term ]; then
+            TARGET=ba37a75b50b0fc69f47bd9d51d965712f62ccaca
+            TREE=562253f531336ffc421c3e97994ef68af880031b
+          else
+            TARGET=6c7003fe62a15c93b668126df005a52775c8e574
+            TREE=882a310ded5e6e5743ed4ba6e67854c0148e039f
+          fi
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          if [ "$KIND" = term ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = c261ae6ddc48f3d5b6ea977fb0412a33215b5959
+            echo 'V138 original term controlled funds/clock, not human'
+            (cd "$D/web" && node --test --test-name-pattern='U5b.4 受控資金真 Chrome' tests/u1-time-theme-browser.test.mjs)
+          else
+            test "$(git -C "$D" rev-parse HEAD:web/tests/u2a-landing-browser.test.mjs)" = b8e88a065c9b6d61f868ef0d02de579d6a21c03a
+            SRC="$D/web/tests/u2a-landing-browser.test.mjs"
+            DEST="$D/web/tests/v138-wheel-observe.mjs"
+            trap 'rm -f "$DEST"' EXIT
+            cat > "$RUNNER_TEMP/v138-wheel.mjs" <<'NODE'
+            import {readFileSync,writeFileSync} from 'node:fs';
+            import assert from 'node:assert/strict';
+            const [src,dst]=process.argv.slice(2); let s=readFileSync(src,'utf8');
+            const anchor='  await cdp.send("Input.dispatchMouseEvent",{type:"mouseWheel",x:before.x,y:before.y,';
+            assert.equal(s.split(anchor).length,2);
+            const install=`  await evaluate(cdp, ${JSON.stringify(`(()=>{const map=document.querySelector('#landing .map-scroll'); const frames=[],events=[],refs=[]; const state=()=>{const c=getComputedStyle(map),r=map.getBoundingClientRect();return {t:performance.now(),left:map.scrollLeft,top:map.scrollTop,x:scrollX,y:scrollY,rect:[r.x,r.y,r.width,r.height],overflowX:c.overflowX,overflowY:c.overflowY,touchAction:c.touchAction,overscrollX:c.overscrollBehaviorX,scrollBehavior:c.scrollBehavior,dir:c.direction,visual:visualViewport?{scale:visualViewport.scale,x:visualViewport.offsetLeft,y:visualViewport.offsetTop}:null}}; let active=true; const wheel=e=>{refs.push(e);events.push({type:'wheel',t:performance.now(),trusted:e.isTrusted,cancelable:e.cancelable,initialPrevented:e.defaultPrevented,dx:e.deltaX,dy:e.deltaY,target:e.target?.id,mode:e.deltaMode})}; const scroll=e=>events.push({type:'scroll',t:performance.now(),target:e.target?.id||e.target?.nodeName,left:map.scrollLeft,top:map.scrollTop}); document.addEventListener('wheel',wheel,{capture:true,passive:true});document.addEventListener('scroll',scroll,{capture:true,passive:true}); const frame=()=>{if(!active)return;if(frames.length<180)frames.push(state());requestAnimationFrame(frame)};requestAnimationFrame(frame);window.__v138WheelFinish=()=>{active=false;document.removeEventListener('wheel',wheel,true);document.removeEventListener('scroll',scroll,true);return {initial:frames[0],final:state(),events,postDispatch:refs.map(e=>({cancelable:e.cancelable,defaultPrevented:e.defaultPrevented})),frames}};return true})()`)});\n`;
+            s=s.replace(anchor,install+anchor);
+            const end='    throw new Error(error.message+" "+JSON.stringify({before,after,wheel}),{cause:error});\n  }';
+            assert.equal(s.split(end).length,2);
+            const extra=` finally {\n    try { console.log("V138_WHEEL_TRACE "+JSON.stringify({axis,trace:await evaluate(cdp,"window.__v138WheelFinish()" )})); } catch(e) { console.log("V138_WHEEL_TRACE_ERROR "+String(e)); }\n  }`;
+            s=s.replace(end,end+extra);writeFileSync(dst,s);
+            NODE
+            node "$RUNNER_TEMP/v138-wheel.mjs" "$SRC" "$DEST"
+            node --check "$DEST"
+            (cd "$D/web" && node --test tests/v138-wheel-observe.mjs)
+            rm -f "$DEST"
+          fi
+          test -z "$(git -C "$D" status --porcelain)"
