@@ -1318,6 +1318,130 @@ test("U5b.4 受控資金真 Chrome：超級定期成功存入、全額解約及�
   }
 });
 
+// U5d room: a real Web starter map, real UI build and owner board.
+// Seed cash only while the isolated server is stopped; never claim natural income.
+test("U5d 受控資金真 Chrome：住宅建地、建造、室內配置與留言",{
+  timeout:180000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u5d-room-")),dir=join(root,"solo");
+  let web=null,chrome=null;
+  const manifest=CAPTURE&&readFileSync(join(CAPTURE,"manifest.json"),"utf8");
+  const shots=manifest?JSON.parse(manifest).screenshots:[];
+  const open=async name=>{
+    chrome=await openChrome(join(root,name));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);
+  };
+  const close=async()=>{
+    if(chrome){await chrome.stop();chrome=null;}
+    if(web){await web.stop();web=null;}
+  };
+  const read=()=>evaluate(chrome,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json(),c=s.houseCatalog;
+    return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
+      houses:s.houses,events:s.houseEvents,catalog:c,map:s.map};
+  })()`);
+  const chosen=()=>evaluate(chrome,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),c=s.houseCatalog;
+    const design=c.designs.find(x=>x.id===document.querySelector('#house-design').value);
+    const interior=c.interiorOptions.find(x=>String(x.rank)===document.querySelector('#house-interior').value);
+    return {design,interior,total:(c.landWan+design.priceWan+interior.priceWan)*10000};
+  })()`);
+  const ready=()=>until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","real resident/map");
+  const visit=()=>evaluate(chrome,`(async()=>{
+    const s=await(await fetch('/api/state')).json(),id=s.houses[0].id;
+    const r=await fetch('/api/house/visit?houseId='+encodeURIComponent(id));
+    if(!r.ok)throw Error('HTTP '+r.status);return r.json();
+  })()`);
+  const enter=async()=>{
+    await click(chrome,"#facility-tab-house");
+    await click(chrome,"#owned-houses .owned-house>button.secondary:not(.house-sell)");
+    await until(chrome,"!document.querySelector('#room-panel').hidden&&!document.querySelector('#room-settings').hidden&&document.querySelectorAll('#room-slot-inputs .room-slot-editor').length>0","actual owner room");
+  };
+  const inspect=async(width,stage)=>{
+    const v=await visit();
+    const x=await evaluate(chrome,`(()=>{const p=document.querySelector('#room-panel'),b=p.getBoundingClientRect();
+      const controls=[...p.querySelectorAll('button,input,select,textarea')].filter(x=>x.checkVisibility());
+      return {title:document.querySelector('#room-title').textContent,owner:document.querySelector('#room-owner').textContent,
+        slots:document.querySelectorAll('#room-slot-inputs .room-slot-editor').length,
+        nav:[...document.querySelectorAll('#room-nav button')].map(x=>x.textContent),
+        radius:getComputedStyle(document.querySelector('#room-body')).borderRadius,
+        controls:controls.map(e=>{const r=e.getBoundingClientRect();return {height:r.height,inside:r.left>=b.left-1&&r.right<=b.right+1}})};
+    })()`);
+    assert.equal(x.title,v.houseName);assert.ok(x.owner.includes(v.ownerName));assert.equal(x.slots,v.capacity);
+    assert.deepEqual(x.nav,[...v.available.map(s=>s.title),"更新室內內容"]);
+    if(VARIANT==="after"){
+      assert.equal(x.radius,"7px");assert.ok(x.controls.length>2&&x.controls.every(e=>e.height>=44&&e.inside),JSON.stringify(x.controls));
+    }
+    await evaluate(chrome,"document.querySelector('#room-"+(stage==="config"?"settings":"body")+"').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(chrome,"solo-room-"+stage+"-"+width,shots);
+  };
+  try{
+    web=await startWeb(dir,"solo");await open("create");await createResident(chrome,"U室內受控居民");
+    const native=chrome.expectConfirm("這不是遺失的原版地圖");
+    await Promise.all([native,click(chrome,"#solo-starter-create")]);
+    await until(chrome,"document.querySelector('#solo-starter-town').hidden&&!document.querySelector('#solo-play-guide').hidden","player selected Web starter map");
+    await closeResult(chrome);
+    const initial=await read();
+    assert.equal(initial.map.source,"web-solo-starter");assert.equal(initial.houses.length,0);
+    assert.equal(initial.map.cells[48].raw,"空地");
+    await click(chrome,"#facility-tab-house");
+    const quote=await chosen();assert.ok(quote.design.supported&&Number.isSafeInteger(quote.total)&&quote.total>0);
+    const cash=quote.total+100000;
+    await close();
+    const db=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{
+      const rows=db.prepare("SELECT user_id,name FROM characters").all();
+      assert.equal(rows.length,1);assert.equal(rows[0].name,initial.name);
+      assert.equal(db.prepare("UPDATE characters SET money=? WHERE user_id=? AND name=?").run(cash,rows[0].user_id,initial.name).changes,1);
+    }finally{db.close();}
+    web=await startWeb(dir,"solo");await open("build");await ready();
+    const funded=await read();assert.equal(funded.cash,cash);assert.equal(funded.houses.length,0);
+    await viewport(chrome,375,812);await click(chrome,"#town-map button.map-cell:nth-of-type(49)");
+    await until(chrome,"!document.querySelector('#facility-pane-house').hidden&&document.querySelector('#house-target').textContent.includes('D1')&&!document.querySelector('#house-submit').disabled","actual chosen D1 lot");
+    assert.deepEqual(await chosen(),quote);
+    await click(chrome,"#house-submit");
+    await until(chrome,"document.querySelectorAll('#owned-houses .owned-house').length===1","real house construction");
+    await closeResult(chrome);
+    const built=await read();
+    assert.equal(built.cash,100000);assert.equal(built.bank,funded.bank);assert.equal(built.houses.length,1);
+    assert.equal(built.houses[0].location,"D1");assert.equal(built.houses[0].purchasePrice,quote.total);
+    assert.equal(built.houses[0].image,quote.design.image);
+    assert.ok(built.events.some(e=>e.amount===quote.total&&e.location==="D1"));
+    await enter();
+    const empty=await visit();assert.equal(empty.owner,true);assert.equal(empty.capacity,4-quote.interior.rank);
+    assert.equal(empty.available.length,0);
+    for(const [w,h] of SIZES){await viewport(chrome,w,h);await inspect(w,"config");}
+    const select="#room-slot-inputs .room-slot-editor:first-child .room-slot-type";
+    await evaluate(chrome,"document.querySelector("+JSON.stringify(select)+").focus({preventScroll:true});true");
+    assert.ok(await evaluate(chrome,"document.activeElement===document.querySelector("+JSON.stringify(select)+")"));
+    for(const [key,code] of [["Home",36],["ArrowDown",40]])for(const type of ["keyDown","keyUp"])
+      await chrome.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    assert.equal(await evaluate(chrome,"document.querySelector("+JSON.stringify(select)+").value"),"0");
+    await type(chrome,"#room-slot-inputs .room-slot-editor:first-child .room-slot-title","U住宅留言區");
+    await click(chrome,"#room-config-form button[type=submit]");
+    await until(chrome,"document.querySelector('#room-nav').textContent.includes('U住宅留言區')&&Boolean(document.querySelector('.room-post-form textarea'))","real room configuration saved");
+    await closeResult(chrome);
+    const configured=await visit();
+    assert.equal(configured.available.length,1);assert.equal(configured.selected.type,"0");assert.equal(configured.selected.title,"U住宅留言區");
+    assert.equal(configured.canPost,true);
+    await type(chrome,"#room-body .room-post-form textarea","U真住宅留言");
+    await click(chrome,"#room-body .room-post-form button[type=submit]");
+    await until(chrome,"document.querySelector('#room-body .room-post-text')?.textContent==='U真住宅留言'","real room post");
+    await closeResult(chrome);
+    const posted=await visit();assert.equal(posted.posts.length,1);assert.equal(posted.posts[0].body,"U真住宅留言");assert.equal(posted.posts[0].canDelete,true);
+    for(const [w,h] of SIZES){await viewport(chrome,w,h);await inspect(w,"board");}
+    await navigate(chrome,web.url);await ready();await enter();
+    assert.deepEqual(await visit(),posted);assert.equal((await read()).houses[0].id,built.houses[0].id);
+    await click(chrome,"#room-close");assert.equal(await evaluate(chrome,"document.querySelector('#room-panel').hidden"),true);
+    console.log("U5D_ROOM_CONTROLLED "+JSON.stringify({source:"web-solo-starter",lot:"D1",controlledFunds:true,cash,price:quote.total,capacity:posted.capacity,houseId:built.houses[0].id,board:true,post:true,reload:true,widths:[1440,768,375],human:false}));
+  }finally{
+    if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:shots,human:false},null,2));
+    await close();rmSync(root,{recursive:true,force:true});
+  }
+});
+
 // U5g first slice: actual dice UI, native confirmation and real server RNG.
 // Same harness in before/after: the solo starter is created by retailOffice,
 // never treated as an original historical map; multi remains unconfigured.
