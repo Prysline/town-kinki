@@ -1,0 +1,54 @@
+name: V139 U5f original hospital and bath Chrome differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v139-u5f-health-onsen-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original hospital and bath test
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v139-health-onsen"
+          if [ "$VARIANT" = before ]; then
+            TARGET=4c5107729a3a3a3ba2db8352be7d986221124ec6
+            TREE=8d618f914a21547c8ad0c9b5480507ec6580bef1
+          else
+            TARGET=809633ebc4f96fc73082c5f6d3c10597e94867b9
+            TREE=63d114f852634018465948570ae247fd31c6b257
+          fi
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          SOURCE=809633ebc4f96fc73082c5f6d3c10597e94867b9
+          TEST=web/tests/u1-time-theme-browser.test.mjs
+          test "$(git rev-parse "$SOURCE:$TEST")" = 8def1f214608fa3fbed32bd054e0a22a2a8d4750
+          if [ "$VARIANT" = before ]; then
+            DEST="$D/web/tests/v139-health-onsen-original.mjs"
+            git show "$SOURCE:$TEST" > "$DEST"
+            trap 'rm -f "$DEST"' EXIT
+          else
+            DEST="$D/$TEST"
+          fi
+          test "$(git hash-object "$DEST")" = 8def1f214608fa3fbed32bd054e0a22a2a8d4750
+          echo "V139_HEALTH_ONSEN variant=$VARIANT controlledFunds=true human=false"
+          (cd "$D/web" && U_VISUAL_VARIANT="$VARIANT" node --test --test-name-pattern='U5f 受控資金真 Chrome' "$DEST")
+          if [ "$VARIANT" = before ]; then rm -f "$DEST"; fi
+          test -z "$(git -C "$D" status --porcelain)"
