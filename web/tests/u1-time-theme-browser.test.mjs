@@ -1442,6 +1442,109 @@ test("U5d 受控資金真 Chrome：住宅建地、建造、室內配置與留言
   }
 });
 
+// U5f: real hospital preventive treatment and original bath entry/exit.
+// Cash is controlled in the isolated DB only while the server is stopped.
+test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離開",{
+  timeout:180000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u5f-health-")),dir=join(root,"solo");
+  let web=null,chrome=null;
+  const shots=CAPTURE?JSON.parse(readFileSync(join(CAPTURE,"manifest.json"),"utf8")).screenshots:[];
+  const stop=async()=>{
+    if(chrome){await chrome.stop();chrome=null;}
+    if(web){await web.stop();web=null;}
+  };
+  const open=async name=>{
+    chrome=await openChrome(join(root,name));await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);
+  };
+  const read=()=>evaluate(chrome,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json();return {name:s.character.name,cash:s.character.money,bank:s.character.bank,
+      health:s.health,hospital:s.hospital,onsen:s.onsen,ms:s.gameTimeMs};
+  })()`);
+  const ready=()=>until(chrome,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","resident/map");
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const check=async(panel,width,stage)=>{
+    const x=await evaluate(chrome,`(()=>{const p=document.querySelector(${JSON.stringify(panel)}),b=p.getBoundingClientRect();
+      const controls=[...p.querySelectorAll('button,summary')].filter(e=>e.checkVisibility());
+      return {hidden:p.hidden,controls:controls.map(e=>{const r=e.getBoundingClientRect();return {height:r.height,inside:r.left>=b.left-1&&r.right<=b.right+1}})};
+    })()`);
+    assert.equal(x.hidden,false);assert.ok(x.controls.length>0);
+    if(VARIANT==="after")assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));
+    await evaluate(chrome,"document.querySelector("+JSON.stringify(panel)+").scrollIntoView({behavior:'instant',block:'start'});true");
+    await pause(250);await capture(chrome,"solo-health-"+stage+"-"+width,shots);
+  };
+  try{
+    web=await startWeb(dir,"solo");await open("create");await createResident(chrome,"U醫浴居民");
+    const native=chrome.expectConfirm("這不是遺失的原版地圖");
+    await Promise.all([native,click(chrome,"#solo-starter-create")]);
+    await until(chrome,"document.querySelector('#solo-starter-town').hidden&&!document.querySelector('#solo-play-guide').hidden","Web starter map");
+    await closeResult(chrome);
+    const initial=await read();assert.equal(initial.hospital.disease.key,"healthy");
+    assert.ok(initial.onsen.available&&initial.onsen.options.length===8);
+    const affordable=initial.onsen.options.reduce((a,b)=>a.fee<=b.fee?a:b);
+    const cash=initial.hospital.price+affordable.fee+100000;
+    await stop();
+    const db=new DatabaseSync(join(dir,"solo.sqlite"));
+    try{
+      const rows=db.prepare("SELECT user_id,name FROM characters").all();
+      assert.equal(rows.length,1);assert.equal(rows[0].name,initial.name);
+      assert.equal(db.prepare("UPDATE characters SET money=? WHERE user_id=? AND name=?").run(cash,rows[0].user_id,initial.name).changes,1);
+    }finally{db.close();}
+    web=await startWeb(dir,"solo");await open("action");await ready();
+    const funded=await read();assert.equal(funded.cash,cash);
+    assert.equal(funded.hospital.disease.key,"healthy");
+    await click(chrome,"#facility-tab-hospital");
+    await until(chrome,"!document.querySelector('#facility-pane-hospital').hidden&&!document.querySelector('#hospital-treat').disabled","hospital quote");
+    for(const [w,h] of SIZES){
+      await viewport(chrome,w,h);
+      const dom=await evaluate(chrome,"({diagnosis:document.querySelector('#hospital-diagnosis').textContent,cost:document.querySelector('#hospital-cost').textContent})");
+      assert.ok(dom.diagnosis.includes(funded.health.name));assert.ok(dom.cost.includes(money(funded.hospital.price)));
+      await check("#hospital-panel",w,"hospital");
+    }
+    const confirm=chrome.expectConfirm("確定支付 "+money(funded.hospital.price)+" 接受醫院治療嗎？");
+    await Promise.all([confirm,click(chrome,"#hospital-treat")]);
+    await until(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return s.character.money===${cash-funded.hospital.price}&&s.health.index===50})()`,"actual treatment");
+    await until(chrome,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes('已完成醫院治療')","actual treatment receipt");
+    await closeResult(chrome);
+    await until(chrome,"document.querySelector('#result-dialog')?.open===false","treatment receipt closed");
+    const treated=await read();assert.equal(treated.cash,cash-funded.hospital.price);assert.equal(treated.health.index,50);assert.equal(treated.bank,funded.bank);
+    await click(chrome,"#facility-tab-onsen");
+    await until(chrome,"!document.querySelector('#facility-pane-onsen').hidden&&document.querySelectorAll('#onsen-options .onsen-option').length===8","real bath list");
+    const bath=treated.onsen.options.find(x=>x.key===affordable.key);
+    assert.ok(bath&&!bath.reason);
+    for(const [w,h] of SIZES){
+      await viewport(chrome,w,h);
+      const rows=await evaluate(chrome,`[...document.querySelectorAll('#onsen-options .onsen-option')].map(r=>({title:r.querySelector('strong').textContent,key:r.querySelector('button').dataset.bathKey,disabled:r.querySelector('button').disabled,text:r.querySelector('button').textContent}))`);
+      assert.deepEqual(rows,treated.onsen.options.map(x=>({title:x.label+"｜"+money(x.fee),key:x.key,disabled:Boolean(x.reason),text:x.reason||"入浴"})));
+      await check("#onsen-panel",w,"bath-list");
+    }
+    await click(chrome,"#onsen-options button[data-bath-key="+JSON.stringify(bath.key)+"]");
+    await until(chrome,"!document.querySelector('#onsen-active-screen').hidden&&document.querySelector('#game').hidden&&document.querySelector('#onsen-background').complete&&document.querySelector('#onsen-background').naturalWidth>0","actual bath active");
+    const entered=await read();assert.equal(entered.cash,treated.cash-bath.fee);assert.equal(entered.bank,treated.bank);
+    assert.ok(entered.onsen.active);assert.equal(entered.onsen.active.entry.fee,bath.fee);
+    assert.equal(entered.onsen.active.entry.rate,bath.rate);
+    for(const [w,h] of SIZES){
+      await viewport(chrome,w,h);
+      const active=await evaluate(chrome,"({title:document.querySelector('#onsen-active-title').textContent,receipt:document.querySelector('#onsen-active-receipt').textContent,background:document.querySelector('#onsen-background').getAttribute('src'),body:document.querySelector('#onsen-body-countdown').textContent,brain:document.querySelector('#onsen-brain-countdown').textContent,advance:!document.querySelector('#onsen-time-advance').hidden})");
+      assert.ok(active.title.includes(bath.label)&&active.receipt.includes(money(bath.fee))&&active.body&&active.brain&&active.advance);
+      assert.equal(active.background,"/legacy-assets/onsen/"+entered.onsen.active.entry.backgroundIndex+".jpg");
+      await check("#onsen-active-screen",w,"active");
+    }
+    await navigate(chrome,web.url);
+    await until(chrome,"document.querySelector('#onsen-active-screen')?.hidden===false&&document.querySelector('#game')?.hidden===true","bath retained on reload");
+    assert.equal((await read()).onsen.active.id,entered.onsen.active.id);
+    await click(chrome,"#onsen-leave");
+    await ready();await closeResult(chrome);
+    const left=await read();assert.equal(left.onsen.active,null);assert.equal(left.cash,entered.cash);assert.equal(left.bank,funded.bank);
+    console.log("U5F_HEALTH_ONSEN_CONTROLLED "+JSON.stringify({controlledFunds:true,cash,hospital:funded.hospital.price,health:left.health.index,bath:bath.key,fee:bath.fee,bathId:entered.onsen.active.id,reload:true,leave:true,widths:[1440,768,375],human:false}));
+  }finally{
+    if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:shots,human:false},null,2));
+    await stop();rmSync(root,{recursive:true,force:true});
+  }
+});
+
 // U5g first slice: actual dice UI, native confirmation and real server RNG.
 // Same harness in before/after: the solo starter is created by retailOffice,
 // never treated as an original historical map; multi remains unconfigured.
