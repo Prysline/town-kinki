@@ -1,0 +1,55 @@
+name: V139 U5d original room Chrome differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v139-u5d-room-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact room workflow on pinned runtime
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v139-room"
+          if [ "$VARIANT" = before ]; then
+            TARGET=2d243c99f637b526f74fa5d965b35c495d880ef4
+            TREE=2130dbde9d949e14c9deff607feda30b9b955a9f
+          else
+            TARGET=4c5107729a3a3a3ba2db8352be7d986221124ec6
+            TREE=8d618f914a21547c8ad0c9b5480507ec6580bef1
+          fi
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          SOURCE=4c5107729a3a3a3ba2db8352be7d986221124ec6
+          TEST=web/tests/u1-time-theme-browser.test.mjs
+          test "$(git rev-parse "$SOURCE:$TEST")" = 5ae180cc883cd34fc37ea7f420f37b8a62fd5f9e
+          if [ "$VARIANT" = before ]; then
+            DEST="$D/web/tests/v139-room-original.mjs"
+            git show "$SOURCE:$TEST" > "$DEST"
+            trap 'rm -f "$DEST"' EXIT
+            test "$(git hash-object "$DEST")" = 5ae180cc883cd34fc37ea7f420f37b8a62fd5f9e
+          else
+            DEST="$D/$TEST"
+            test "$(git hash-object "$DEST")" = 5ae180cc883cd34fc37ea7f420f37b8a62fd5f9e
+          fi
+          echo "V139_ROOM variant=$VARIANT controlledFunds=true human=false"
+          (cd "$D/web" && U_VISUAL_VARIANT="$VARIANT" node --test --test-name-pattern='U5d 受控資金真 Chrome' "$DEST")
+          if [ "$VARIANT" = before ]; then rm -f "$DEST"; fi
+          test -z "$(git -C "$D" status --porcelain)"
