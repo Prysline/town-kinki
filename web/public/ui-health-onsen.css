@@ -1,0 +1,53 @@
+/* U5f: existing hospital quote, original bath list and separate active bath.
+   Presentation only: no changes to charge, insurance, recovery or random draws. */
+#game :is(#hospital-panel,#onsen-panel),#onsen-active-screen {
+  min-width:0; overflow-wrap:anywhere;
+}
+#game #hospital-panel :is(#hospital-diagnosis,#hospital-cost),#game #onsen-panel #onsen-status {
+  margin:.6rem 0; padding:.7rem .8rem; color:var(--town-panel-ink);
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  border:1px solid var(--town-panel-border); border-radius:7px; line-height:1.55;
+}
+#game #hospital-panel #hospital-cost { font-variant-numeric:tabular-nums; }
+#game :is(#hospital-panel,#onsen-panel) button,#onsen-active-screen button {
+  min-height:44px; min-width:0; border-radius:7px; white-space:normal;
+}
+#game #hospital-panel #hospital-treat { width:100%; margin:.3rem 0; }
+#game :is(#hospital-panel,#onsen-panel) .explain {
+  border:1px solid var(--town-panel-border); border-radius:7px; padding:0 .7rem; margin-top:.75rem;
+}
+#game :is(#hospital-panel,#onsen-panel) .explain>summary {
+  min-height:44px; padding:.65rem 0; color:var(--town-panel-ink);
+}
+#game #onsen-panel .onsen-options { gap:.65rem; }
+#game #onsen-panel .onsen-option {
+  min-width:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(90px,auto);
+  gap:.75rem; border:1px solid var(--town-panel-border); border-radius:7px;
+  background:var(--town-panel-bg); padding:.75rem;
+}
+#game #onsen-panel .onsen-option strong { color:var(--town-panel-ink); font-variant-numeric:tabular-nums; }
+#game #onsen-panel .onsen-option .small { line-height:1.55; }
+#onsen-active-screen {
+  border-radius:8px; border-color:var(--town-panel-border,#dbe4d9);
+  background:var(--town-panel-bg,#fffefa); color:var(--town-panel-ink,#23352d);
+}
+#onsen-active-screen #onsen-background {
+  max-height:min(45dvh,320px); object-fit:contain; border-radius:7px;
+  background:var(--town-panel-bg,#fffefa);
+}
+#onsen-active-screen :is(#onsen-active-receipt,#onsen-active-gains) {
+  padding:.65rem .75rem; border:1px solid var(--town-panel-border,#dbe4d9);
+  border-radius:7px; line-height:1.55; font-variant-numeric:tabular-nums;
+}
+#onsen-active-screen .onsen-countdowns>div {
+  min-width:0; padding:.65rem; border:1px solid var(--town-panel-border,#dbe4d9);
+  border-radius:7px;
+}
+#onsen-active-screen .onsen-countdowns dd { font-variant-numeric:tabular-nums; }
+#game :is(#hospital-panel,#onsen-panel) :is(button,summary):focus-visible,
+#onsen-active-screen button:focus-visible { outline:3px solid var(--town-action-bg,#346e51); outline-offset:2px; }
+@media(max-width:480px) {
+  #game #onsen-panel .onsen-option { grid-template-columns:1fr; padding:.65rem; gap:.45rem; }
+  #game #onsen-panel .onsen-option button,#onsen-active-screen #onsen-time-advance button { width:100%; }
+  #onsen-active-screen .onsen-countdowns>div { flex-direction:column; gap:.3rem; }
+}
