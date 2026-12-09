@@ -1,0 +1,87 @@
+name: V142 U2a compositor input trace (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v142-u2a-input-trace-20261210']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Trace fixed historical U2a input without changing original assertions
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          TARGET=63e96e8c662349536294673d3d5e1f031e4644f2
+          TREE=bd3316b60edff92a224abd2771a9f8cc13f8b6d9
+          BLOB=b8e88a065c9b6d61f868ef0d02de579d6a21c03a
+          git cat-file -e "$TARGET^{commit}" || git fetch --no-tags origin "$TARGET"
+          D="$RUNNER_TEMP/v142-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          SRC="$D/web/tests/u2a-landing-browser.test.mjs"
+          DEST="$D/web/tests/v142-u2a-trace.test.mjs"
+          test "$(git hash-object "$SRC")" = "$BLOB"
+          test ! -e "$DEST"
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/u2a-landing-browser.test.mjs
+          trap 'rm -f "$DEST"' EXIT
+          node --input-type=module - "$SRC" "$DEST" <<'NODE'
+          import assert from "node:assert/strict";
+          import {readFileSync,writeFileSync} from "node:fs";
+          const [src,dst]=process.argv.slice(2);
+          const original=readFileSync(src,"utf8");
+          const anchor="async function previewMapWheel(cdp,axis){";
+          assert.equal(original.split(anchor).length,2);
+          const end="async function closeResult(cdp)";
+          assert.equal(original.split(end).length,2);
+          const wrapper=`
+          async function previewMapWheel(cdp,axis){
+            const names=new Map(), samples=[];
+            let started=false, failure=null, instrumentationError=null;
+            const off=cdp.onEvent("Tracing.dataCollected",({value=[]})=>{
+              for(const e of value){
+                const n=String(e.name??"");
+                if(!/wheel|scroll|gesture|inputlatency|inputhandler|eventlatency|hit.?test|dispatch/i.test(n))continue;
+                names.set(n,(names.get(n)??0)+1);
+                if(samples.length<160)samples.push({name:n,cat:e.cat,ph:e.ph,ts:e.ts,dur:e.dur,pid:e.pid,tid:e.tid});
+              }
+            });
+            try{
+              await cdp.send("Tracing.start",{categories:"input,latencyInfo,cc,benchmark,devtools.timeline",options:"record-as-much-as-possible",transferMode:"ReportEvents"});
+              started=true;
+            }catch(e){instrumentationError=String(e);}
+            try{await v142OriginalPreviewMapWheel(cdp,axis);}
+            catch(e){failure=e;}
+            finally{
+              if(started){
+                try{
+                  const done=cdp.waitForEvent("Tracing.tracingComplete");
+                  await cdp.send("Tracing.end");
+                  const completion=await done;
+                  console.log("V142_U2A_TRACE "+JSON.stringify({axis,originalPassed:!failure,traceDataLoss:completion.dataLossOccurred??null,counts:[...names],samples,human:false,historyRootProven:false}));
+                }catch(e){instrumentationError=String(e);}
+              }
+              off();
+              if(instrumentationError)console.log("V142_U2A_TRACE_ERROR "+JSON.stringify({axis,error:instrumentationError,originalPassed:!failure}));
+            }
+            if(failure)throw failure;
+            if(instrumentationError)throw Error("V142 diagnostic instrumentation failed: "+instrumentationError);
+          }
+          `;
+          const derived=original.replace(anchor,"async function v142OriginalPreviewMapWheel(cdp,axis){").replace(end,wrapper+end);
+          assert.equal(derived.replace(wrapper,"").replace("async function v142OriginalPreviewMapWheel(cdp,axis){",anchor),original);
+          writeFileSync(dst,derived);
+          NODE
+          node --check "$DEST"
+          echo "V142 target=$TARGET original=$BLOB derived=$(git hash-object "$DEST") single-dispatch=true human=false"
+          (cd "$D/web" && node --test tests/v142-u2a-trace.test.mjs)
+          rm "$DEST"
+          test -z "$(git -C "$D" status --porcelain)"
