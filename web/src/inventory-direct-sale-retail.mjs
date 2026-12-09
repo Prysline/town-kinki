@@ -7,6 +7,9 @@ const field=s=>typeof s==="string"&&/^\d+$/.test(s)&&integer(Number(s));
 
 // Frozen dat_dir/gousei.cgi: five drink recipes have an explicit zero f31.
 const craftedZeroDrinks=new Set(["アイスコーヒー","ホットコーヒー","焙煎アイスコーヒー","焙煎ホットコーヒー","ミルクコーヒー"]);
+const knownCraftedZero=row=>row.durability_unit==="回"&&row.effect==="無"&&
+  ((row.category==="ドリンク"&&craftedZeroDrinks.has(row.original_name))||
+   (row.category==="食料品"&&row.original_name==="アイスクリーム"));
 // Only reviewed acquisition paths writing a numeric held-row f31.
 // Received gifts have an explicit zero, not a blank acquisition price.
 export function projectPurchasedDirectSale(row,now){
@@ -20,10 +23,10 @@ export function projectPurchasedDirectSale(row,now){
      // Only the verified non-food, ordinary count-unit received-gift path.
      // The same origin also holds converted, unsent gifts; never sell those.
      (row.original_id==="__web_gift__"&&(row.category!=="ギフト商品"||row.durability_unit!=="回"||row.effect!=="無"))||
-     // Only the five source-pinned zero-price crafted drinks, not the food,
-     // blank-price or special-asset recipes. Public form gates are separate.
-     (row.original_id==="__web_crafting__"&&(row.category!=="ドリンク"||
-       row.durability_unit!=="回"||row.effect!=="無"||!craftedZeroDrinks.has(row.original_name)))||
+     // Six exact zero-price recipes, including ice cream. The food sale form
+     // additionally requires the actor's meal cooldown to have elapsed.
+     // Blank-price and special-asset recipes remain outside this candidate.
+     (row.original_id==="__web_crafting__"&&!knownCraftedZero(row))||
      row.category==="ギフト"||row.original_name==="健康保険"||row.original_name==="クーポン"||
      row.original_name==="クレジットカード"||row.effect==="クレジット"||
      !integer(now)||!integer(row.id)||row.id===0||

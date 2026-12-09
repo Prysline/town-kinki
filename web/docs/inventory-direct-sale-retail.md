@@ -221,3 +221,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 - 凍結 basic.cgi blob 557446ddf45cbd903811ac2211961e27ee1a47b8 L2195–2342、L2395–2415、L2586–2608，及 V113 原始合法表單證據 [7422112048](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7422112048)、run47407992894/job145303579840。使用既有原版表單投影與 raw name/category 掃描，完整已核本人持有列及原序、現在使用耐久/時間；凍結 oyatu_kisei=no，食事與同名跨類 gate、Web 毫秒冷卻均保留。空價未知不猜零；原版合法可見表單在隱藏零耐久首列邊界可能成交另一列，Web 明確 itemId/sourceLine 契約暫拒絕 mismatch，保留來源差分（含 +1ms 原秒仍未前進），不自動替換或刪除隱藏列。該差異仍需決定公開 UI 的合法選擇語義，未宣稱全面忠實等價。
 - 新內部 form-gated entry 與原有候選共用唯一實際交易、銀行結算/稅基、回執及原子回滾；食事時間從真角色欄位及既有 MEAL_COOLDOWN_MS 取得，結算後重核，無客端 bypass flag。舊 source-transaction oracle 保留供受控來源測試，公開 route 不接舊 entry。本輪沒有公開 HTTP/UI 或清掃擴權。
 - 新受控欄位邊界測試及真百貨購入→表單 gate→內部實際交易／故障全表回滾／重開重送；含同名跨類、食事/飲品、隱藏零耐久首列、秒與毫秒差異、空價、owner。尚未取得新 Actions 原始核證，非真人驗收；未開放食品新來源、特殊載具或其他未知欄位。
+
+### A13.86 明確零價合成冰淇淋：食事表單內部接線
+- 凍結 dat_dir/gousei.cgi blob 9d0bc02b68b21852eb78ddc2743a13279de07db5 的食料品／アイスクリーム，原異常材料尾冒號冷蔵庫:1:＋ミルク:2 由既有原解析器保留；f17=200、f21=1、f22=回、f23=30、f31=0。gouseiya.cgi 原材料扣減及成品原位/append 不變。basic.cgi L2195–2342 的食事限制以 A13.84 既有角色 last_meal_at 及毫秒 guard 核證；不混用 f17 或成本當出售價。
+- 只擴既有五飲品 allowlist 至這一精確食品來源、回／無／明確0；其餘空價、錯品、特殊載具仍拒絕，未擴公開 HTTP/UI 或隱藏首列選擇。新真百貨購入材料→真合成→form-gated internal 零收入刪整列、材料不動、食事邊界（受控本人時間，不是自然吃飯）、購入等待、owner、空/非零價與未知品、故障全表回滾、重開重送及FK；新CI尚未取得。舊飲品測試不改。非真人驗收。
