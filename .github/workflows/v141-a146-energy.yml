@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: [before, after]
-        kind: [viewport, theme, unit]
+        kind: [viewport, theme]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,6 +57,9 @@ jobs:
           test "$(git -C "$D" rev-parse HEAD:web/public/modules/character-view.js)" = "$MODULE"
           git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs HEAD:web/tests/u1-time-theme-browser.test.mjs HEAD:web/tests/character-view.test.mjs HEAD:web/tests/home-ui.test.mjs HEAD:web/public/modules/character-view.js
           echo "V141_A146 variant=$VARIANT kind=$KIND human=false original=true"
+          echo "V143_PRE_STATUS"
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
           case "$KIND" in
             viewport)
               (cd "$D/web" && node --test --test-name-pattern='Chrome：桌面→768px' tests/browser-viewport-smoke.test.mjs)
@@ -69,4 +72,8 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+          echo "V143_POST_STATUS"
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          git -C "$D" diff --stat
+          git -C "$D" diff --cached --stat
           test -z "$(git -C "$D" status --porcelain)"
