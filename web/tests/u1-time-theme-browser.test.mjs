@@ -967,6 +967,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diningOffice(chrome,"multi",manifest);
     await housingOffice(chrome,"multi",manifest);
     await retailOffice(chrome,"multi",manifest);
+    await loto6UnavailableOffice(chrome,manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1540,5 +1541,139 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
   }finally{
     if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:shots,human:false},null,2));
     await stop();rmSync(root,{recursive:true,force:true});
+  }
+});
+
+/* U5g.5: controlled solo clock before 06:00, real native selection/confirmation,
+   server RNG, explicit draw, ordinary-bank award, and actual document reload. */
+async function loto6View(cdp){
+  return evaluate(cdp,"(async()=>{const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);"+
+    "const s=await r.json(),p=document.querySelector('#arcade-loto6-panel'),b=p.getBoundingClientRect(),"+
+    "sel=Array.from({length:6},(_,i)=>p.querySelector('#arcade-loto6-number-'+(i+1))),"+
+    "controls=[...p.querySelectorAll('select,button,summary,label[for=arcade-loto6-random]')].map(e=>{const x=e.getBoundingClientRect();return {height:x.height,inside:x.left>=b.left-1&&x.right<=b.right+1}});"+
+    "return {info:s.loto6,cash:s.character.money,bank:s.character.bank,random:p.querySelector('#arcade-loto6-random').checked,"+
+    "values:sel.map(e=>Number(e.value)),options:sel.map(e=>[...e.options].map(o=>Number(o.value))),disabled:sel.map(e=>e.disabled),"+
+    "buy:p.querySelector('#arcade-loto6-buy').disabled,check:p.querySelector('#arcade-loto6-check').disabled,"+
+    "status:p.querySelector('#arcade-loto6-status').textContent,quote:p.querySelector('#arcade-loto6-quote').textContent,"+
+    "result:p.querySelector('#arcade-loto6-result').textContent,history:p.querySelector('#arcade-loto6-history').textContent,"+
+    "rows:p.querySelectorAll('#arcade-loto6-history li').length,controls,columns:getComputedStyle(p.querySelector('.retail-filters')).gridTemplateColumns.split(' ').length,"+
+    "border:getComputedStyle(p.querySelector('#arcade-loto6-quote')).borderLeftWidth,overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};})()");
+}
+async function loto6Open(cdp){
+  await click(cdp,"#facility-tab-games");
+  await until(cdp,"!document.querySelector('#facility-pane-games').hidden&&document.querySelector('#arcade-loto6-quote').textContent.includes('每注')","LOTO6 real facility");
+}
+function loto6Layout(x,width){
+  assert.deepEqual(x.options,Array.from({length:6},()=>Array.from({length:36},(_,i)=>i+1)));
+  assert.deepEqual(x.disabled,Array(6).fill(x.random));
+  if(VARIANT==="after"){
+    assert.equal(x.border,"3px");assert.equal(x.columns,width<=700?3:6);
+    assert.ok(!x.overflow&&x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));
+  }
+}
+async function loto6UnavailableOffice(cdp,manifest){
+  await loto6Open(cdp);
+  for(const [w,h] of SIZES){
+    await viewport(cdp,w,h);const x=await loto6View(cdp);loto6Layout(x,w);
+    assert.equal(x.info.available,false);assert.equal(x.buy,true);assert.equal(x.check,true);
+    assert.match(x.status,/沒有遊樂中心/);assert.equal(x.rows,0);
+    await evaluate(cdp,"document.querySelector('#arcade-loto6-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,"multi-loto6-unavailable-"+w,manifest);
+  }
+  console.log("U5G5_LOTO6_UNCONFIGURED "+JSON.stringify({mode:"multi",buyDisabled:true,drawDisabled:true,widths:[1440,768,375],human:false}));
+  await viewport(cdp,1440,900);await top(cdp);
+}
+test("U5g.5 受控時間真 Chrome：LOTO6 手動及隨機買券、明確開獎、普通銀行及重載",{
+  timeout:180000
+},async()=>{
+  const root=mkdtempSync(join(tmpdir(),"town-u5g5-loto6-")),dir=join(root,"solo");
+  let web=null,chrome=null;
+  const shots=CAPTURE?JSON.parse(readFileSync(join(CAPTURE,"manifest.json"),"utf8")).screenshots:[];
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const valid=n=>n.length===6&&new Set(n).size===6&&n.every(i=>Number.isInteger(i)&&i>=1&&i<=36);
+  const receipt=async fragment=>{
+    await until(chrome,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(fragment)+")","LOTO6 receipt "+fragment);
+    await closeResult(chrome);await until(chrome,"document.querySelector('#result-dialog')?.open===false","receipt closed");
+  };
+  const choose=async(id,key,code,value)=>{
+    await evaluate(chrome,"document.querySelector("+JSON.stringify("#"+id)+").focus({preventScroll:true});true");
+    assert.equal(await evaluate(chrome,"document.activeElement.id"),id);
+    for(const type of ["keyDown","keyUp"])await chrome.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(chrome,"document.querySelector("+JSON.stringify("#"+id)+").value==="+JSON.stringify(String(value)),"native select "+id);
+  };
+  const screens=async stage=>{
+    for(const [w,h] of SIZES){
+      await viewport(chrome,w,h);const x=await loto6View(chrome);loto6Layout(x,w);
+      await evaluate(chrome,"document.querySelector("+JSON.stringify(stage==="settled"?"#arcade-loto6-result":"#arcade-loto6-quote")+").scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(chrome,"solo-loto6-"+stage+"-"+w,shots);
+    }
+  };
+  try{
+    web=await startWeb(dir,"solo");
+    const midnight=Math.floor((Date.now()+8*3600000)/86400000)*86400000-8*3600000+86400000;
+    seedClock(dir,midnight+(5*60+40)*60000);
+    chrome=await openChrome(join(root,"profile"));await chrome.send("Page.enable");await chrome.send("Runtime.enable");
+    await viewport(chrome,1440,900);await navigate(chrome,web.url);await createResident(chrome,"U六號樂透居民");
+    const native=chrome.expectConfirm("這不是遺失的原版地圖");
+    await Promise.all([native,click(chrome,"#solo-starter-create")]);
+    await until(chrome,"document.querySelector('#solo-starter-town').hidden&&!document.querySelector('#solo-play-guide').hidden","player-selected Web starter");
+    await receipt("已建立單機試玩街區");
+    await loto6Open(chrome);const initial=await loto6View(chrome);
+    assert.equal(initial.info.available,true);assert.equal(initial.info.hour,5);assert.equal(initial.info.due,false);
+    assert.equal(initial.info.lastDraw,null);assert.equal(initial.info.pendingCount,0);
+    assert.equal(initial.info.price,2500);assert.equal(initial.info.perUserLimit,20);assert.equal(initial.info.drawCap,200);
+    assert.deepEqual(initial.info.prizes,[0,2500,5000,100000,1000000,10000000,100000000]);
+    assert.ok(initial.cash>=5000);assert.equal(initial.random,true);assert.equal(initial.buy,false);assert.equal(initial.check,false);
+    assert.match(initial.status,/0\/200 注；本人 0\/20 注/);
+    await click(chrome,"#arcade-loto6-random");
+    assert.equal((await loto6View(chrome)).random,false);
+    await choose("arcade-loto6-number-2","Home",36,1);
+    const duplicate=await loto6View(chrome);assert.equal(duplicate.buy,true);assert.match(duplicate.quote,/不可有重複或無效號碼/);
+    assert.equal(duplicate.cash,initial.cash);assert.equal(duplicate.rows,0);
+    await choose("arcade-loto6-number-2","ArrowDown",40,2);
+    await choose("arcade-loto6-number-6","End",35,36);
+    const manual=await loto6View(chrome),numbers=manual.values;
+    assert.deepEqual(numbers,[1,2,3,4,5,36]);assert.equal(manual.buy,false);assert.ok(manual.quote.includes("每注 "+money(2500)));
+    await screens("manual");
+    const prompt=chrome.expectConfirm("確認花費");
+    const [promptText]=await Promise.all([prompt,click(chrome,"#arcade-loto6-buy")]);
+    assert.ok(promptText.includes(money(2500))&&promptText.includes(numbers.join("、"))&&promptText.includes("普通銀行"));
+    await receipt("已買入六號樂透");
+    const bought=await loto6View(chrome);
+    assert.equal(bought.cash,initial.cash-2500);assert.equal(bought.bank,initial.bank);assert.equal(bought.rows,1);
+    assert.deepEqual(bought.info.history[0].numbers,numbers);assert.equal(bought.info.history[0].pending,true);assert.equal(bought.info.history[0].randomSelected,false);
+    await click(chrome,"#arcade-loto6-random");
+    const randomPrompt=chrome.expectConfirm("確認花費");
+    const [randomText]=await Promise.all([randomPrompt,click(chrome,"#arcade-loto6-buy")]);assert.ok(randomText.includes("伺服器將隨機選出6個不同號碼"));
+    await receipt("已買入六號樂透");
+    const two=await loto6View(chrome);
+    assert.equal(two.cash,initial.cash-5000);assert.equal(two.bank,initial.bank);assert.equal(two.rows,2);
+    assert.ok(valid(two.info.history[0].numbers));assert.equal(two.info.history[0].randomSelected,true);
+    assert.equal(two.info.pendingCount,2);assert.equal(two.info.lastDraw,null);
+    await click(chrome,"#arcade-loto6-check");await receipt("目前尚未滿足新一輪開獎條件");
+    const notDue=await loto6View(chrome);assert.equal(notDue.info.pendingCount,2);assert.equal(notDue.info.lastDraw,null);
+    await click(chrome,'#solo-time-panel button[data-advance="30m"]');
+    await receipt("已將單機遊戲時間快轉 30 分鐘");
+    const due=await loto6View(chrome);assert.equal(due.info.hour,6);assert.equal(due.info.due,true);assert.equal(due.info.dueReason,"06:00");
+    assert.equal(due.info.pendingCount,2);assert.equal(due.info.lastDraw,null);assert.equal(due.cash,two.cash);assert.equal(due.bank,two.bank);
+    await screens("due");
+    await click(chrome,"#arcade-loto6-check");await receipt("六號樂透已開獎");
+    const settled=await loto6View(chrome),draw=settled.info.lastDraw;
+    assert.ok(valid(draw.numbers));assert.equal(draw.reason,"06:00");assert.equal(draw.ticketCount,2);
+    assert.equal(settled.info.pendingCount,0);assert.equal(settled.info.myPendingCount,0);assert.equal(settled.info.due,false);
+    let prize=0;for(const t of settled.info.history){const prior=two.info.history.find(a=>a.id===t.id);assert.ok(prior);assert.deepEqual(t.numbers,prior.numbers);
+      const hits=t.numbers.filter(n=>draw.numbers.includes(n)).length;
+      assert.equal(t.matches,hits);assert.equal(t.prize,initial.info.prizes[hits]);assert.equal(t.pending,false);assert.equal(t.drawId,draw.id);prize+=t.prize;}
+    assert.equal(settled.cash,two.cash);assert.equal(settled.bank,two.bank+prize);
+    assert.ok(settled.result.includes(draw.numbers.join("、"))&&settled.result.includes("06:00時段")&&settled.history.includes("普通銀行獎金"));
+    await screens("settled");
+    await navigate(chrome,web.url);await until(chrome,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","LOTO6 reload");
+    await loto6Open(chrome);const restored=await loto6View(chrome);
+    assert.deepEqual(restored.info.history,settled.info.history);assert.deepEqual(restored.info.lastDraw,draw);
+    assert.equal(restored.bank,settled.bank);assert.equal(restored.cash,settled.cash);
+    console.log("U5G5_LOTO6_CONTROLLED "+JSON.stringify({controlledClock:true,manual:numbers,random:two.info.history[0].numbers,draw:draw.numbers,prize,cashBefore:initial.cash,cashAfter:settled.cash,bankBefore:initial.bank,bankAfter:settled.bank,explicitDraw:true,noBackgroundDraw:true,reload:true,widths:[1440,768,375],human:false}));
+  }finally{
+    if(CAPTURE)writeFileSync(join(CAPTURE,"manifest.json"),JSON.stringify({variant:VARIANT,screenshots:shots,human:false},null,2));
+    if(chrome)await chrome.stop();if(web)await web.stop();rmSync(root,{recursive:true,force:true});
   }
 });
