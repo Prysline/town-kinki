@@ -1,3 +1,4 @@
+import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
 import {projectSnapshotTrainingJobs} from "./snapshot-training-jobs.mjs";
@@ -333,10 +334,7 @@ function snapshot(user) {
     legacyPlayerIcon: updated ? legacyPlayerIcon(db,user.id) : { status: "none" },
     ...projectSnapshotBank({db,bankOverview,bankTaxOverview,bankLoanOverview,bankLedger,BANK_TRANSFER_LIMIT,NEW_MEMBER_DAYS,NEW_MEMBER_TRANSFER_LIMIT},user,updated,currentJob,MODE),
     currentJob: projectResidentJob(currentJob,updated),
-    condition: updated ? conditionWithIllness(deriveCondition(updated,
-      maxBodyEnergy(updated.stats),maxBrainEnergy(updated.stats),now),updated) : null,
-    health: updated ? healthStatus(updated) : null,
-    healthEvents: updated ? listCharacterEvents(db,user.id) : [],
+    ...projectSnapshotResidentHealth({db,conditionWithIllness,deriveCondition,maxBodyEnergy,maxBrainEnergy,healthStatus,listCharacterEvents},user,updated,now),
     couponBalance: updated ? getCouponBalance(db,user.id) : 0,
     couponShopAvailable,
     couponRewards:updated?listCouponRewards(couponCatalog,getCouponBalance(db,user.id),couponShopAvailable):[],
