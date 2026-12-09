@@ -1,0 +1,39 @@
+/* U5g.7 — treasure presentation; source RNG, capacity, charge and
+   reward settlement remain the existing server's authority. */
+#game #arcade-treasure-panel { min-width:0; overflow-wrap:anywhere; }
+#game #arcade-treasure-panel .heading { flex-wrap:wrap; align-items:baseline; }
+#game #arcade-treasure-panel .explain {
+  border:1px solid var(--town-panel-border); border-radius:7px; padding:0 .7rem;
+}
+#game #arcade-treasure-panel .explain>summary {
+  min-height:44px; padding:.65rem 0; color:var(--town-panel-ink);
+}
+#game #arcade-treasure-panel .retail-filters {
+  grid-template-columns:minmax(0,1fr); gap:.65rem;
+}
+#game #arcade-treasure-panel label { min-width:0; color:var(--town-panel-ink); }
+#game #arcade-treasure-panel select {
+  width:100%; min-width:0; min-height:44px; border-radius:7px; font-variant-numeric:tabular-nums;
+}
+#game #arcade-treasure-panel :is(#arcade-treasure-status,#arcade-treasure-quote,#arcade-treasure-result) {
+  padding:.7rem .8rem; margin:.65rem 0; border:1px solid var(--town-panel-border);
+  border-left:3px solid var(--town-action-bg); border-radius:7px;
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  color:var(--town-panel-ink); line-height:1.55; font-variant-numeric:tabular-nums;
+}
+#game #arcade-treasure-panel #arcade-treasure-open {
+  min-width:0; min-height:44px; width:100%; white-space:normal; border-radius:7px;
+}
+#game #arcade-treasure-panel :is(button,select,summary):focus-visible {
+  outline:3px solid var(--town-action-bg); outline-offset:2px;
+}
+#game #arcade-treasure-panel #arcade-treasure-history .health-event-list {
+  display:grid; gap:.45rem; margin:.4rem 0; padding-left:1.6rem;
+}
+#game #arcade-treasure-panel #arcade-treasure-history li {
+  padding:.55rem .65rem; border:1px solid var(--town-panel-border);
+  border-radius:7px; line-height:1.55; color:var(--town-panel-ink); font-variant-numeric:tabular-nums;
+}
+@media(max-width:480px) {
+  #game #arcade-treasure-panel :is(#arcade-treasure-status,#arcade-treasure-quote,#arcade-treasure-result) { padding:.6rem; }
+}

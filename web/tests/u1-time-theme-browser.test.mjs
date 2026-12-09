@@ -971,6 +971,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
       }
     }
     await retailOffice(chrome,"solo",manifest);
+    await treasureOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -1003,6 +1004,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diningOffice(chrome,"multi",manifest);
     await housingOffice(chrome,"multi",manifest);
     await retailOffice(chrome,"multi",manifest);
+    await treasureOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1578,3 +1580,99 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
     await stop();rmSync(root,{recursive:true,force:true});
   }
 });
+
+/* U5g.7: four native box choices, real receipt, source RNG, capacity,
+   inventory/status settlement, shared cooldown and actual reload. */
+async function treasureOffice(cdp,mode,manifest){
+  const panel="#arcade-treasure-panel";
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const open=async()=>{
+    await click(cdp,"#facility-tab-games");
+    await until(cdp,"!document.querySelector('#facility-pane-games').hidden&&document.querySelector('#arcade-treasure-quote').textContent.includes('原版獎池')","actual treasure facility");
+  };
+  const read=()=>evaluate(cdp,"(async()=>{const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);"+
+    "const s=await r.json(),p=document.querySelector('#arcade-treasure-panel'),bounds=p.getBoundingClientRect(),sel=p.querySelector('select'),"+
+    "controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const b=e.getBoundingClientRect();return {height:b.height,inside:b.left>=bounds.left-1&&b.right<=bounds.right+1}});"+
+    "return {info:s.treasure,ms:s.gameTimeMs,cash:s.character.money,bank:s.character.bank,stats:s.character.stats,inventory:s.legacyInventory,key:sel.value,"+
+    "options:[...sel.options].map(o=>({value:o.value,text:o.textContent})),disabled:p.querySelector('#arcade-treasure-open').disabled,"+
+    "status:p.querySelector('#arcade-treasure-status').textContent,quote:p.querySelector('#arcade-treasure-quote').textContent,"+
+    "result:p.querySelector('#arcade-treasure-result').textContent,history:p.querySelector('#arcade-treasure-history').textContent,"+
+    "rows:p.querySelectorAll('#arcade-treasure-history li').length,controls,border:getComputedStyle(p.querySelector('#arcade-treasure-quote')).borderLeftWidth,"+
+    "overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};})()");
+  const keys=["copper","silver","gold","special"],prices=[500,1000,2500000,500000],pools=[34,35,39,110];
+  const check=x=>{
+    assert.deepEqual(x.options.map(o=>o.value),keys);
+    assert.deepEqual(x.info.boxes.map(b=>b.key),keys);
+    assert.deepEqual(x.info.boxes.map(b=>b.price),prices);
+    assert.deepEqual(x.info.boxes.map(b=>b.poolSize),pools);
+    assert.deepEqual(x.info.boxes.map(b=>b.selectable),pools.map(n=>n-1));
+    assert.deepEqual(x.info.slotLimits,{normal:25,gift:10,giftGoods:11});
+    assert.equal(x.info.cooldownMs,300000);
+    const b=x.info.boxes.find(b=>b.key===x.key);
+    assert.ok(x.quote.includes(money(b.price))&&x.quote.includes("原版獎池 "+b.poolSize+" 筆")&&x.quote.includes("實際可抽 "+b.selectable+" 筆")&&x.quote.includes(money(x.cash)));
+    assert.equal(x.rows,x.info.history.length);
+    if(x.cash<b.price)assert.match(x.quote,/現金不足/);
+    if(VARIANT==="after"){assert.equal(x.border,"3px");assert.ok(!x.overflow&&x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+  };
+  const choose=async(key,code,value)=>{
+    await evaluate(cdp,"document.querySelector('#arcade-treasure-box').focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),"arcade-treasure-box");
+    for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#arcade-treasure-box').value==="+JSON.stringify(value),"native treasure selection");
+  };
+  const screens=async(stage,selector)=>{
+    for(const [w,h] of SIZES){
+      await viewport(cdp,w,h);check(await read());
+      await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-treasure-"+stage+"-"+w,manifest);
+    }
+  };
+  const receipt=async fragment=>{
+    await until(cdp,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes("+JSON.stringify(fragment)+")","actual treasure receipt");
+    await closeResult(cdp);await until(cdp,"document.querySelector('#result-dialog')?.open===false","treasure receipt closed");
+  };
+  await open();const initial=await read();check(initial);
+  assert.equal(initial.info.available,mode==="solo");
+  assert.equal(initial.info.readyAt,null);assert.deepEqual(initial.info.history,[]);
+  await viewport(cdp,375,812);await choose("End",35,"special");
+  await choose("ArrowUp",38,"gold");
+  const expensive=await read();check(expensive);assert.ok(expensive.cash<prices[2]);assert.equal(expensive.disabled,true);
+  await screens("expensive","#arcade-treasure-quote");
+  await choose("Home",36,"copper");const before=await read();check(before);
+  await screens("first","#arcade-treasure-quote");
+  await click(cdp,panel+" .explain>summary");assert.equal(await evaluate(cdp,"document.querySelector('#arcade-treasure-panel .explain').open"),true);
+  await click(cdp,panel+" .explain>summary");
+  if(mode==="solo"){
+    assert.ok(before.cash>=prices[0]);assert.equal(before.disabled,false);
+    const native=cdp.expectConfirm("確認花費");
+    const [prompt]=await Promise.all([native,click(cdp,"#arcade-treasure-open")]);
+    assert.ok(prompt.includes(money(prices[0]))&&prompt.includes("原版獎池"));
+    await receipt("寶箱抽中");
+    const played=await read();check(played);const r=played.info.history[0];
+    assert.equal(played.rows,1);assert.equal(r.boxKey,"copper");assert.equal(r.price,prices[0]);
+    assert.equal(played.info.readyAt,r.playedAt+300000);
+    assert.equal(played.disabled,true);assert.match(played.status,/距下一次原版寶箱抽獎還需/);
+    assert.equal(played.cash,before.cash-r.price+r.rewardCash);assert.equal(played.bank,before.bank);
+    assert.ok(["inventory","status"].includes(r.kind));
+    if(r.kind==="inventory"){
+      assert.ok(played.inventory.some(item=>item.sourceLine===r.sourceLine&&item.origin==="treasure"&&item.name===r.itemName));
+      assert.match(played.result,/已收入背包/);assert.match(played.history,/入庫/);
+    }else{
+      for(const [key,delta] of Object.entries(r.changes.bonuses))assert.equal(played.stats[key],before.stats[key]+delta);
+      assert.match(played.result,/已立即生效/);assert.match(played.history,/立即效果/);
+    }
+    await screens("result","#arcade-treasure-result");
+    const url=await evaluate(cdp,"location.href");await navigate(cdp,url);
+    await until(cdp,"!document.querySelector('#game').hidden&&document.querySelectorAll('#town-map button.map-cell').length===192","treasure reload");
+    await open();const restored=await read();assert.deepEqual(restored.info.history,played.info.history);assert.equal(restored.info.readyAt,played.info.readyAt);assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);
+    await click(cdp,'#solo-time-panel button[data-advance="5m"]');
+    await receipt("已將單機遊戲時間快轉 5 分鐘");
+    const advanced=await read();assert.ok(advanced.ms>=r.playedAt+300000);assert.deepEqual(advanced.info.history,played.info.history);
+    assert.equal(advanced.disabled,advanced.cash<prices[0]||advanced.info.inventorySlots>=25||advanced.info.giftSlots>=10||advanced.info.giftGoodsSlots>=11);
+    console.log("U5G7_TREASURE "+JSON.stringify({mode,realRng:true,nativeConfirm:true,round:r,cashBefore:before.cash,cashAfter:played.cash,reload:true,cooldown:true,human:false}));
+  }else{
+    assert.equal(before.disabled,true);assert.match(before.status,/目前城鎮沒有遊樂中心/);
+    console.log("U5G7_TREASURE "+JSON.stringify({mode,available:false,disabled:true,human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
