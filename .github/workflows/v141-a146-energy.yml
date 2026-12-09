@@ -1,0 +1,72 @@
+name: V141 A146 energy display original differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v141-a146-energy-20261210']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [viewport, theme, unit]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original resident tests
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+          U_VISUAL_VARIANT: after
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=442d7a02c40043a5f225969b2b17ca7732585aee
+            TREE=bd3316b60edff92a224abd2771a9f8cc13f8b6d9
+            VIEW=a15d5c70223d88add75a19186b7fe9d67f2e3e93
+            THEME=8def1f214608fa3fbed32bd054e0a22a2a8d4750
+            CHARTEST=06fb0bf7f98386dd53e0fc52cef75d8f4f0953ac
+            HOME=37bf12cf6ed25a6d2da7d96a28dc4c47001514db
+            MODULE=38ed61f9005400522fa048c36cfdd005dd41537c
+          else
+            TARGET=a89832a23f27072a022484c59aa01b122a404611
+            TREE=e4b804d7f312732297ec4692a653488c486210a7
+            VIEW=9ca0733550c6c531536a574a045d8f8e2b83e83e
+            THEME=f4dfa309bc58c3c7dfe52043a0e9763cf9096481
+            CHARTEST=4ed67c0cc6fd956dabd4a6b665041e3d6418dbf4
+            HOME=9fb20bb3a375e3712474b7f0d433455c8ce11228
+            MODULE=32928cea072b6d726226b69019777ada530c4690
+          fi
+          D="$RUNNER_TEMP/v141-a146"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = "$VIEW"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/u1-time-theme-browser.test.mjs)" = "$THEME"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/character-view.test.mjs)" = "$CHARTEST"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/home-ui.test.mjs)" = "$HOME"
+          test "$(git -C "$D" rev-parse HEAD:web/public/modules/character-view.js)" = "$MODULE"
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs HEAD:web/tests/u1-time-theme-browser.test.mjs HEAD:web/tests/character-view.test.mjs HEAD:web/tests/home-ui.test.mjs HEAD:web/public/modules/character-view.js
+          echo "V141_A146 variant=$VARIANT kind=$KIND human=false original=true"
+          case "$KIND" in
+            viewport)
+              (cd "$D/web" && node --test --test-name-pattern='Chrome：桌面→768px' tests/browser-viewport-smoke.test.mjs)
+              ;;
+            theme)
+              (cd "$D/web" && node --test --test-name-pattern='U1 真 Chrome' tests/u1-time-theme-browser.test.mjs)
+              ;;
+            unit)
+              (cd "$D/web" && node --test tests/character-view.test.mjs tests/home-ui.test.mjs)
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$D" status --porcelain)"
