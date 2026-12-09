@@ -1,0 +1,96 @@
+name: V140 formal M1 fixture lock discrimination (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v140-m1-lock-formal-20261210']
+permissions:
+  contents: read
+jobs:
+  m1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [controlled-before, controlled-after, original-after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed formal before and after M1
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = controlled-before ]; then
+            TARGET=809633ebc4f96fc73082c5f6d3c10597e94867b9
+            TREE=63d114f852634018465948570ae247fd31c6b257
+            TEST=5ee039a6cc1ad27c0059f1695dd0425f92268edd
+          else
+            TARGET=ee4fe9109b8100a3995d54a5c22e5b8142a0f5c7
+            TREE=66517f68b06d0aa9b393d6c6c9587d2d6940ead4
+            TEST=a15d5c70223d88add75a19186b7fe9d67f2e3e93
+          fi
+          D="$RUNNER_TEMP/v140-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = "$TEST"
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs
+          P="$RUNNER_TEMP/v140-preload.mjs"
+          git show 79dbc5bc86a1097adfd2bcddb92ba608fee43b01:web/scripts/v131-lock-preload.mjs > "$P"
+          test "$(git hash-object "$P")" = c264c5dc139c7c0a0b27440ae1f9c1cd96ad907a
+          cat > "$RUNNER_TEMP/v140-driver.mjs" <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+          import {spawnSync} from 'node:child_process';
+          import {join,resolve} from 'node:path';
+          const [target,dir,preload,variant]=process.argv.slice(2);
+          const originalPath=join(target,'web/tests/browser-viewport-smoke.test.mjs');
+          const original=readFileSync(originalPath,'utf8'),diag=join(target,'web/tests/v140-m1-lock-diagnostic.mjs');
+          const pattern='Chrome M1：多人住宅商店屋主改價、訪客真實購入、收據與三視埠';
+          mkdirSync(dir,{recursive:true});
+          const controlled=variant!=='original-after';
+          const anchor='    await create("m1storeowner","模組商店屋主");\n';
+          const end='    finally{db.close();}\n    const built=await post("house/build",';
+          const imports='import { mkdtempSync, rmSync, readFileSync } from "node:fs";';
+          try {
+           if(controlled){
+            assert.equal(original.split(anchor).length,2);
+            const start=original.indexOf(anchor)+anchor.length;
+            const stop=original.indexOf(end,start);
+            assert.ok(stop>start);
+            const fragment=original.slice(start,stop+'    finally{db.close();}\n'.length);
+            assert.match(fragment,/UPDATE characters SET bank=100000000 WHERE name=\?/);
+            assert.equal(fragment.includes('PRAGMA busy_timeout=5000'),variant==='controlled-after');
+            assert.equal(original.split(imports).length,2);
+            const injection='    const traceDir=process.env.V131_TRACE_DIR;\n    writeFileSync(join(traceDir,"arm"),"1");\n    const pendingState=get("state");\n    try{\n      const deadline=Date.now()+10000;\n      while(!existsSync(join(traceDir,"held"))&&Date.now()<deadline)await pause(10);\n      assert.ok(existsSync(join(traceDir,"held")),"server acquired real BEGIN IMMEDIATE");\n'+fragment+'    }finally{assert.equal((await pendingState).status,200,"actual concurrent state request");}\n';
+            const derived=original.slice(0,start)+injection+original.slice(start+fragment.length);
+            writeFileSync(diag,derived.replace(imports,'import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from "node:fs";'));
+           }
+           const result=spawnSync(process.execPath,['--test','--test-name-pattern',pattern,controlled?diag:originalPath],{cwd:join(target,'web'),encoding:'utf8',timeout:120000,maxBuffer:8*1024*1024,env:controlled?{...process.env,V131_MODE:'v140',V131_TRACE_DIR:dir,NODE_OPTIONS:'--import='+resolve(preload)}:process.env});
+           console.log('V140_MODE '+variant+' exit='+result.status);console.log(result.stdout);console.log(result.stderr);
+           if(result.error)throw result.error;
+           if(!controlled){assert.equal(result.status,0);assert.match(result.stdout,/ok 1 - Chrome M1/);}else{
+           const events=readFileSync(join(dir,'trace.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+           const f=events.filter(e=>e.kind.startsWith('fixture-')),held=events.filter(e=>e.kind.startsWith('controlled-'));
+           const enter=f.find(e=>e.kind==='fixture-enter'),lock=held.find(e=>e.kind==='controlled-held'),release=held.find(e=>e.kind==='controlled-release');
+           console.log('V140_LOCK_TRACE '+JSON.stringify({variant,fixture:f,controlled:held,events:events.length,human:false,historyRootProven:false}));
+           assert.equal(f.filter(e=>e.kind==='fixture-enter').length,1);
+           assert.ok(lock&&release&&enter&&lock.pid===release.pid&&lock.pid!==enter.pid);
+           assert.equal(release.op,'COMMIT');assert.ok(BigInt(lock.ns)<BigInt(enter.ns)&&BigInt(enter.ns)<BigInt(release.ns));
+           assert.ok(lock.stack.some(s=>/snapshot|Snapshot/.test(s)));
+           if(variant==='controlled-before'){
+            const e=f.find(e=>e.kind==='fixture-error');assert.equal(result.status,1);assert.equal(e?.code,'ERR_SQLITE_ERROR');assert.equal(e?.message,'database is locked');assert.ok(BigInt(e.ns)<BigInt(release.ns));assert.match(result.stdout,/not ok 1 - Chrome M1/);
+           }else{
+            const ok=f.find(e=>e.kind==='fixture-ok');assert.equal(result.status,0);assert.equal(ok?.changes,1);assert.ok(BigInt(ok.ns)>BigInt(held.find(e=>e.kind==='controlled-resume').ns));assert.match(result.stdout,/ok 1 - Chrome M1/);
+           }
+           }
+          }finally{rmSync(diag,{force:true});assert.equal(readFileSync(originalPath,'utf8'),original);}
+          NODE
+          node --check "$RUNNER_TEMP/v140-driver.mjs"
+          node "$RUNNER_TEMP/v140-driver.mjs" "$D" "$RUNNER_TEMP/v140-trace" "$P" "$VARIANT"
+          test -z "$(git -C "$D" status --porcelain)"
