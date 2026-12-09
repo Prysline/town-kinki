@@ -1380,7 +1380,9 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
     const confirm=chrome.expectConfirm("確定支付 "+money(funded.hospital.price)+" 接受醫院治療嗎？");
     await Promise.all([confirm,click(chrome,"#hospital-treat")]);
     await until(chrome,`(async()=>{const s=await(await fetch('/api/state')).json();return s.character.money===${cash-funded.hospital.price}&&s.health.index===50})()`,"actual treatment");
+    await until(chrome,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes('已完成醫院治療')","actual treatment receipt");
     await closeResult(chrome);
+    await until(chrome,"document.querySelector('#result-dialog')?.open===false","treatment receipt closed");
     const treated=await read();assert.equal(treated.cash,cash-funded.hospital.price);assert.equal(treated.health.index,50);assert.equal(treated.bank,funded.bank);
     await click(chrome,"#facility-tab-onsen");
     await until(chrome,"!document.querySelector('#facility-pane-onsen').hidden&&document.querySelectorAll('#onsen-options .onsen-option').length===8","real bath list");
