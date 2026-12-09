@@ -1,0 +1,66 @@
+name: V138 M66 original health differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v138-m66-health-20261209']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+        kind: [http, chrome, units]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Original health and event checks
+        env:
+          VARIANT: ${{ matrix.variant }}
+          KIND: ${{ matrix.kind }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then
+            TARGET=ba37a75b50b0fc69f47bd9d51d965712f62ccaca
+            TREE=562253f531336ffc421c3e97994ef68af880031b
+            SERVER=54f6144a67aa8ae8736d8ed5913124cc7c98322a
+          else
+            TARGET=2d243c99f637b526f74fa5d965b35c495d880ef4
+            TREE=2130dbde9d949e14c9deff607feda30b9b955a9f
+            SERVER=f905b1491aab412846217f981de4903c2205670b
+          fi
+          D="$RUNNER_TEMP/v138-m66"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = "$SERVER"
+          if [ "$VARIANT" = after ]; then
+            test "$(git -C "$D" rev-parse HEAD:web/src/snapshot-resident-health.mjs)" = ebf8928d6502367457106b581d060e0fb4b04cfb
+          fi
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/src/server.mjs
+          echo "V138_M66 variant=$VARIANT kind=$KIND human=false"
+          case "$KIND" in
+            http)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/server.test.mjs)" = 107986679e074f932c4b840e5cf0e649d6c86185
+              (cd "$D/web" && node --test --test-name-pattern='疾病|病中|健康保險|健康保険|居民事件|戰鬥事件 #38|蟑螂|健身房|WK-01：舊 Web 工作公式' tests/server.test.mjs)
+              ;;
+            chrome)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 5ee039a6cc1ad27c0059f1695dd0425f92268edd
+              (cd "$D/web" && node --test --test-name-pattern='Chrome：健身房減重|Chrome 戰鬥事件 #38' tests/browser-viewport-smoke.test.mjs)
+              ;;
+            units)
+              test "$(git -C "$D" rev-parse HEAD:web/tests/health.test.mjs)" = f08380432ec81557ca887bbdc6ec54383020e46b
+              test "$(git -C "$D" rev-parse HEAD:web/tests/events.test.mjs)" = b9acb81470e41698c24ec62bece05c379d1276c0
+              test "$(git -C "$D" rev-parse HEAD:web/tests/dining.test.mjs)" = 5afd297e43db54285aa9f26a1081fb91b5164d71
+              (cd "$D/web" && node --test tests/health.test.mjs tests/events.test.mjs tests/dining.test.mjs)
+              ;;
+            *) exit 1 ;;
+          esac
+          test -z "$(git -C "$D" status --porcelain)"
