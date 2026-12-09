@@ -58,7 +58,7 @@ jobs:
             assert.equal(s.split(end).length,2);
             const extra=` finally {\n    try { console.log("V138_WHEEL_TRACE "+JSON.stringify({axis,trace:await evaluate(cdp,"window.__v138WheelFinish()" )})); } catch(e) { console.log("V138_WHEEL_TRACE_ERROR "+String(e)); }\n  }`;
             s=s.replace(end,end+extra);writeFileSync(dst,s);
-            NODE
+          NODE
             node "$RUNNER_TEMP/v138-wheel.mjs" "$SRC" "$DEST"
             node --check "$DEST"
             (cd "$D/web" && node --test tests/v138-wheel-observe.mjs)
