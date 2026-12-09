@@ -271,6 +271,7 @@ test("M2 crafting handler preserves debit, replay, rejection and snapshot order"
 test("原版十二種合成成品沒有正額 f31；真合成不能把 f17 或材料費當普通出售價格",()=>{
   assert.equal(recipes.length,12);
   assert.ok(recipes.every(r=>r.rawFields[31]===""||r.rawFields[31]==="0"));
+  assert.deepEqual(recipes.filter(r=>r.category==="ドリンク"&&r.rawFields[31]==="0").map(r=>r.name),["アイスコーヒー","ホットコーヒー","焙煎アイスコーヒー","焙煎ホットコーヒー","ミルクコーヒー"]);
   const db=setup();
   try{
     seed(db,"冷蔵庫",1);seed(db,"コーヒー",1);
@@ -279,7 +280,18 @@ test("原版十二種合成成品沒有正額 f31；真合成不能把 f17 或�
     const row=crafted(db,"アイスコーヒー"),raw=JSON.parse(row.raw_fields_json);
     assert.equal(raw[17],"200");
     assert.equal(raw[31],"0");
-    assert.equal(projectPurchasedDirectSale(row,now+60000),null);
+    assert.equal(projectPurchasedDirectSale(row,now+59999).status,"purchase-wait");
+    assert.equal(projectPurchasedDirectSale(row,now+60000).price,0);
+    for(const invalid of ["","1","200"]){
+      const altered=[...raw];altered[31]=invalid;
+      assert.equal(projectPurchasedDirectSale({...row,raw_fields_json:JSON.stringify(altered)},now+60000),null);
+    }
+    // An explicit zero in a different category/recipe is not part of this slice.
+    for(const recipe of recipes.filter(r=>!(r.category==="ドリンク"&&r.rawFields[31]==="0"))){
+      const candidate=[...recipe.rawFields];candidate[21]="1";candidate[30]=String(now/1000);
+      assert.equal(projectPurchasedDirectSale({...row,category:recipe.category,original_name:recipe.name,
+        effect:candidate[9],durability:1,raw_fields_json:JSON.stringify(candidate)},now+60000),null);
+    }
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,cash);
   }finally{db.close();}
 });

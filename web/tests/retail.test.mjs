@@ -12,6 +12,8 @@ import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-
 import {initBankTables,settleBankInterest} from "../src/banking.mjs";
 import {initInventoryDirectSaleTables,sellOrdinaryInventoryCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 import {initGiftTables,convertToGift,sendGift} from "../src/gift-shop.mjs";
+import {initCraftingTables,parseOriginalCrafting,craftItem} from "../src/crafting.mjs";
+import {initTownMapTable,storeTownMap} from "../src/town-storage.mjs";
 import {heldInventoryRows} from "../src/inventory-life.mjs";
 import {projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {parseLegacyInsurance,inventoryOverview,hasActiveHealthInsurance,buyHealthInsurance,DAY_MS} from "../src/inventory.mjs";
@@ -733,5 +735,68 @@ test("普通出售接入真百貨購入及受贈非食品：原版明確零價�
     assert.deepEqual(sellOrdinaryInventoryCandidate(db,2,args),{...result,replayed:true});
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("普通出售接入原版五種明確零價合成飲品：真購入材料、原位合成、零收入、回滾及重開重送",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-crafted-drink-sale-")),filename=join(dir,"sale.sqlite");
+  const at=Date.parse("2026-11-20T12:00:00Z"),saleDay="2026-11-20";
+  let db;
+  try{
+    db=fixture(filename);initTownMapTable(db);initCraftingTables(db);initInventoryDirectSaleTables(db);
+    const tiles=Array(192).fill("");tiles[0]="合成";storeTownMap(db,0,{tiles},"web-edited");
+    const recipes=parseOriginalCrafting(decodeLegacyText(readFileSync(new URL("../../dat_dir/gousei.cgi",import.meta.url))));
+    const fridge=catalog.find(x=>x.name==="冷蔵庫"&&x.category==="合成");
+    const coffee=catalog.find(x=>x.name==="コーヒー"&&x.category==="合成");
+    assert.ok(fridge&&coffee);
+    ensureRetailDay(db,[fridge,coffee],saleDay,randomIndex);
+    const fridgeArgs={...options("depart1",fridge.sku,"craft_sale_fridge"),now:at,day:saleDay};
+    const coffeeArgs={...options("depart1",coffee.sku,"craft_sale_coffee"),now:at,day:saleDay,quantity:3};
+    const f=buyRetailItem(db,1,[fridge,coffee],fridgeArgs),c=buyRetailItem(db,1,[fridge,coffee],coffeeArgs);
+    const recipe=recipes.find(r=>r.name==="アイスコーヒー");
+    const craftArgs={recipeKey:recipe.key,quantity:1,requestId:"craft_sale_first",now:at};
+    const first=craftItem(db,1,recipes,craftArgs);
+    const secondArgs={...craftArgs,requestId:"craft_sale_second"};
+    const second=craftItem(db,1,recipes,secondArgs);
+    assert.equal(first.merged,false);assert.equal(second.merged,true);assert.equal(first.sourceLine,second.sourceLine);
+    const rows=heldInventoryRows(db,1,at);
+    const row=rows.find(x=>x.source_line===first.sourceLine);
+    const materials=rows.filter(x=>x.id!==row.id);
+    const raw=JSON.parse(row.raw_fields_json);
+    assert.equal(raw[17],"200");assert.equal(raw[31],"0");assert.equal(row.durability,2);
+    assert.equal(materials.find(x=>x.source_line===f.sourceLine).web_remaining,fridge.durability-2);
+    assert.equal(materials.find(x=>x.source_line===c.sourceLine).web_remaining,coffee.durability*3-2);
+    assert.deepEqual(readLegacyMonoOrder(db,1),[...materials.map(x=>x.id),row.id]);
+    assert.equal(projectPurchasedDirectSale(row,at+59999).status,"purchase-wait");
+    assert.equal(projectPurchasedDirectSale(row,at+60000).price,0);
+    const args={itemId:row.id,sourceLine:row.source_line,name:row.original_name,category:row.category,
+      requestId:"craft_sale_receipt",day:saleDay,now:at+60000};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order",
+      "legacy_inventory_identity","retail_purchases","retail_stock","crafting_transactions",
+      "bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const prior=snapshot(),seen=legacyInventorySeenLine(db,1);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,{...args,now:at+59999}),/purchase-wait/);
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,2,args),/not-found/);
+    assert.deepEqual(snapshot(),prior);
+    db.exec("CREATE TRIGGER reject_crafted_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'crafted sale fault'); END");
+    assert.throws(()=>sellOrdinaryInventoryCandidate(db,1,args),/crafted sale fault/);
+    assert.deepEqual(snapshot(),prior);db.exec("DROP TRIGGER reject_crafted_sale");
+    const result=sellOrdinaryInventoryCandidate(db,1,args);
+    assert.deepEqual(result,{itemId:row.id,sourceLine:row.source_line,name:row.original_name,
+      category:row.category,amount:0,replayed:false});
+    assert.equal(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(row.id),undefined);
+    assert.deepEqual(readLegacyMonoOrder(db,1),materials.map(x=>x.id));
+    assert.equal(legacyInventorySeenLine(db,1),seen);
+    const committed=snapshot();
+    assert.equal(committed.characters.find(x=>x.user_id===1).money,prior.characters.find(x=>x.user_id===1).money);
+    for(const t of ["retail_purchases","retail_stock","crafting_transactions"])assert.deepEqual(committed[t],prior[t]);
+    assert.deepEqual(committed.legacy_inventory_items,prior.legacy_inventory_items.filter(x=>x.id!==row.id));
+    db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(craftItem(db,1,recipes,craftArgs),{...first,replayed:true});
+    assert.deepEqual(craftItem(db,1,recipes,secondArgs),{...second,replayed:true});
+    assert.deepEqual(sellOrdinaryInventoryCandidate(db,1,args),{...result,replayed:true});
+    assert.deepEqual(snapshot(),committed);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

@@ -14,7 +14,9 @@ const positive=n=>Number.isSafeInteger(n)&&n>0;
 // A catch with blank f31 stays a non-saleable row in this candidate, not a market-price or zero-price sale.
 // Gift conversion and receipt have reviewed in-place / append order. The
 // quote still rejects unsent gifts, food, special assets and nonzero receipt prices.
-const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__","__web_gift__"]);
+// Crafting has a verified append/in-place order. Only the five explicit
+// zero-price drink recipes are newly quotable; other recipe rows stay blocked.
+const ordinaryOrigins=new Set(["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__","__web_gift__","__web_crafting__"]);
 
 const saleSchema=`
     CREATE TABLE IF NOT EXISTS inventory_direct_sales(
