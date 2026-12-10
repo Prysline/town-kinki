@@ -56,6 +56,9 @@ import {parseStockSource} from "./stock-source.mjs";
 import {initStockTables,stockOverview} from "./stock-market.mjs";
 import {handleStockPost} from "./routes/stock.mjs";
 import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} from "./onsen.mjs";
+import {parseHorseRaceSource} from "./horse-race-source.mjs";
+import {initHorseRaceTables,horseRaceOverview} from "./horse-race.mjs";
+import {handleHorseRacePost} from "./routes/horse-race.mjs";
 import {initCouponRedemptionTables,listCouponRewards,listCouponRedemptions,COUPON_SHOP_SYMBOL} from "./coupon-redemption.mjs";
 import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
@@ -164,6 +167,7 @@ initRoadTravelTables(db);
 initOnsenTables(db);
 const stockSource=parseStockSource(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"event.pl"))),decodeLegacyText(readFileSync(resolve(REPO_ROOT,"kabu.cgi"))));
 initStockTables(db,stockSource);
+initHorseRaceTables(db);
 initInventoryTables(db);
 initDiningStockTables(db);
 initLegacyItemUseTables(db);
@@ -249,6 +253,8 @@ const treasureSource=parseOriginalTreasure(
   decodeLegacyText(readFileSync(resolve(REPO_ROOT,"town_ini.cgi")))
 );
 const onsenConfig=parseOriginalOnsenConfig(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"town_ini.cgi"))));
+const horseRaceSource=parseHorseRaceSource(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"basic.cgi"))),
+  decodeLegacyText(readFileSync(resolve(REPO_ROOT,"town_ini.cgi"))));
 const roadSource=parseOriginalRoadTransport(
   decodeLegacyText(readFileSync(resolve(REPO_ROOT,"town_ini.cgi"))),
   decodeLegacyText(readFileSync(resolve(REPO_ROOT,"town_lib.pl"))),
@@ -332,6 +338,7 @@ function snapshot(user) {
     roadTravel:updated?roadOverview(db,user.id,roadSource,now):null,
     onsen:updated?onsenOverview(db,user.id,onsenConfig,now):null,
     stock:updated?stockOverview(db,user.id):null,
+    horseRace:updated?horseRaceOverview(db,user.id):null,
     cockroachChallenge: updated ? getCockroachChallenge(db,user.id,now) : null,
     ...projectSnapshotInventory({db,getTreatmentQuote,hasActiveHealthInsurance,inventoryOverview,insuranceItem,listInsurancePurchases,listLegacyInventoryItems,retailItemDetails,inventorySlotUsage},user,updated,now),
     retailAvailable,retailGoods,retailDay:updated?today:null,
@@ -538,6 +545,11 @@ async function handle(req, res) {
     // Permit the existing solo clock/delete operations and logout, but no resident actions during a visit.
     if(activeOnsenVisit(db,user.id)&&!["/api/solo/time/advance","/api/solo/character/delete"].includes(path))
       throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+    // GM-02: independent route; authenticated POST and existing bath guard already ran.
+    const horseResponse=handleHorseRacePost(path,data,{db,user,source:horseRaceSource,gameNow,
+      todayFor:now=>calendarDay(now,GAME_TIMEZONE),snapshot,HttpError});
+    if(horseResponse!==null)return sendJson(res,200,horseResponse);
+
 
     if(path==="/api/town/return"||path==="/api/stock/access"){
       const result=handleStockPost(path,data,{db,user,gameNow,todayFor:now=>calendarDay(now,GAME_TIMEZONE),snapshot,HttpError});
