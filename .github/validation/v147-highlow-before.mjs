@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync} from "node:fs";
+const [input,output]=process.argv.slice(2);
+const source=readFileSync(input,"utf8");
+const from="if(VARIANT===\"after\"){assert.equal(x.border,\"3px\");assert.equal(x.tableRadius,\"8px\");assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}";
+const to=from.replace('if(VARIANT==="after")','if(VARIANT==="after"&&process.env.V147_HIGHLOW_STYLE!=="before")');
+assert.equal(source.split(from).length,2);
+const derived=source.replace(from,to);
+assert.equal(derived.split(to).length,2);
+assert.equal(derived.replace(to,from),source);
+writeFileSync(output,derived,{flag:"wx"});
+console.log("V147_DERIVED "+JSON.stringify({reverseExact:true,originalBytes:Buffer.byteLength(source),derivedBytes:Buffer.byteLength(derived)}));
