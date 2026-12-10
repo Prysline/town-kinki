@@ -1,0 +1,82 @@
+name: V149 event38 readiness trace and natural HighLow (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v149-event38-natural-highlow-20261210']
+permissions:
+  contents: read
+jobs:
+  event38:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Original event38 with non-changing observations
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v149-event38-observation.mjs
+          D="$RUNNER_TEMP/v149-event38"
+          git worktree add --detach "$D" 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD)" = 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 1ea19af5b42bb9b170451ba5bd95b035d07e89bb
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V149_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/tests/browser-viewport-smoke.test.mjs 9ca0733550c6c531536a574a045d8f8e2b83e83e
+          pin web/src/server.mjs 2563c475e4884ee68fdfab2e9823b87cb448c57f
+          pin web/public/app.js be542596d18bc8726b2e667c3d5577d7fd8265dd
+          pin web/public/index.html d013a9f1ff15c8ab2d68eeb226a7e01b0d51a24c
+          pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          echo V149_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          TEMP="$D/web/tests/v149-event38-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v149-event38-observation.mjs" "$D/web/tests/browser-viewport-smoke.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern='Chrome 戰鬥事件 #38' tests/v149-event38-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V149_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  natural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Natural HighLow four planned rounds without clock or RNG injection
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v149-natural-highlow.mjs
+          D="$RUNNER_TEMP/v149-natural"
+          git worktree add --detach "$D" 3571ed024ae0a058bd4dcc563f97fc0d0691935c
+          test "$(git -C "$D" rev-parse HEAD)" = 3571ed024ae0a058bd4dcc563f97fc0d0691935c
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 30549f0b6ddd2d0ffb082bac96c871e24a1e89ed
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V149_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/src/server.mjs 5568b02f58408e136f6a37070d6e92bb48edc0ef
+          pin web/src/arcade-highlow.mjs 9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36
+          pin web/src/banking.mjs 4504f353f2ff2f6064c86e387be9aab0480d9ec3
+          pin web/src/http-json.mjs 9e8cff9b43d258cfc0ef7008561712cf2116b378
+          echo V149_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v149-natural-highlow.mjs" || code=$?
+          echo V149_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
