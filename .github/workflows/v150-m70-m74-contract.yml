@@ -1,0 +1,149 @@
+name: V150 M70 M74 fixed before after contracts (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v150-m70-m74-contract-20261211']
+permissions:
+  contents: read
+jobs:
+  m70_before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and unchanged contracts
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v150-m70-before"
+          git worktree add --detach "$D" b75e3268a20c4c149ffca431d6c22ef343236b30
+          test "$(git -C "$D" rev-parse HEAD)" = b75e3268a20c4c149ffca431d6c22ef343236b30
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 00b4b80910b2682eaa31624e1f31255268671eda
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V150_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/src/housing.mjs 826cb78c84511af855008341254f9513493034af
+          pin web/tests/housing.test.mjs 0d828d1a9ad93eb1753ad970a1e7b66644727441
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          echo V150_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/housing.test.mjs) || code=$?
+          (cd "$D/web" && node --test --test-name-pattern='^(多人：爭購同一塊地|單機：出售住宅|多人：非屋主不得出售|單機：房屋室內欄位|單機：改裝保留住宅|多人：非屋主無法改裝)' tests/server.test.mjs) || code=$?
+          echo V150_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  m70_after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and unchanged contracts
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v150-m70-after"
+          git worktree add --detach "$D" 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD)" = 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 1ea19af5b42bb9b170451ba5bd95b035d07e89bb
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V150_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/src/housing.mjs b7b4cb3a9ea57502a611b44a6aafa7642890868b
+          pin web/src/housing-catalog.mjs e47ba606180a71d21db7a96e515bd475362f2f99
+          pin web/tests/housing.test.mjs 0d828d1a9ad93eb1753ad970a1e7b66644727441
+          pin web/tests/housing-catalog.test.mjs 7525cac3871c90c9394e2453bea98989b1343bb2
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          echo V150_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/housing.test.mjs tests/housing-catalog.test.mjs) || code=$?
+          (cd "$D/web" && node --test --test-name-pattern='^(多人：爭購同一塊地|單機：出售住宅|多人：非屋主不得出售|單機：房屋室內欄位|單機：改裝保留住宅|多人：非屋主無法改裝)' tests/server.test.mjs) || code=$?
+          echo V150_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  m74_before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and unchanged contracts
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v150-m74-before"
+          git worktree add --detach "$D" 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD)" = 46e2bf06333c45f80548f4b6998aed92c0e61add
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 1ea19af5b42bb9b170451ba5bd95b035d07e89bb
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V150_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/src/server.mjs 2563c475e4884ee68fdfab2e9823b87cb448c57f
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          echo V150_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          SOURCE="$RUNNER_TEMP/v150-m74-original.mjs"
+          git show 3571ed024ae0a058bd4dcc563f97fc0d0691935c:web/tests/http-json.test.mjs > "$SOURCE"
+          test "$(git hash-object "$SOURCE")" = 2aca678e4c87b8df3d15d9c7edbb84903371a140
+          TEMP="$D/web/tests/v150-m74-before-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v150-m74-before.mjs" "$SOURCE" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          (cd "$D/web" && node --test tests/v150-m74-before-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V150_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  m74_after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and unchanged contracts
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v150-m74-after"
+          git worktree add --detach "$D" 3571ed024ae0a058bd4dcc563f97fc0d0691935c
+          test "$(git -C "$D" rev-parse HEAD)" = 3571ed024ae0a058bd4dcc563f97fc0d0691935c
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 30549f0b6ddd2d0ffb082bac96c871e24a1e89ed
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V150_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/src/server.mjs 5568b02f58408e136f6a37070d6e92bb48edc0ef
+          pin web/src/http-json.mjs 9e8cff9b43d258cfc0ef7008561712cf2116b378
+          pin web/tests/http-json.test.mjs 2aca678e4c87b8df3d15d9c7edbb84903371a140
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          echo V150_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/http-json.test.mjs) || code=$?
+          echo V150_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"

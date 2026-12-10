@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync} from "node:fs";
+const [source,out]=process.argv.slice(2);
+const original=readFileSync(source,"utf8");
+const start='import {HttpError,readBody} from "../src/http-json.mjs";';
+const marker='test("M74 共用 HTTP JSON：正式 HTTP 入口保留 Origin 優先、錯誤與成功回應契約"';
+const body='const limit=16*1024;\nconst bodyAtSize=n=>\'{"value":"\'+"x".repeat(n-12)+\'"}\';\n\n';
+assert.equal(original.split(start).length,2);assert.equal(original.split(marker).length,2);
+const i=original.indexOf(start),j=original.indexOf(marker);
+assert.ok(i<j);
+const prefix=original.slice(0,i),removed=original.slice(i,j),suffix=original.slice(j);
+assert.ok(removed.includes('const limit=16*1024;'));assert.ok(removed.includes(body.split("\n")[1]));
+const derived=prefix+body+suffix;
+assert.equal(prefix+removed+suffix,original);
+assert.equal(derived.slice(derived.indexOf(marker)),suffix);
+writeFileSync(out,derived,{flag:"wx"});
+console.log("V150_M74_DERIVED "+JSON.stringify({reverseExact:true,httpBodyExact:true,originalBytes:Buffer.byteLength(original),derivedBytes:Buffer.byteLength(derived)}));
