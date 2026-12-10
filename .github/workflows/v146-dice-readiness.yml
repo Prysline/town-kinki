@@ -1,0 +1,125 @@
+name: V146 dice differential and historical readiness observation (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v146-dice-readiness-20261210']
+permissions:
+  contents: read
+jobs:
+  dice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact original U5g differential
+        env:
+          VARIANT: ${{ matrix.variant }}
+          U_VISUAL_VARIANT: after
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v146-derive-observation.mjs
+          AFTER=ddb635012efdec47be7052ca11d6ac1b26e2ff04
+          if [ "$VARIANT" = before ]; then
+            TARGET=e01a218d28c63ae3f7f5900b704b4c5db6b6962b
+            TREE=b7e92f03a8d0e804fc733ae1ef5d99d19b77e893
+            STYLE=24606dfe65d24bda6df17e106abb071a7d4f75e4
+            THEME=f4dfa309bc58c3c7dfe52043a0e9763cf9096481
+          else
+            TARGET=$AFTER
+            TREE=0e4d3d0b6d44ecd4cef76e302f9a97fe0fc39153
+            STYLE=3766fcd70d421ee9cd3db491d4bb5fed0b61
+            THEME=5e8e639083dece9953f890df9b6d249acd8d2f4f
+          fi
+          D="$RUNNER_TEMP/v146-dice"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          pin() { test "$(git -C "$D" rev-parse "HEAD:$1")" = "$2"; printf '%s %s\n' "$1" "$2"; }
+          pin web/public/style.css "$STYLE"
+          pin web/tests/u1-time-theme-browser.test.mjs "$THEME"
+          pin web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+          pin web/src/arcade-dice.mjs 7cbcf4a815d594bd2a79fcf6fcc720ce2eb2ca3a
+          pin web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+          pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          echo V146_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          if [ "$VARIANT" = before ]; then
+            test ! -e "$D/web/public/ui-dice.css"
+            SRC="$RUNNER_TEMP/v146-dice-original.mjs"
+            git show "$AFTER:web/tests/u1-time-theme-browser.test.mjs" > "$SRC"
+            test "$(git hash-object "$SRC")" = 5e8e639083dece9953f890df9b6d249acd8d2f4f
+            TEMP="$D/web/tests/v146-dice-derived.test.mjs"
+            test ! -e "$TEMP"
+            trap 'rm -f "$TEMP"' EXIT
+            node "$GITHUB_WORKSPACE/.github/validation/v146-derive-observation.mjs" dice-before "$SRC" "$TEMP"
+            git hash-object "$TEMP"
+            (cd "$D/web" && V146_DICE_STYLE=before node --test --test-name-pattern='U1 真 Chrome' tests/v146-dice-derived.test.mjs) || code=$?
+            rm "$TEMP"; trap - EXIT
+          else
+            pin web/public/ui-dice.css e2c8b11a7fd781d59a20f1998c40d70604e48ffa
+            (cd "$D/web" && node --test --test-name-pattern='U1 真 Chrome' tests/u1-time-theme-browser.test.mjs) || code=$?
+          fi
+          echo V146_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  zero:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [battle, mailbox]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Historical exact target, observe original readiness and hit probe
+        env:
+          CASE: ${{ matrix.case }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v146-derive-observation.mjs
+          if [ "$CASE" = battle ]; then
+            TARGET=2c16fce8c14c88d3f1ea953a6d4988a08ff0399c
+            PATTERN='階段H Chrome B聯賽與大阪'
+          else
+            TARGET=f397ec737bca949e6878ce0cd9b0e0031ec91c6e
+            PATTERN='Chrome M1：多人信箱寄收'
+          fi
+          TREE=ad80b1081f6f68e6c44c82e6720560e6cc96e75b
+          D="$RUNNER_TEMP/v146-zero"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 9ca0733550c6c531536a574a045d8f8e2b83e83e
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = b24971e50d1058531a714d12c9a1b4dfa07e208d
+          test "$(git -C "$D" rev-parse HEAD:web/public/app.js)" = d5412b22085915b96f8e39c91aebda1e2a3a5e55
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs HEAD:web/src/server.mjs HEAD:web/public/app.js
+          echo V146_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          TEMP="$D/web/tests/v146-zero-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v146-derive-observation.mjs" zero "$D/web/tests/browser-viewport-smoke.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern="$PATTERN" tests/v146-zero-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V146_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
