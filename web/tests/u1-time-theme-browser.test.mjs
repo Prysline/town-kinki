@@ -971,6 +971,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
       }
     }
     await retailOffice(chrome,"solo",manifest);
+    await diceOffice(chrome,"solo",manifest);
     await highLowOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
@@ -1004,6 +1005,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diningOffice(chrome,"multi",manifest);
     await housingOffice(chrome,"multi",manifest);
     await retailOffice(chrome,"multi",manifest);
+    await diceOffice(chrome,"multi",manifest);
     await highLowOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
@@ -1580,6 +1582,77 @@ test("U5f 受控資金真 Chrome：醫院預防治療、原版溫泉入浴與離
     await stop();rmSync(root,{recursive:true,force:true});
   }
 });
+
+// U5g first slice: actual dice UI, native confirmation and real server RNG.
+// Same harness in before/after: the solo starter is created by retailOffice,
+// never treated as an original historical map; multi remains unconfigured.
+async function diceOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-games");
+  await until(cdp,"document.querySelector('#facility-pane-games')?.hidden===false&&document.querySelector('#arcade-dice-stake')?.options.length===5","dice facility ready");
+  const read=()=>evaluate(cdp,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json(),d=s.arcadeDice,p=document.querySelector('#arcade-dice-panel');
+    const stake=p.querySelector('#arcade-dice-stake'),g=p.querySelector('#arcade-dice-guess');
+    const bounds=p.getBoundingClientRect(),button=p.querySelector('#arcade-dice-submit');
+    const controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const b=e.getBoundingClientRect();return {height:b.height,inside:b.left>=bounds.left-1&&b.right<=bounds.right+1}});
+    return {available:d.available,cash:s.character.money,bank:s.character.bank,rates:d.rates,
+      history:d.history,readyAt:d.readyAt,ms:s.gameTimeMs,stake:Number(stake.value),guess:g.value,
+      options:[...stake.options].map(x=>Number(x.value)),disabled:button.disabled,
+      status:p.querySelector('#arcade-dice-status').textContent,quote:p.querySelector('#arcade-dice-quote').textContent,
+      result:p.querySelector('#arcade-dice-result').textContent,rows:p.querySelectorAll('#arcade-dice-history li').length,
+      border:getComputedStyle(p.querySelector('#arcade-dice-quote')).borderLeftWidth,controls};
+  })()`);
+  const initial=await read();
+  assert.equal(initial.available,mode==="solo");assert.equal(initial.history.length,0);
+  assert.deepEqual(initial.rates,[10000,50000,100000,500000,1000000]);
+  assert.equal(initial.stake,10000);assert.equal(initial.guess,"even");
+  assert.equal(initial.disabled,mode!=="solo"||initial.cash<initial.stake);
+  assert.ok(initial.cash>=initial.stake,"new resident can afford original minimum");
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);const x=await read();
+    assert.deepEqual(x.options,x.rates);assert.equal(x.rows,0);
+    assert.match(x.quote,/10,000/);assert.match(x.result,/尚無擲骰紀錄/);
+    assert.match(x.status,mode==="solo"?/已開放/:/沒有遊樂中心/);
+    assert.equal(x.disabled,mode!=="solo");
+    if(VARIANT==="after"){assert.equal(x.border,"3px");assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+    await evaluate(cdp,"document.querySelector('#arcade-dice-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-dice-quote-"+width,manifest);
+  }
+  await click(cdp,"#arcade-dice-panel .explain>summary");
+  assert.equal(await evaluate(cdp,"document.querySelector('#arcade-dice-panel .explain').open"),true);
+  await click(cdp,"#arcade-dice-panel .explain>summary");
+  if(mode==="solo"){
+    const native=cdp.expectConfirm("確認下注");
+    await Promise.all([native,click(cdp,"#arcade-dice-submit")]);
+    await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('骰子結果')","real dice receipt");
+    await closeResult(cdp);
+    const played=await read(),round=played.history[0];
+    assert.equal(played.history.length,1);assert.equal(played.rows,1);
+    assert.equal(round.stake,10000);assert.equal(round.guess,"even");
+    assert.ok([round.dieOne,round.dieTwo].every(n=>Number.isInteger(n)&&n>=1&&n<=6));
+    assert.equal(round.total,round.dieOne+round.dieTwo);
+    assert.equal(round.won,round.total%2===0);assert.equal(round.delta,round.won?10000:-10000);
+    assert.equal(played.cash,initial.cash+round.delta);assert.equal(played.bank,initial.bank);
+    assert.equal(played.readyAt,round.playedAt+300000);assert.equal(played.disabled,true);
+    assert.match(played.status,/冷卻中/);assert.ok(played.result.includes(String(round.total)));
+    for(const [width,height] of SIZES){
+      await viewport(cdp,width,height);
+      await evaluate(cdp,"document.querySelector('#arcade-dice-result').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-dice-result-"+width,manifest);
+    }
+    const url=await evaluate(cdp,"location.href");
+    await navigate(cdp,url);
+    await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","dice reload");
+    await click(cdp,"#facility-tab-games");
+    await until(cdp,"document.querySelector('#arcade-dice-history')?.querySelectorAll('li').length===1","persisted dice row");
+    const restored=await read();assert.deepEqual(restored.history,played.history);assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);assert.equal(restored.disabled,true);
+    console.log("U5G_DICE "+JSON.stringify({mode,widths:[1440,768,375],nativeConfirm:true,realRng:true,stake:round.stake,delta:round.delta,cashBefore:initial.cash,cashAfter:played.cash,cooldown:true,reload:true,human:false}));
+  }else{
+    const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);assert.equal(unchanged.history.length,0);
+    console.log("U5G_DICE "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
 
 /* U5g.2: real shared High/Low table, original first-card comparison and
    native confirmation. Both before/after use the same unseeded cash and server RNG. */
