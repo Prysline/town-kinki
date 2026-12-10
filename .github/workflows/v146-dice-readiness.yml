@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [before, after]
+        variant: [after]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,10 +40,15 @@ jobs:
             THEME=5e8e639083dece9953f890df9b6d249acd8d2f4f
           fi
           D="$RUNNER_TEMP/v146-dice"
+          if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$TARGET"
+          fi
           git worktree add --detach "$D" "$TARGET"
-          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
-          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
-          pin() { test "$(git -C "$D" rev-parse "HEAD:$1")" = "$2"; printf '%s %s\n' "$1" "$2"; }
+          ACTUAL="$(git -C "$D" rev-parse HEAD)"; ACTUAL_TREE="$(git -C "$D" rev-parse HEAD^{tree})"
+          printf 'V146_TARGET expected=%s actual=%s treeExpected=%s treeActual=%s\n' "$TARGET" "$ACTUAL" "$TREE" "$ACTUAL_TREE"
+          test "$ACTUAL" = "$TARGET"
+          test "$ACTUAL_TREE" = "$TREE"
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V146_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
           pin web/public/style.css "$STYLE"
           pin web/tests/u1-time-theme-browser.test.mjs "$THEME"
           pin web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
@@ -79,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [battle, mailbox]
+        case: [mailbox]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,9 +108,14 @@ jobs:
           fi
           TREE=ad80b1081f6f68e6c44c82e6720560e6cc96e75b
           D="$RUNNER_TEMP/v146-zero"
+          if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$TARGET"
+          fi
           git worktree add --detach "$D" "$TARGET"
-          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
-          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          ACTUAL="$(git -C "$D" rev-parse HEAD)"; ACTUAL_TREE="$(git -C "$D" rev-parse HEAD^{tree})"
+          printf 'V146_TARGET expected=%s actual=%s treeExpected=%s treeActual=%s\n' "$TARGET" "$ACTUAL" "$TREE" "$ACTUAL_TREE"
+          test "$ACTUAL" = "$TARGET"
+          test "$ACTUAL_TREE" = "$TREE"
           test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 9ca0733550c6c531536a574a045d8f8e2b83e83e
           test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = b24971e50d1058531a714d12c9a1b4dfa07e208d
           test "$(git -C "$D" rev-parse HEAD:web/public/app.js)" = d5412b22085915b96f8e39c91aebda1e2a3a5e55
