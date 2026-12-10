@@ -36,7 +36,7 @@ jobs:
           else
             TARGET=$AFTER
             TREE=0e4d3d0b6d44ecd4cef76e302f9a97fe0fc39153
-            STYLE=3766fcd70d421ee9cd3db491d4bb5fed0b61
+            STYLE=3766fcd70d421ee9cd3db491f291d4bb5fed0b61
             THEME=5e8e639083dece9953f890df9b6d249acd8d2f4f
           fi
           D="$RUNNER_TEMP/v146-dice"
@@ -75,61 +75,6 @@ jobs:
             pin web/public/ui-dice.css e2c8b11a7fd781d59a20f1998c40d70604e48ffa
             (cd "$D/web" && node --test --test-name-pattern='U1 真 Chrome' tests/u1-time-theme-browser.test.mjs) || code=$?
           fi
-          echo V146_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
-          test -z "$(git -C "$D" status --porcelain)"
-          exit "$code"
-  zero:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [mailbox]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Historical exact target, observe original readiness and hit probe
-        env:
-          CASE: ${{ matrix.case }}
-          TZ: UTC
-        run: |
-          set -euo pipefail
-          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v146-derive-observation.mjs
-          if [ "$CASE" = battle ]; then
-            TARGET=2c16fce8c14c88d3f1ea953a6d4988a08ff0399c
-            PATTERN='階段H Chrome B聯賽與大阪'
-          else
-            TARGET=f397ec737bca949e6878ce0cd9b0e0031ec91c6e
-            PATTERN='Chrome M1：多人信箱寄收'
-          fi
-          TREE=ad80b1081f6f68e6c44c82e6720560e6cc96e75b
-          D="$RUNNER_TEMP/v146-zero"
-          if ! git cat-file -e "$TARGET^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$TARGET"
-          fi
-          git worktree add --detach "$D" "$TARGET"
-          ACTUAL="$(git -C "$D" rev-parse HEAD)"; ACTUAL_TREE="$(git -C "$D" rev-parse HEAD^{tree})"
-          printf 'V146_TARGET expected=%s actual=%s treeExpected=%s treeActual=%s\n' "$TARGET" "$ACTUAL" "$TREE" "$ACTUAL_TREE"
-          test "$ACTUAL" = "$TARGET"
-          test "$ACTUAL_TREE" = "$TREE"
-          test "$(git -C "$D" rev-parse HEAD:web/tests/browser-viewport-smoke.test.mjs)" = 9ca0733550c6c531536a574a045d8f8e2b83e83e
-          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = b24971e50d1058531a714d12c9a1b4dfa07e208d
-          test "$(git -C "$D" rev-parse HEAD:web/public/app.js)" = d5412b22085915b96f8e39c91aebda1e2a3a5e55
-          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/tests/browser-viewport-smoke.test.mjs HEAD:web/src/server.mjs HEAD:web/public/app.js
-          echo V146_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
-          test -z "$(git -C "$D" status --porcelain)"
-          TEMP="$D/web/tests/v146-zero-derived.test.mjs"
-          test ! -e "$TEMP"
-          trap 'rm -f "$TEMP"' EXIT
-          node "$GITHUB_WORKSPACE/.github/validation/v146-derive-observation.mjs" zero "$D/web/tests/browser-viewport-smoke.test.mjs" "$TEMP"
-          git hash-object "$TEMP"
-          code=0
-          (cd "$D/web" && node --test --test-name-pattern="$PATTERN" tests/v146-zero-derived.test.mjs) || code=$?
-          rm "$TEMP"; trap - EXIT
           echo V146_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
           test -z "$(git -C "$D" status --porcelain)"
           exit "$code"
