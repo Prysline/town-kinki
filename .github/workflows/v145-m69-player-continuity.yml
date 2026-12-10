@@ -1,0 +1,96 @@
+name: V145 M69 and natural player continuity (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v145-m69-player-continuity-20261210']
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact M69 original and independent before/after contracts
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          AFTER=e01a218d28c63ae3f7f5900b704b4c5db6b6962b
+          if [ "$VARIANT" = before ]; then
+            TARGET=a526ec1cbb6567429c8539678957798d0f2290cc
+            TREE=710d3bdaa4b1a725c5e33a15e5fd00ec00260d62
+            BANK=ba5ba678b4903e8eef3a69dd5c95592073325200
+          else
+            TARGET=$AFTER
+            TREE=b7e92f03a8d0e804fc733ae1ef5d99d19b77e893
+            BANK=4504f353f2ff2f6064c86e387be9aab0480d9ec3
+          fi
+          D="$RUNNER_TEMP/v145-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          pin() { test "$(git -C "$D" rev-parse "HEAD:$1")" = "$2"; printf '%s %s\n' "$1" "$2"; }
+          pin web/src/banking.mjs "$BANK"
+          pin web/tests/banking.test.mjs 88e49502be5cb10e0a9c7c96a7135235e4b43108
+          pin web/tests/snapshot-bank-projection.test.mjs 619c2c218ff8b28ed4c10d1cf82b916dc8ec3792
+          pin web/tests/sqlite-pr103-bank-tax-upgrade.test.mjs 301119b148da64bf6f443bfb0440c2aeef82a818
+          pin web/tests/training-monday-tax.test.mjs bfe70e14eaf4912deca9603d1e9e440a91d6b229
+          pin web/tests/server.test.mjs 107986679e074f932c4b840e5cf0e649d6c86185
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$D" status --porcelain)"
+          (cd "$D/web" && node --test tests/banking.test.mjs tests/snapshot-bank-projection.test.mjs tests/sqlite-pr103-bank-tax-upgrade.test.mjs tests/training-monday-tax.test.mjs)
+          (cd "$D/web" && node --test --test-name-pattern='BK-04 單機星期一真實 HTTP|第48階段單機完整循環|第48階段多人登入與重啟' tests/server.test.mjs)
+          if [ "$VARIANT" = before ]; then
+            S="$RUNNER_TEMP/v145-exact-test"; mkdir -p "$S/tests"
+            ln -s "$D/web/src" "$S/src"
+            git show "$AFTER:web/tests/bank-tax-snapshot.test.mjs" > "$S/tests/bank-tax-snapshot.test.mjs"
+            test "$(git hash-object "$S/tests/bank-tax-snapshot.test.mjs")" = ad957063db94cba73718b34211f1cd100d7b49c5
+            echo 'V145 exact after test in scratch, original before implementation, controlled=true'
+            node --test "$S/tests/bank-tax-snapshot.test.mjs"
+          else
+            pin web/src/bank-tax-snapshot.mjs fc1ce6ded8c8b05a887b15f75f5b2f2258dc582f
+            pin web/tests/bank-tax-snapshot.test.mjs ad957063db94cba73718b34211f1cd100d7b49c5
+            (cd "$D/web" && node --test tests/bank-tax-snapshot.test.mjs)
+          fi
+          echo V145_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+  natural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Real clock, fresh player, natural RNG and persistence
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v145-natural-player.mjs
+          TARGET=e01a218d28c63ae3f7f5900b704b4c5db6b6962b
+          TREE=b7e92f03a8d0e804fc733ae1ef5d99d19b77e893
+          D="$RUNNER_TEMP/v145-natural"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git -C "$D" rev-parse HEAD:web/src/server.mjs)" = f905b1491aab412846217f981de4903c2205670b
+          test "$(git -C "$D" rev-parse HEAD:web/src/banking.mjs)" = 4504f353f2ff2f6064c86e387be9aab0480d9ec3
+          git -C "$D" rev-parse HEAD HEAD^{tree} HEAD:web/src/server.mjs HEAD:web/src/banking.mjs
+          test -z "$(git -C "$D" status --porcelain)"
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v145-natural-player.mjs"
+          echo V145_NATURAL_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
