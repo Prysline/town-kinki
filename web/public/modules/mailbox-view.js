@@ -24,6 +24,10 @@ export function createMailboxView({getState,el,text,deleteMailboxMessage}){
           gift.textContent="禮品：「"+displayRetailItemName(mail.giftName)+"」×"+mail.quantity+" 回（日）";
           item.append(gift);
         }
+        if(mail.kpointAmount>0){
+          const points=document.createElement("p");points.className="small";
+          points.textContent="K 點附件："+mail.kpointAmount+" 點";item.append(points);
+        }
         const remove=document.createElement("button");
         remove.type="button";remove.textContent="刪除這封信";
         remove.addEventListener("click",()=>deleteMailboxMessage(mail.id));

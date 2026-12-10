@@ -7,7 +7,7 @@ export function createMailboxRoutes({db,gameNow,snapshot,sendJson,HttpError}){
       try{
         result=sendPrivateMail(db,user.id,{
           recipientName:data.recipientName,message:data.message,
-          requestId:data.requestId,now:gameNow()
+          requestId:data.requestId,now:gameNow(),kpointAmount:data.kpointAmount
         });
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),mailResult:result});
