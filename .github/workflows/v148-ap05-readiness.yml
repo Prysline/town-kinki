@@ -1,0 +1,54 @@
+name: V148 AP05 historical exact observation and controlled latency (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v148-ap05-readiness-20261210']
+permissions:
+  contents: read
+jobs:
+  ap05:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [observe, latency]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Original AP05 contract with observation
+        env:
+          V148_MODE: ${{ matrix.mode }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v148-ap05-observation.mjs
+          D="$RUNNER_TEMP/v148-ap05"
+          git worktree add --detach "$D" 79375ad26f1f939d1aeeb63064f82ac9ade8e658
+          test "$(git -C "$D" rev-parse HEAD)" = 79375ad26f1f939d1aeeb63064f82ac9ade8e658
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 16ba1b9234ee1feb57e2f4018c28462947e0fcf9
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V148_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/tests/browser-viewport-smoke.test.mjs 9ca0733550c6c531536a574a045d8f8e2b83e83e
+          pin web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+          pin web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+          pin web/public/index.html 0dcfaafdc766f52c131283f35df8b4bd41ada47d
+          pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          echo V148_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          TEMP="$D/web/tests/v148-ap05-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v148-ap05-observation.mjs" "$D/web/tests/browser-viewport-smoke.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern='Chrome AP-05：四城已保存地圖' tests/v148-ap05-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V148_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
