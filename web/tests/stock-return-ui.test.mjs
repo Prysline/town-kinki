@@ -11,6 +11,9 @@ test("BK-05 SPA return semantics: original completed town actions, not GET/poll/
   assert.equal(canReturnToTown({...live,onsen:{active:{id:1}}}),false);
   assert.equal(canReturnToTown({...live,roadTravel:{pending:{id:1}}}),false);
   assert.equal(canReturnToTown({character:null}),false);
+  assert.equal(canReturnToTown({...live,horseRace:{active:{id:1}}}),false);
+  assert.equal(shouldReturnToTown("bank",{}, {...live,horseRace:{active:{id:1}}}),false);
+  assert.equal(canReturnToTown({...live,horseRace:{active:null}}),true);
   assert.equal(returnReceiptKey("road/arrive",{tripId:5}),"stock_road_5");
   assert.equal(returnReceiptKey("onsen/leave",{visitId:7}),"stock_onsen_7");
   assert.equal(returnReceiptKey("bank/transfer",{requestId:"abcdefgh"}),"stock_return_bank_transfer_abcdefgh");
@@ -20,5 +23,9 @@ test("BK-05 SPA return semantics: original completed town actions, not GET/poll/
   assert.match(client,/if\(data!==undefined&&shouldReturnToTown\(path,data,result\)\)/);
   assert.match(script,/import \{createApiClient\} from "\.\/modules\/api-client\.js";/);
   assert.ok(script.includes('const api=createApiClient({fetch:(...args)=>fetch(...args),shouldReturnToTown,returnTownFor,returnReceiptKey});'));
-  assert.match(script,/setInterval\(async \(\) => \{[\s\S]*?state = await api\("state"\); render\(\);[\s\S]*?\}, 30000\);/);
+  const poll=script.slice(script.lastIndexOf("setInterval(async () => {"));
+  assert.match(poll,/const next=await api\("state"\);/);
+  assert.match(poll,/state=next;render\(\);/);
+  assert.match(poll,/horseRaceUI\.isBusy\(\)\|\|state\.horseRace\?\.active/);
+  assert.doesNotMatch(poll,/returnTownFor|town\/return|stock\/access/);
 });
