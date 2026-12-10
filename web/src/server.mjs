@@ -1,3 +1,4 @@
+import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -383,10 +384,6 @@ function snapshot(user) {
   };
 }
 
-class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-
 const mutateCharacter=createCharacterMutator({db,getCharacter,saveCharacter,recoverEnergy,gameNow,HttpError});
 
 const {handleJob,handleJobPayment,handleWork}=createJobsRoutes({db,jobsByKey,gameNow,GAME_TIMEZONE,mutateCharacter,snapshot,sendJson,HttpError});
@@ -402,34 +399,6 @@ const {handleFishing}=createFishingRoutes({db,fishingCatalog,gameNow,GAME_TIMEZO
 const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snapshot,sendJson,HttpError});
 
 const {handleRoadStart,handleRoadArrive}=createRoadRoutes({db,roadSource,gameNow,snapshot,sendJson,HttpError});
-
-function sendJson(res, status, value) {
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"
-  });
-  res.end(JSON.stringify(value));
-}
-
-async function readBody(req) {
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) {
-    throw new HttpError(415, "只接受 JSON 請求");
-  }
-  let size = 0;
-  const parts = [];
-  for await (const part of req) {
-    size += part.length;
-    if (size > 16 * 1024) throw new HttpError(413, "資料超出長度限制");
-    parts.push(part);
-  }
-  let data;
-  try { data = JSON.parse(Buffer.concat(parts).toString("utf8")); }
-  catch { throw new HttpError(400, "無效的 JSON 格式"); }
-  if (typeof data !== "object" || !data || Array.isArray(data)) {
-    throw new HttpError(400, "請提供 JSON 物件");
-  }
-  return data;
-}
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
 const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
