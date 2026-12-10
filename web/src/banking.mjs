@@ -1,3 +1,4 @@
+import {createBankTaxSnapshot} from "./bank-tax-snapshot.mjs";
 // 原版 basic.cgi：普通口座每日 0.5%、スーパー定期每日 1%，
 // 定期存入單位為 100 萬元，解約只能一次提領全部；帳簿保留最近 100 筆。
 // 本 Web 實作將「每天一次」定義為首次狀態存取時計算一次，
@@ -147,38 +148,8 @@ function ensureAccount(db, userId, today) {
     .run(userId, today);
   return {user_id:userId,term_balance:0,last_interest_day:today};
 }
-function currentAssetBase(db,userId) {
-  const row=db.prepare(
-    "SELECT c.money,c.bank,a.term_balance,l.daily_payment,l.remaining_payments " +
-    "FROM characters c LEFT JOIN bank_accounts a ON a.user_id=c.user_id " +
-    "LEFT JOIN bank_loans l ON l.user_id=c.user_id WHERE c.user_id=?"
-  ).get(userId);
-  if(!row) throw new Error("稅務角色不存在");
-  const amounts=[row.money,row.bank,row.term_balance??0,row.daily_payment??0,row.remaining_payments??0];
-  if(amounts.some(n=>!Number.isSafeInteger(n)||n<0))
-    throw new Error("資產快照含有不正確的金額");
-  const [money,bank,term,payment,remaining]=amounts.map(BigInt);
-  const net=money+bank+term-payment*remaining;
-  if(net>MAX_BALANCE) throw new Error("稅基資產超出安全範圍");
-  return Number(net<0n?0n:net);
-}
-function ensureTaxState(db,userId,today) {
-  const existing=db.prepare("SELECT * FROM bank_tax_state WHERE user_id=?").get(userId);
-  if(existing) return existing;
-  // 首次升級或新建角色：今天只建基準，不徵收任何過往日期的稅。
-  const assessmentBase=currentAssetBase(db,userId);
-  db.prepare("INSERT INTO bank_tax_state(user_id,assessment_base,snapshot_day) VALUES(?,?,?)")
-    .run(userId,assessmentBase,today);
-  return {user_id:userId,assessment_base:assessmentBase,snapshot_day:today};
-}
-export function refreshBankTaxSnapshot(db,userId,today) {
-  assertDay(today);
-  const prior=ensureTaxState(db,userId,today);
-  if(prior.snapshot_day>today) return;
-  const base=currentAssetBase(db,userId);
-  db.prepare("UPDATE bank_tax_state SET assessment_base=?,snapshot_day=? WHERE user_id=?")
-    .run(base,today,userId);
-}
+const {ensureTaxState,refreshBankTaxSnapshot}=createBankTaxSnapshot({assertDay,MAX_BALANCE});
+export {refreshBankTaxSnapshot};
 function settleWeeklyTax(db,userId,today,now,prior) {
   // 原版只有跨日登入恰逢星期一時才徵稅，缺席星期一不補課。
   const day=new Date(today+"T12:00:00Z");
