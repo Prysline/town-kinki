@@ -1,0 +1,117 @@
+name: V148 K-point ordinary mail differential and actual upgrade (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v148-mail-kpoint-upgrade-20261210']
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed old and new original mailbox contracts
+        env:
+          VARIANT: ${{ matrix.variant }}
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          if [ "$VARIANT" = before ]; then TARGET=85a43dfdc597e9e70e1eec007eefa532c13e7ca5; TREE=4f5a189d1d40d9e038e2c28c3d01fe16ccbaca8b; else TARGET=b75e3268a20c4c149ffca431d6c22ef343236b30; TREE=00b4b80910b2682eaa31624e1f31255268671eda; fi
+          D="$RUNNER_TEMP/v148-mail"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$1" rev-parse "HEAD:$2")"; printf 'V148_PIN %s expected=%s actual=%s\n' "$2" "$3" "$actual"; test "$actual" = "$3"; }
+          if [ "$VARIANT" = before ]; then
+            pin "$D" command.pl 56ab47085701368c2812f8a676a7fe3910406570
+            pin "$D" web/src/private-mail.mjs d053a5938712fd62b6ed14d9b5041714f907d513
+            pin "$D" web/src/routes/mailbox.mjs 8ec2baf593806c29a7a5fa207dc1f13eac45fd09
+            pin "$D" web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+            pin "$D" web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+            pin "$D" web/public/index.html 0dcfaafdc766f52c131283f35df8b4bd41ada47d
+            pin "$D" web/public/modules/mailbox-view.js e4b1f2679f40ac2a83fe18b13bb8b28929ef1516
+            pin "$D" web/tests/private-mail.test.mjs 8e5df25e2fc4a2629bbcff5a1e45f074ef5535d1
+            pin "$D" web/tests/server.test.mjs 107986679e074f932c4b840e5cf0e649d6c86185
+          else
+            pin "$D" command.pl 56ab47085701368c2812f8a676a7fe3910406570
+            pin "$D" web/src/private-mail.mjs 3fa4f8a80488148066b9caec8f94a5838af032f7
+            pin "$D" web/src/routes/mailbox.mjs 6614477d5fa2426a01f4a7ac5fc0fe6a8a62333e
+            pin "$D" web/src/server.mjs 2563c475e4884ee68fdfab2e9823b87cb448c57f
+            pin "$D" web/public/app.js be542596d18bc8726b2e667c3d5577d7fd8265dd
+            pin "$D" web/public/index.html d013a9f1ff15c8ab2d68eeb226a7e01b0d51a24c
+            pin "$D" web/public/modules/mailbox-view.js 841a9f2ff132dfe6c6f85d233797804e16eb5c31
+            pin "$D" web/tests/private-mail.test.mjs 578fc80eca01fe120abaca3a207914b77423d5bb
+            pin "$D" web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+            pin "$D" web/tests/private-mail-ui-scope.test.mjs 8087a6646cf6f4601587d84ca14ae03321f95db3
+          fi
+          echo V148_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/private-mail.test.mjs) || code=1
+          (cd "$D/web" && node --test --test-name-pattern='第49階段多人 HTTP|多人 HTTP：寄送附信和禮品' tests/server.test.mjs) || code=1
+          if [ "$VARIANT" = after ]; then
+            (cd "$D/web" && node --test --test-name-pattern='A13.34 一般 K 點站內信真 HTTP' tests/server.test.mjs) || code=1
+            (cd "$D/web" && node --test tests/private-mail-ui-scope.test.mjs) || code=1
+          fi
+          echo V148_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Actual pre-version SQLite and real HTTP upgrade
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v148-mail-upgrade.mjs
+          B="$RUNNER_TEMP/v148-mail-before"
+          A="$RUNNER_TEMP/v148-mail-after"
+          git worktree add --detach "$B" 85a43dfdc597e9e70e1eec007eefa532c13e7ca5
+          git worktree add --detach "$A" b75e3268a20c4c149ffca431d6c22ef343236b30
+          pin() { local actual; actual="$(git -C "$1" rev-parse "HEAD:$2")"; printf 'V148_PIN %s expected=%s actual=%s\n' "$2" "$3" "$actual"; test "$actual" = "$3"; }
+          D="$B"
+          test "$(git -C "$D" rev-parse HEAD)" = 85a43dfdc597e9e70e1eec007eefa532c13e7ca5
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 4f5a189d1d40d9e038e2c28c3d01fe16ccbaca8b
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin "$D" command.pl 56ab47085701368c2812f8a676a7fe3910406570
+          pin "$D" web/src/private-mail.mjs d053a5938712fd62b6ed14d9b5041714f907d513
+          pin "$D" web/src/routes/mailbox.mjs 8ec2baf593806c29a7a5fa207dc1f13eac45fd09
+          pin "$D" web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+          pin "$D" web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+          pin "$D" web/public/index.html 0dcfaafdc766f52c131283f35df8b4bd41ada47d
+          pin "$D" web/public/modules/mailbox-view.js e4b1f2679f40ac2a83fe18b13bb8b28929ef1516
+          D="$A"
+          test "$(git -C "$D" rev-parse HEAD)" = b75e3268a20c4c149ffca431d6c22ef343236b30
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 00b4b80910b2682eaa31624e1f31255268671eda
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin "$D" command.pl 56ab47085701368c2812f8a676a7fe3910406570
+          pin "$D" web/src/private-mail.mjs 3fa4f8a80488148066b9caec8f94a5838af032f7
+          pin "$D" web/src/routes/mailbox.mjs 6614477d5fa2426a01f4a7ac5fc0fe6a8a62333e
+          pin "$D" web/src/server.mjs 2563c475e4884ee68fdfab2e9823b87cb448c57f
+          pin "$D" web/public/app.js be542596d18bc8726b2e667c3d5577d7fd8265dd
+          pin "$D" web/public/index.html d013a9f1ff15c8ab2d68eeb226a7e01b0d51a24c
+          pin "$D" web/public/modules/mailbox-view.js 841a9f2ff132dfe6c6f85d233797804e16eb5c31
+          for D in "$B" "$A"; do echo V148_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all; test -z "$(git -C "$D" status --porcelain)"; done
+          code=0
+          V148_BEFORE_WEB="$B/web" V148_AFTER_WEB="$A/web" node --test "$GITHUB_WORKSPACE/.github/validation/v148-mail-upgrade.mjs" || code=$?
+          for D in "$B" "$A"; do echo V148_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all; test -z "$(git -C "$D" status --porcelain)"; done
+          exit "$code"
