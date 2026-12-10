@@ -226,3 +226,63 @@ test("M2 信箱 handler：實際 SQLite 收寄、快照時機、重送與錯誤�
     const deleted=routes.handleMailDelete(res,user,{mailId:sent.value.mailbox[0].id});assert.deepEqual(calls,["snapshot","send"]);assert.equal(deleted.value.mailResult.deleted,true);assert.deepEqual(deleted.value.mailbox,[]);assert.equal(listMailbox(db,2).length,1);
   }finally{db.close();}
 });
+
+test("原版一般站內信 K 點附件：本人資產、負點收件人、重送、舊信相容與雙方留存",()=>{
+  const source=decodeLegacyText(readFileSync(new URL("../../command.pl",import.meta.url)));
+  assert.ok(source.includes("okuru_kpoint"));
+  assert.ok(source.includes("$kpoint -= $in{'okuru_kpoint'}"));
+  assert.ok(source.includes("$aite_kpoint += $in{'okuru_kpoint'}"));
+  const db=fixture();
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=CASE user_id WHEN 1 THEN 12 WHEN 2 THEN -4 ELSE 8 END");
+    const balances=()=>db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint);
+    const old=mail(db,"mail_kpoint_old_01");
+    assert.equal(old.kpointAmount,undefined);
+    assert.throws(()=>mail(db,"mail_kpoint_old_01",{kpointAmount:1}),/請求編號/);
+    for(const amount of [-1,0.5,"1",null,Number.MAX_SAFE_INTEGER+1])
+      assert.throws(()=>mail(db,"mail_kpoint_bad_01",{kpointAmount:amount}),/安全整數/);
+    assert.throws(()=>mail(db,"mail_kpoint_bad_01",{kpointAmount:13}),/不足/);
+    assert.throws(()=>mail(db,"mail_kpoint_bad_01",{kpointAmount:1,recipientName:"寄件角色"}),/自己/);
+    assert.deepEqual(balances(),[12,-4,8]);
+    const result=mail(db,"mail_kpoint_send_01",{kpointAmount:12});
+    assert.equal(result.kpointAmount,12);
+    assert.deepEqual(balances(),[0,8,8]);
+    for(const id of [1,2])assert.ok(listMailbox(db,id).some(m=>m.kpointAmount===12));
+    assert.equal(listMailbox(db,3).length,0);
+    assert.equal(mail(db,"mail_kpoint_send_01",{kpointAmount:12}).replayed,true);
+    assert.throws(()=>mail(db,"mail_kpoint_send_01",{kpointAmount:11}),/請求編號/);
+    initPrivateMailTables(db);
+    assert.deepEqual(balances(),[0,8,8]);
+    db.exec("DELETE FROM users WHERE id=1");
+    assert.ok(listMailbox(db,2).some(m=>m.kpointAmount===12));
+    assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  }finally{db.close();}
+});
+
+test("M2 信箱路由 K 點附件：故障原子回滾、資產上限與快照／重送契約",()=>{
+  const db=fixture(),user={id:1},res={};
+  class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+  const balances=()=>db.prepare("SELECT kpoint FROM characters ORDER BY user_id").all().map(r=>r.kpoint);
+  const routes=createMailboxRoutes({db,gameNow:()=>now,snapshot:()=>({balances:balances(),mailbox:listMailbox(db,1)}),
+    sendJson:(response,status,value)=>({status,value}),HttpError});
+  const payload={recipientName:"收件角色",message:"K 點附件交易",requestId:"mail_kpoint_route_01",kpointAmount:5};
+  try{
+    db.exec("ALTER TABLE characters ADD COLUMN kpoint INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE characters SET kpoint=10 WHERE user_id=1");
+    db.exec("UPDATE characters SET kpoint=9007199254740991 WHERE user_id=2");
+    assert.throws(()=>routes.handleMailSend(res,user,payload),e=>e.status===400&&/安全整數/.test(e.message));
+    db.exec("UPDATE characters SET kpoint=0 WHERE user_id=2");
+    db.exec("CREATE TRIGGER reject_kpoint_mail BEFORE INSERT ON gift_mail_messages WHEN NEW.direction='sent' BEGIN SELECT RAISE(ABORT,'mailwrite blocked'); END");
+    assert.throws(()=>routes.handleMailSend(res,user,payload),e=>e.status===400&&/blocked/.test(e.message));
+    assert.deepEqual(balances(),[10,0,0]);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM private_mail_events").get().n,0);
+    assert.deepEqual(listMailbox(db,2),[]);
+    db.exec("DROP TRIGGER reject_kpoint_mail");
+    const sent=routes.handleMailSend(res,user,payload);
+    assert.equal(sent.status,200);assert.deepEqual(sent.value.balances,[5,5,0]);
+    assert.equal(sent.value.mailbox[0].kpointAmount,5);
+    assert.equal(routes.handleMailSend(res,user,payload).value.mailResult.replayed,true);
+    assert.deepEqual(balances(),[5,5,0]);
+  }finally{db.close();}
+});

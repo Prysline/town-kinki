@@ -1144,7 +1144,11 @@
             <label for="mail-message">信件內容
               <textarea id="mail-message" name="message" rows="4" maxlength="1000" required placeholder="寫給其他角色的訊息（最多 1,000 字）"></textarea>
             </label>
-            <button type="submit">寄出私人站內信</button>
+            <label for="mail-kpoint">K 點附件（0 為不寄送）
+              <input id="mail-kpoint" name="kpointAmount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="16" value="0" required>
+            </label>
+            <p id="mail-attachment-status" class="small" role="status"></p>
+            <button id="mail-submit" type="submit">寄出私人站內信</button>
           </form>
           <p id="mail-status" class="small" role="status"></p>
           <h3>我的郵件（收／寄共同保留 50 封）</h3>
