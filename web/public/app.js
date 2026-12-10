@@ -2817,12 +2817,43 @@ const {renderGiftShop}=createGiftView({getState:()=>state,el,text,money,notify,s
 let pendingMailAction=null;
 let privateMailScope=null,privateMailVersion=0,privateMailSuspended=false,privateMailBusy=false;
 const privateMailMemory=new Map();
-// One ordinary mail request owns the message and optional K-point attachment.
+// One ordinary mail request owns both attachments; never chain two API calls.
+function privateMailGiftKey(p){
+  return p?.sourceLine!==undefined?String(p.sourceLine):"";
+}
+function validPrivateMailGift(p){
+  const key=privateMailGiftKey(p);
+  if(!key)return p?.quantity===undefined&&p?.giftCoupon===undefined&&p?.sourceLine===undefined;
+  return Number.isSafeInteger(p.quantity)&&p.quantity>0&&p.quantity<=1000000&&
+    Number.isSafeInteger(p.sourceLine)&&p.sourceLine>0&&p.giftCoupon===undefined;
+}
+function privateMailGiftOptions(){
+  if(state?.mode!=="multi")return [];
+  return (state.giftSources??[]).filter(item=>item.canSend&&Number.isSafeInteger(item.sourceLine)&&item.sourceLine>0&&Number.isSafeInteger(item.quantity)&&item.quantity>0)
+    .map(item=>({key:String(item.sourceLine),label:displayRetailItemName(item.name),quantity:item.quantity}));
+}
+function syncPrivateMailGift(next){
+  const select=el("mail-gift"),quantity=el("mail-gift-quantity");
+  if(!select||!quantity)return;
+  const key=pendingMailAction?privateMailGiftKey(pendingMailAction):select.value;
+  const options=next?privateMailGiftOptions():[];
+  if(pendingMailAction&&key&&!options.some(item=>item.key===key))
+    options.push({key,label:"原未確認禮品 #"+key,quantity:pendingMailAction.quantity});
+  const option=(value,label)=>{
+    const node=document.createElement("option");node.value=value;node.textContent=label;return node;
+  };
+  select.replaceChildren(option("","無"),...options.map(item=>option(item.key,item.label+"（"+item.quantity+"）")));
+  select.value=options.some(item=>item.key===key)?key:"";
+  const picked=options.find(item=>item.key===select.value);
+  quantity.max=String(Math.min(1000000,Math.max(picked?.quantity??1,pendingMailAction?.quantity??1)));
+  if(pendingMailAction)quantity.value=String(pendingMailAction.quantity??1);
+  select.disabled=!next||privateMailBusy||Boolean(pendingMailAction);
+  quantity.disabled=select.disabled||!picked;
+}
 function validPrivateMailAction(p){
   return typeof p?.recipientName==="string"&&p.recipientName.trim()&&p.recipientName.length<=40&&
     typeof p.message==="string"&&p.message.trim()&&p.message.length<=1000&&
-    p.giftCoupon===undefined&&p.sourceLine===undefined&&p.quantity===undefined&&
-    Number.isSafeInteger(p.kpointAmount)&&p.kpointAmount>=0&&
+    validPrivateMailGift(p)&&Number.isSafeInteger(p.kpointAmount)&&p.kpointAmount>=0&&
     typeof p.requestId==="string"&&/^[A-Za-z0-9_-]{8,80}$/.test(p.requestId);
 }
 function rememberPrivateMail(p){
@@ -2849,39 +2880,49 @@ function syncPrivateMailScope(){
     amount.value=String(pendingMailAction.kpointAmount);
   }
   for(const field of [recipient,message,amount])field.disabled=!next||privateMailBusy||Boolean(pendingMailAction);
+  syncPrivateMailGift(next);
   button.disabled=!next||privateMailBusy;
   button.textContent=privateMailBusy?"寄信處理中":pendingMailAction?"重送未確認郵件":"寄出私人站內信";
-  text("mail-attachment-status",!next?"":pendingMailAction?"上次寄信尚未確認；重送沿用原收件人、訊息、K 點與請求編號。":"本人 K 點： "+balance+" 點（附件可填 0）。");
+  text("mail-attachment-status",!next?"":pendingMailAction?"上次寄信尚未確認；重送沿用原收件人、訊息、禮品、份數、K 點與請求編號。":"本人 K 點： "+balance+" 點（附件可填 0）。");
 }
 function suspendPrivateMail(){privateMailSuspended=true;syncPrivateMailScope();}
 function resumePrivateMail(){privateMailSuspended=false;syncPrivateMailScope();}
-async function submitPrivateMail(recipientName,message,kpointAmount=0){
+async function submitPrivateMail(recipientName,message,kpointAmount=0,gift={}){
   syncPrivateMailScope();
   if(!privateMailScope||privateMailBusy)return;
   if(pendingMailAction&&(pendingMailAction.recipientName!==recipientName||
-     pendingMailAction.message!==message||pendingMailAction.kpointAmount!==kpointAmount))
+     pendingMailAction.message!==message||pendingMailAction.kpointAmount!==kpointAmount||
+     privateMailGiftKey(pendingMailAction)!==privateMailGiftKey(gift)||pendingMailAction.quantity!==gift.quantity))
     return notify("請先重送原未確認郵件。",true);
   if(!pendingMailAction){
-    const p={recipientName,message,kpointAmount,requestId:crypto.randomUUID()};
+    const p={...gift,recipientName,message,kpointAmount,requestId:crypto.randomUUID()};
     if(!validPrivateMailAction(p))return notify("請輸入有效收件人、1～1,000 字訊息及非負整數 K 點。",true);
     if(kpointAmount>0&&kpointAmount>(state.character.kpoint??0))return notify("K 點不足。",true);
-    if(kpointAmount>0&&!window.confirm("確定寄送 "+kpointAmount+" K 點給「"+recipientName+"」？"))return;
+    const giftKey=privateMailGiftKey(p);
+    if(giftKey){
+      const selected=privateMailGiftOptions().find(item=>item.key===giftKey);
+      if(!selected||p.quantity>selected.quantity)return notify("請選擇本人可寄送禮品及有效份數。",true);
+      if(!window.confirm("確定寄送「"+selected.label+"」×"+p.quantity+" 與 "+kpointAmount+" K 點給「"+recipientName+"」？"))return;
+    }else if(kpointAmount>0&&!window.confirm("確定寄送 "+kpointAmount+" K 點給「"+recipientName+"」？"))return;
     rememberPrivateMail(p);
   }
   const version=privateMailVersion,scope=privateMailScope,body=pendingMailAction;
   privateMailBusy=true;syncPrivateMailScope();
   try{
-    const next=await api("mail/send",pendingMailAction);
+    const giftKey=privateMailGiftKey(body);
+    const next=giftKey?await api("gift/send",pendingMailAction):await api("mail/send",pendingMailAction);
     if(version!==privateMailVersion||scope!==state?.enterpriseReceiptScope)return;
-    const result=next.mailResult;
-    const correctAttachment=result?.recipientName===body.recipientName;
+    const result=giftKey?next.giftResult:next.mailResult;
+    const correctAttachment=giftKey?result?.action==="send"&&result.sourceLine===body.sourceLine&&
+      result.quantity===body.quantity&&Number.isSafeInteger(result.recipientUserId)&&result.recipientUserId>0:
+      result?.recipientName===body.recipientName;
     if(next.enterpriseReceiptScope!==scope||!correctAttachment||
        (result.kpointAmount??0)!==body.kpointAmount||typeof result.replayed!=="boolean")
       throw new Error("寄信結果尚未確認，請重送原請求。");
     rememberPrivateMail(null);el("mail-compose").reset();
     state=next;render();
     notify(result.replayed?"郵件已送達，沒有重複寄送。":
-      "已寄送私人站內信給「"+body.recipientName+"」。"+(body.kpointAmount?" K 點附件："+body.kpointAmount+" 點。":""));
+      "已寄送私人站內信給「"+body.recipientName+"」。"+(giftKey?" 禮品附件：「"+displayRetailItemName(result.name)+"」×"+body.quantity+"。":"")+(body.kpointAmount?" K 點附件："+body.kpointAmount+" 點。":""));
   }catch(error){
     if(version!==privateMailVersion||scope!==state?.enterpriseReceiptScope)return;
     if(error.status===400)rememberPrivateMail(null);
@@ -4034,10 +4075,12 @@ el("profile-view-tabs").addEventListener("keydown",event=>{
   event.preventDefault();
   selectProfileView(PROFILE_VIEWS[next],{focus:true});
 });
+el("mail-gift").addEventListener("change",()=>syncPrivateMailScope());
 el("mail-compose").addEventListener("submit",event=>{
   event.preventDefault();
   syncPrivateMailScope();
-  if(pendingMailAction)return submitPrivateMail(pendingMailAction.recipientName,pendingMailAction.message,pendingMailAction.kpointAmount);
+  if(pendingMailAction)return submitPrivateMail(pendingMailAction.recipientName,pendingMailAction.message,pendingMailAction.kpointAmount,
+    privateMailGiftKey(pendingMailAction)?{sourceLine:pendingMailAction.sourceLine,quantity:pendingMailAction.quantity}:{});
   const values=formValues(event.currentTarget);
   const recipientName=String(values.recipientName??"").trim();
   const message=String(values.message??"").trim();
@@ -4045,7 +4088,12 @@ el("mail-compose").addEventListener("submit",event=>{
   if(!recipientName||recipientName.length>40||!message||message.length>1000)
     return notify("請輸入收件角色名稱與 1～1,000 字的訊息。",true);
   if(!/^[0-9]+$/.test(raw)||!Number.isSafeInteger(Number(raw)))return notify("K 點附件必須為非負安全整數。",true);
-  submitPrivateMail(recipientName,message,Number(raw));
+  const giftKey=String(values.giftAttachment??"");
+  const count=String(values.giftQuantity??"");
+  if(giftKey&&(!/^[0-9]+$/.test(count)||!Number.isSafeInteger(Number(count))||Number(count)<1))
+    return notify("禮品份數必須為正整數。",true);
+  const gift=giftKey?{sourceLine:Number(giftKey),quantity:Number(count)}:{};
+  submitPrivateMail(recipientName,message,Number(raw),gift);
 });
 el("facility-shortcuts").addEventListener("click",event=>{
   const button=event.target.closest("button[data-facility]");
