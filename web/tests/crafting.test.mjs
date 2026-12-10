@@ -286,8 +286,26 @@ test("原版十二種合成成品沒有正額 f31；真合成不能把 f17 或�
       const altered=[...raw];altered[31]=invalid;
       assert.equal(projectPurchasedDirectSale({...row,raw_fields_json:JSON.stringify(altered)},now+60000),null);
     }
-    // An explicit zero in a different category/recipe is not part of this slice.
-    for(const recipe of recipes.filter(r=>!(r.category==="ドリンク"&&r.rawFields[31]==="0"))){
+    // Preserve the five drink assertions above; the only additional reviewed
+    // zero-price recipe is frozen gousei.cgi food ice cream (meal gate is
+    // separately exercised by the real form transaction in retail.test.mjs).
+    const ice=recipes.find(r=>r.category==="食料品"&&r.name==="アイスクリーム");
+    assert.ok(ice);
+    assert.equal(ice.rawFields[31],"0");
+    assert.equal(ice.rawFields[17],"200");
+    const iceFields=[...ice.rawFields];iceFields[21]="1";iceFields[30]=String(now/1000);
+    const iceRow={...row,category:ice.category,original_name:ice.name,
+      effect:iceFields[9],durability:1,raw_fields_json:JSON.stringify(iceFields)};
+    assert.equal(projectPurchasedDirectSale(iceRow,now+59999).status,"purchase-wait");
+    assert.equal(projectPurchasedDirectSale(iceRow,now+60000).price,0);
+    for(const invalid of ["","1","200"]){
+      const altered=[...iceFields];altered[31]=invalid;
+      assert.equal(projectPurchasedDirectSale({...iceRow,raw_fields_json:JSON.stringify(altered)},now+60000),null);
+    }
+    // All other recipes still fail closed, including blank prices.
+    const excluded=recipes.filter(r=>!(r.category==="ドリンク"&&r.rawFields[31]==="0")&&r!==ice);
+    assert.equal(excluded.length,6);
+    for(const recipe of excluded){
       const candidate=[...recipe.rawFields];candidate[21]="1";candidate[30]=String(now/1000);
       assert.equal(projectPurchasedDirectSale({...row,category:recipe.category,original_name:recipe.name,
         effect:candidate[9],durability:1,raw_fields_json:JSON.stringify(candidate)},now+60000),null);
