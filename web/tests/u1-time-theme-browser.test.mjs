@@ -972,6 +972,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     }
     await retailOffice(chrome,"solo",manifest);
     await diceOffice(chrome,"solo",manifest);
+    await highLowOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -1005,6 +1006,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await housingOffice(chrome,"multi",manifest);
     await retailOffice(chrome,"multi",manifest);
     await diceOffice(chrome,"multi",manifest);
+    await highLowOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1648,6 +1650,77 @@ async function diceOffice(cdp,mode,manifest){
   }else{
     const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);assert.equal(unchanged.history.length,0);
     console.log("U5G_DICE "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
+
+/* U5g.2: real shared High/Low table, original first-card comparison and
+   native confirmation. Both before/after use the same unseeded cash and server RNG. */
+async function highLowOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-games");
+  await until(cdp,"document.querySelector('#facility-pane-games')?.hidden===false&&document.querySelector('#arcade-highlow-quote')?.textContent.includes('本局基本輸贏')","High/Low facility ready");
+  const read=()=>evaluate(cdp,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json(),d=s.arcadeHighLow,p=document.querySelector('#arcade-highlow-panel');
+    const q=p.querySelector('#arcade-highlow-guess'),b=p.querySelector('#arcade-highlow-submit'),bounds=p.getBoundingClientRect();
+    const controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const x=e.getBoundingClientRect();return {height:x.height,inside:x.left>=bounds.left-1&&x.right<=bounds.right+1}});
+    return {available:d.available,cash:s.character.money,bank:s.character.bank,history:d.history,
+      previous:d.previousCard,count:d.cardCount,recent:d.recentCards,stake:d.stake,tie:d.tieMultiplier,readyAt:d.readyAt,
+      options:[...q.options].map(x=>x.value),guess:q.value,disabled:b.disabled,
+      status:p.querySelector('#arcade-highlow-status').textContent,table:p.querySelector('#arcade-highlow-table').textContent,
+      quote:p.querySelector('#arcade-highlow-quote').textContent,result:p.querySelector('#arcade-highlow-result').textContent,
+      rows:p.querySelectorAll('#arcade-highlow-history li').length,border:getComputedStyle(p.querySelector('#arcade-highlow-quote')).borderLeftWidth,
+      tableRadius:getComputedStyle(p.querySelector('#arcade-highlow-table')).borderTopLeftRadius,controls};
+  })()`);
+  const initial=await read();
+  assert.equal(initial.available,mode==="solo");assert.equal(initial.history.length,0);assert.equal(initial.previous,null);
+  assert.equal(initial.count,1);assert.deepEqual(initial.recent,[1]);assert.equal(initial.stake,10000);assert.equal(initial.tie,2);
+  assert.ok(initial.cash>=initial.stake);assert.equal(initial.guess,"hi");assert.deepEqual(initial.options,["hi","low"]);
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);const x=await read();
+    assert.equal(x.disabled,mode!=="solo");assert.equal(x.rows,0);
+    assert.match(x.table,/未設定（原版首次比較值0）/);assert.match(x.table,/累積 1 張/);
+    assert.match(x.quote,/10,000/);assert.match(x.quote,/20,000/);assert.match(x.result,/尚未玩過/);
+    assert.match(x.status,mode==="solo"?/可進行下一局/:/沒有遊樂中心/);
+    if(VARIANT==="after"){assert.equal(x.border,"3px");assert.equal(x.tableRadius,"8px");assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+    await evaluate(cdp,"document.querySelector('#arcade-highlow-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-highlow-quote-"+width,manifest);
+  }
+  await click(cdp,"#arcade-highlow-panel .explain>summary");
+  assert.equal(await evaluate(cdp,"document.querySelector('#arcade-highlow-panel .explain').open"),true);
+  await click(cdp,"#arcade-highlow-panel .explain>summary");
+  if(mode==="solo"){
+    const native=cdp.expectConfirm("這局選擇比");
+    const [prompt]=await Promise.all([native,click(cdp,"#arcade-highlow-submit")]);
+    assert.match(prompt,/10,000/);assert.match(prompt,/比較為0/);
+    await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('High／Low 抽到')","real High/Low receipt");
+    await closeResult(cdp);
+    const played=await read(),round=played.history[0];
+    assert.equal(played.history.length,1);assert.equal(played.rows,1);
+    assert.equal(round.guess,"hi");assert.equal(round.previousCard,null);
+    assert.ok(Number.isInteger(round.drawnCard)&&round.drawnCard>=1&&round.drawnCard<=5);
+    assert.equal(round.cardsBefore,1);assert.equal(round.cardsAfter,2);
+    assert.equal(round.stake,10000);assert.equal(round.tie,false);assert.equal(round.won,true);assert.equal(round.delta,10000);
+    assert.equal(played.cash,initial.cash+round.delta);assert.equal(played.bank,initial.bank);
+    assert.equal(played.previous,round.drawnCard);assert.equal(played.count,2);assert.deepEqual(played.recent,[1,round.drawnCard]);
+    assert.equal(played.readyAt,round.playedAt+600000);assert.equal(played.disabled,true);
+    assert.match(played.status,/冷卻中/);assert.match(played.result,/獲勝/);
+    for(const [width,height] of SIZES){
+      await viewport(cdp,width,height);
+      await evaluate(cdp,"document.querySelector('#arcade-highlow-result').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-highlow-result-"+width,manifest);
+    }
+    const url=await evaluate(cdp,"location.href");await navigate(cdp,url);
+    await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","High/Low reload");
+    await click(cdp,"#facility-tab-games");
+    await until(cdp,"document.querySelector('#arcade-highlow-history')?.querySelectorAll('li').length===1","persisted High/Low row");
+    const restored=await read();assert.deepEqual(restored.history,played.history);assert.deepEqual(restored.recent,played.recent);
+    assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);assert.equal(restored.disabled,true);
+    console.log("U5G_HIGHLOW "+JSON.stringify({mode,widths:[1440,768,375],nativeConfirm:true,realRng:true,firstComparison:0,drawnCard:round.drawnCard,stake:round.stake,delta:round.delta,cashBefore:initial.cash,cashAfter:played.cash,cooldownMs:600000,reload:true,human:false}));
+  }else{
+    const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);
+    assert.deepEqual(unchanged.history,initial.history);assert.deepEqual(unchanged.recent,initial.recent);
+    console.log("U5G_HIGHLOW "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
   }
   await viewport(cdp,1440,900);await top(cdp);
 }
