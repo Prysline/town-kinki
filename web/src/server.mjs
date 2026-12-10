@@ -1,3 +1,4 @@
+import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -14,7 +15,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
@@ -367,15 +368,12 @@ function snapshot(user) {
     houseEvents: updated ? listHouseEvents(db, user.id) : [],
     houseRemodelEvents: updated ? listHouseRemodelEvents(db, user.id) : [],
     townHouses,
+    enterpriseReceiptScope:updated?createHash("sha256").update(JSON.stringify([MODE,user.id,user.created_at,user.password_salt])).digest("hex"):null,
     roomTypes: updated ? ROOM_TYPES : [],
     houseCatalog: updated ? publicHouseCatalog(houseCatalog, updated.townId, ownedHouses.length) : null,
     residents,
     ...projectSnapshotTrainingJobs({WORK_COOLDOWN_MS,trainingAvailability,jobEligibility},updated,now,today,classroomCreditCards,trainingLessons,jobs)
   };
-}
-
-class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
 }
 
 const mutateCharacter=createCharacterMutator({db,getCharacter,saveCharacter,recoverEnergy,gameNow,HttpError});
@@ -393,34 +391,6 @@ const {handleFishing}=createFishingRoutes({db,fishingCatalog,gameNow,GAME_TIMEZO
 const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snapshot,sendJson,HttpError});
 
 const {handleRoadStart,handleRoadArrive}=createRoadRoutes({db,roadSource,gameNow,snapshot,sendJson,HttpError});
-
-function sendJson(res, status, value) {
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"
-  });
-  res.end(JSON.stringify(value));
-}
-
-async function readBody(req) {
-  if (!(req.headers["content-type"] || "").startsWith("application/json")) {
-    throw new HttpError(415, "只接受 JSON 請求");
-  }
-  let size = 0;
-  const parts = [];
-  for await (const part of req) {
-    size += part.length;
-    if (size > 16 * 1024) throw new HttpError(413, "資料超出長度限制");
-    parts.push(part);
-  }
-  let data;
-  try { data = JSON.parse(Buffer.concat(parts).toString("utf8")); }
-  catch { throw new HttpError(400, "無效的 JSON 格式"); }
-  if (typeof data !== "object" || !data || Array.isArray(data)) {
-    throw new HttpError(400, "請提供 JSON 物件");
-  }
-  return data;
-}
 
 const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
 const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
