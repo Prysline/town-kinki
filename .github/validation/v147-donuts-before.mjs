@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync} from "node:fs";
+const [input,output]=process.argv.slice(2);
+const source=readFileSync(input,"utf8"),start="async function donutsOffice(cdp,mode,manifest){";
+const from="if(VARIANT===\"after\"){assert.equal(x.border,\"3px\");assert.equal(x.tableRadius,\"8px\");assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}";
+const to=from.replace('if(VARIANT==="after")','if(VARIANT==="after"&&process.env.V147_DONUTS_STYLE!=="before")');
+const parts=source.split(start);assert.equal(parts.length,2);assert.equal(parts[1].split(from).length,2);
+const tail=parts[1].replace(from,to);assert.equal(tail.split(to).length,2);
+assert.equal(parts[0]+start+tail.replace(to,from),source);
+const derived=parts[0]+start+tail;
+writeFileSync(output,derived,{flag:"wx"});
+console.log("V147_DONUTS_DERIVED "+JSON.stringify({reverseExact:true,originalBytes:Buffer.byteLength(source),derivedBytes:Buffer.byteLength(derived)}));

@@ -1,0 +1,81 @@
+name: V147 three-donut differential (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v147-donuts-differential-20261210']
+permissions:
+  contents: read
+jobs:
+  donuts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact U5g.3 differential
+        env:
+          VARIANT: ${{ matrix.variant }}
+          U_VISUAL_VARIANT: after
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree} HEAD:.github/validation/v147-donuts-before.mjs
+          if [ "$VARIANT" = before ]; then TARGET=8ac1b219f6e8141046dbe0613917d9c2bef6c3a6; TREE=0808e22e77c66c4e020f77353d054f50cba42667; else TARGET=85a43dfdc597e9e70e1eec007eefa532c13e7ca5; TREE=4f5a189d1d40d9e038e2c28c3d01fe16ccbaca8b; fi
+          D="$RUNNER_TEMP/v147-donuts"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V147_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          if [ "$VARIANT" = before ]; then
+            pin web/public/style.css 9178d8baec26173bbf1f45fcd68b91fb94cbdd6b
+            pin web/tests/u1-time-theme-browser.test.mjs 92f91a6f410641b3b5111e16442624121de559f3
+            pin web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+            pin web/src/arcade-dice.mjs 7cbcf4a815d594bd2a79fcf6fcc720ce2eb2ca3a
+            pin web/src/arcade-highlow.mjs 9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36
+            pin web/src/arcade-donuts.mjs a0a3cfaabfc9462feb331a84cd94e909a00863e4
+            pin web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+            pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+            pin web/public/ui-dice.css e2c8b11a7fd781d59a20f1998c40d70604e48ffa
+            pin web/public/ui-highlow.css 66265921a803b48952055ee456444ea1122812e0
+            test ! -e "$D/web/public/ui-donuts.css"
+          else
+            pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+            pin web/tests/u1-time-theme-browser.test.mjs 28cfcb90d06a70943136c5cbab8a41eeba8700e4
+            pin web/src/server.mjs f905b1491aab412846217f981de4903c2205670b
+            pin web/src/arcade-dice.mjs 7cbcf4a815d594bd2a79fcf6fcc720ce2eb2ca3a
+            pin web/src/arcade-highlow.mjs 9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36
+            pin web/src/arcade-donuts.mjs a0a3cfaabfc9462feb331a84cd94e909a00863e4
+            pin web/public/app.js d5412b22085915b96f8e39c91aebda1e2a3a5e55
+            pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+            pin web/public/ui-dice.css e2c8b11a7fd781d59a20f1998c40d70604e48ffa
+            pin web/public/ui-highlow.css 66265921a803b48952055ee456444ea1122812e0
+            pin web/public/ui-donuts.css 4b912bbcd503e3e204dbc0cd9b6e6f8849f899d4
+          fi
+          echo V147_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          if [ "$VARIANT" = before ]; then
+            SRC="$RUNNER_TEMP/v147-donuts-original.mjs"
+            git show "85a43dfdc597e9e70e1eec007eefa532c13e7ca5:web/tests/u1-time-theme-browser.test.mjs" > "$SRC"
+            test "$(git hash-object "$SRC")" = 28cfcb90d06a70943136c5cbab8a41eeba8700e4
+            TEMP="$D/web/tests/v147-donuts-derived.test.mjs"
+            test ! -e "$TEMP"
+            trap 'rm -f "$TEMP"' EXIT
+            node "$GITHUB_WORKSPACE/.github/validation/v147-donuts-before.mjs" "$SRC" "$TEMP"
+            git hash-object "$TEMP"
+            (cd "$D/web" && V147_DONUTS_STYLE=before node --test --test-name-pattern='U1 真 Chrome' tests/v147-donuts-derived.test.mjs) || code=$?
+            rm "$TEMP"; trap - EXIT
+          else
+            (cd "$D/web" && node --test --test-name-pattern='U1 真 Chrome' tests/u1-time-theme-browser.test.mjs) || code=$?
+          fi
+          echo V147_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
