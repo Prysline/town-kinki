@@ -973,6 +973,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await retailOffice(chrome,"solo",manifest);
     await diceOffice(chrome,"solo",manifest);
     await highLowOffice(chrome,"solo",manifest);
+    await donutsOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -1007,6 +1008,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await retailOffice(chrome,"multi",manifest);
     await diceOffice(chrome,"multi",manifest);
     await highLowOffice(chrome,"multi",manifest);
+    await donutsOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1721,6 +1723,93 @@ async function highLowOffice(cdp,mode,manifest){
     const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);
     assert.deepEqual(unchanged.history,initial.history);assert.deepEqual(unchanged.recent,initial.recent);
     console.log("U5G_HIGHLOW "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
+
+/* U5g.3: real mode switching, three independent tables and native confirmation.
+   No seeded cash or RNG; the third original mode may win or lose. */
+async function donutsOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-games");
+  await until(cdp,"document.querySelector('#facility-pane-games')?.hidden===false&&document.querySelector('#arcade-donuts-quote')?.textContent.includes('中獎收入')","donuts facility ready");
+  const read=()=>evaluate(cdp,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json(),d=s.arcadeDonuts,p=document.querySelector('#arcade-donuts-panel');
+    const q=p.querySelector('#arcade-donuts-mode'),b=p.querySelector('#arcade-donuts-submit'),bounds=p.getBoundingClientRect();
+    const controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const x=e.getBoundingClientRect();return {height:x.height,inside:x.left>=bounds.left-1&&x.right<=bounds.right+1}});
+    return {available:d.available,cash:s.character.money,bank:s.character.bank,modes:d.modes,
+      selected:q.value,options:[...q.options].map(x=>x.value),disabled:b.disabled,
+      status:p.querySelector('#arcade-donuts-status').textContent,table:p.querySelector('#arcade-donuts-table').textContent,
+      quote:p.querySelector('#arcade-donuts-quote').textContent,result:p.querySelector('#arcade-donuts-result').textContent,
+      rows:p.querySelectorAll('#arcade-donuts-history li').length,border:getComputedStyle(p.querySelector('#arcade-donuts-quote')).borderLeftWidth,
+      tableRadius:getComputedStyle(p.querySelector('#arcade-donuts-table')).borderTopLeftRadius,controls};
+  })()`);
+  const ids=["donus","donus2","donus3"],units=[10000,20000,100000],faces=[5,5,3],waits=[5000,600000,600000];
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const select=async i=>{
+    await evaluate(cdp,"document.querySelector('#arcade-donuts-mode').focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),"arcade-donuts-mode");
+    for(const [key,code] of [["Home",36],...Array.from({length:i},()=>["ArrowDown",40])])
+      for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector('#arcade-donuts-mode').value==="+JSON.stringify(ids[i]),"native donut mode "+ids[i]);
+  };
+  const initial=await read();
+  assert.equal(initial.available,mode==="solo");assert.deepEqual(initial.options,ids);
+  assert.deepEqual(initial.modes.map(d=>d.mode),ids);
+  for(let i=0;i<3;i++){
+    const d=initial.modes[i];assert.equal(d.unit,units[i]);assert.equal(d.faces,faces[i]);
+    assert.equal(d.rule,i===2?"same":"different");assert.equal(d.cooldownMs,waits[i]);
+    assert.equal(d.previousCard,null);assert.equal(d.cardCount,1);assert.deepEqual(d.recentCards,[1]);
+    assert.equal(d.risk,units[i]);assert.equal(d.winAmount,units[i]);assert.deepEqual(d.history,[]);
+  }
+  for(let i=0;i<3;i++){
+    await select(i);
+    for(const [width,height] of SIZES){
+      await viewport(cdp,width,height);const x=await read();
+      assert.equal(x.selected,ids[i]);assert.equal(x.disabled,mode!=="solo"||x.cash<units[i]);assert.equal(x.rows,0);
+      assert.ok(x.table.includes("首次比較"+(i===2?1:0)+"點")&&x.table.includes("累積 1 張"));
+      assert.ok(x.quote.includes("中獎收入 "+money(units[i]))&&x.quote.includes("未中扣除 "+money(units[i])));
+      assert.match(x.result,/還沒有此模式/);assert.match(x.status,mode==="solo"?/已可抽牌/:/沒有遊樂中心/);
+      if(VARIANT==="after"){assert.equal(x.border,"3px");assert.equal(x.tableRadius,"8px");assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+      await evaluate(cdp,"document.querySelector('#arcade-donuts-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-donuts-"+ids[i]+"-quote-"+width,manifest);
+    }
+  }
+  await click(cdp,"#arcade-donuts-panel .explain>summary");
+  assert.equal(await evaluate(cdp,"document.querySelector('#arcade-donuts-panel .explain').open"),true);
+  await click(cdp,"#arcade-donuts-panel .explain>summary");
+  if(mode==="solo"){
+    const rounds=[];
+    for(let i=0;i<3;i++){
+      await select(i);const before=await read();assert.ok(before.cash>=units[i]);assert.equal(before.disabled,false);
+      const native=cdp.expectConfirm("確認在");
+      const [prompt]=await Promise.all([native,click(cdp,"#arcade-donuts-submit")]);
+      assert.ok(prompt.includes("猜中最多獲得 "+money(units[i]))&&prompt.includes("猜錯扣除 "+money(units[i])));
+      await until(cdp,"document.querySelector('#result-dialog')?.open&&document.querySelector('#result-dialog-message')?.textContent.includes('原版抽牌 "+ids[i]+"')","real donut receipt "+ids[i]);
+      await closeResult(cdp);
+      const played=await read(),d=played.modes[i],round=d.history[0];
+      assert.equal(d.history.length,1);assert.equal(played.rows,1);assert.equal(round.mode,ids[i]);
+      assert.equal(round.previousCard,null);assert.ok(Number.isInteger(round.drawnCard)&&round.drawnCard>=1&&round.drawnCard<=faces[i]);
+      assert.equal(round.cardsBefore,1);assert.equal(round.risk,units[i]);assert.equal(round.winAmount,units[i]);
+      assert.equal(round.won,i<2||round.drawnCard===1);assert.equal(round.delta,round.won?units[i]:-units[i]);
+      assert.equal(round.cardsAfter,i<2||!round.won?2:1);assert.equal(d.previousCard,round.drawnCard);
+      assert.equal(d.cardCount,round.cardsAfter);assert.deepEqual(d.recentCards,round.cardsAfter===2?[1,round.drawnCard]:[round.drawnCard]);
+      assert.equal(d.readyAt,round.playedAt+waits[i]);if(i>0)assert.equal(played.disabled,true);
+      assert.equal(played.cash,before.cash+round.delta);assert.equal(played.bank,initial.bank);
+      assert.deepEqual(played.modes.filter((_,j)=>j!==i),before.modes.filter((_,j)=>j!==i));
+      assert.match(played.result,round.won?/獲勝/:/失敗/);
+      rounds.push(round);
+      await evaluate(cdp,"document.querySelector('#arcade-donuts-result').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-donuts-"+ids[i]+"-result-375",manifest);
+    }
+    const played=await read(),url=await evaluate(cdp,"location.href");await navigate(cdp,url);
+    await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","donut reload");
+    await click(cdp,"#facility-tab-games");await until(cdp,"document.querySelector('#arcade-donuts-quote')?.textContent.includes('中獎收入')","donut reloaded");
+    for(let i=0;i<3;i++){await select(i);const restored=await read();assert.equal(restored.rows,1);assert.deepEqual(restored.modes,played.modes);assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);}
+    console.log("U5G3_DONUTS "+JSON.stringify({mode,widths:[1440,768,375],nativeConfirm:true,realRng:true,rounds,cashBefore:initial.cash,cashAfter:played.cash,independentTables:true,reload:true,human:false}));
+  }else{
+    const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);assert.deepEqual(unchanged.modes,initial.modes);
+    console.log("U5G3_DONUTS "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
   }
   await viewport(cdp,1440,900);await top(cdp);
 }
