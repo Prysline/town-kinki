@@ -1,0 +1,130 @@
+name: V151 GM02 independent natural and fixed contracts (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v151-horse-race-natural-20261211']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal independent execution
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v151-contracts"
+          git worktree add --detach "$D" 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD)" = 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 5047f7100601a8dd8e716d0375fe08e9bec41205
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V151_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin basic.cgi 557446ddf45cbd903811ac2211961e27ee1a47b8
+          pin town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          pin web/src/horse-race-source.mjs 224c85aafb7d5a4ca7b0b5cf160c007e095c5055
+          pin web/src/horse-race.mjs 1a4b458483c87413a2916d7eadefc0788f7bd114
+          pin web/src/routes/horse-race.mjs 96cb2e4384454cc2155a83dc0844e0b59c7c636a
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          pin web/tests/horse-race-http.test.mjs 39a00c18836e60585352dc5bcd2386f855860499
+          pin web/tests/horse-race-source.test.mjs bbf795618043f4e548bd867fc1a4ec311f0656dd
+          pin web/tests/horse-race.test.mjs 6be5001dfd9cafb621bbbad36200c7efd530eb9c
+          pin web/tests/browser-viewport-smoke.test.mjs 8924f3aecca186cfd19391b43eba5296630a7301
+          pin web/tests/horse-race-ui.test.mjs 93cd0e9d74636528538f64e35a672668ccfe0c16
+          echo V151_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/horse-race-source.test.mjs tests/horse-race.test.mjs tests/horse-race-http.test.mjs tests/horse-race-ui.test.mjs) || code=$?
+          echo V151_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal independent execution
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v151-chrome"
+          git worktree add --detach "$D" 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD)" = 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 5047f7100601a8dd8e716d0375fe08e9bec41205
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V151_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin basic.cgi 557446ddf45cbd903811ac2211961e27ee1a47b8
+          pin town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          pin web/src/horse-race-source.mjs 224c85aafb7d5a4ca7b0b5cf160c007e095c5055
+          pin web/src/horse-race.mjs 1a4b458483c87413a2916d7eadefc0788f7bd114
+          pin web/src/routes/horse-race.mjs 96cb2e4384454cc2155a83dc0844e0b59c7c636a
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          pin web/tests/horse-race-http.test.mjs 39a00c18836e60585352dc5bcd2386f855860499
+          pin web/tests/horse-race-source.test.mjs bbf795618043f4e548bd867fc1a4ec311f0656dd
+          pin web/tests/horse-race.test.mjs 6be5001dfd9cafb621bbbad36200c7efd530eb9c
+          pin web/tests/browser-viewport-smoke.test.mjs 8924f3aecca186cfd19391b43eba5296630a7301
+          pin web/tests/horse-race-ui.test.mjs 93cd0e9d74636528538f64e35a672668ccfe0c16
+          echo V151_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern="^GM-02 Chrome actual map entry" tests/browser-viewport-smoke.test.mjs) || code=$?
+          echo V151_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  natural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal independent execution
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v151-natural"
+          git worktree add --detach "$D" 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD)" = 72186e76845b310d069e772563e2ef6605f1c1b5
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 5047f7100601a8dd8e716d0375fe08e9bec41205
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V151_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin basic.cgi 557446ddf45cbd903811ac2211961e27ee1a47b8
+          pin town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          pin web/src/horse-race-source.mjs 224c85aafb7d5a4ca7b0b5cf160c007e095c5055
+          pin web/src/horse-race.mjs 1a4b458483c87413a2916d7eadefc0788f7bd114
+          pin web/src/routes/horse-race.mjs 96cb2e4384454cc2155a83dc0844e0b59c7c636a
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          pin web/tests/horse-race-http.test.mjs 39a00c18836e60585352dc5bcd2386f855860499
+          pin web/tests/horse-race-source.test.mjs bbf795618043f4e548bd867fc1a4ec311f0656dd
+          pin web/tests/horse-race.test.mjs 6be5001dfd9cafb621bbbad36200c7efd530eb9c
+          pin web/tests/browser-viewport-smoke.test.mjs 8924f3aecca186cfd19391b43eba5296630a7301
+          pin web/tests/horse-race-ui.test.mjs 93cd0e9d74636528538f64e35a672668ccfe0c16
+          echo V151_PRE_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v151-horse-natural.mjs" || code=$?
+          echo V151_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
