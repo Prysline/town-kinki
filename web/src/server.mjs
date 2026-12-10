@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
@@ -372,6 +372,7 @@ function snapshot(user) {
     houseEvents: updated ? listHouseEvents(db, user.id) : [],
     houseRemodelEvents: updated ? listHouseRemodelEvents(db, user.id) : [],
     townHouses,
+    enterpriseReceiptScope:updated?createHash("sha256").update(JSON.stringify([MODE,user.id,user.created_at,user.password_salt])).digest("hex"):null,
     roomTypes: updated ? ROOM_TYPES : [],
     houseCatalog: updated ? publicHouseCatalog(houseCatalog, updated.townId, ownedHouses.length) : null,
     residents,

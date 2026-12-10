@@ -8137,6 +8137,55 @@ test("M2 食堂真 HTTP：角色儲存故障回滾共用庫存、原狀態與重
   }finally{await srv.stop();}
 });
 
+test("A13.34 一般 K 點站內信真 HTTP：三帳號、重送、拒絕、各自副本及程序重啟",async()=>{
+  let srv=await start("multi");
+  const directory=srv.directory;
+  const creds=[{username:"kmailAlpha34",password:"kmail-alpha-12345"},{username:"kmailBeta34",password:"kmail-beta-12345"},{username:"kmailGamma34",password:"kmail-gamma-12345"}];
+  const names=["點數寄件甲","點數收件乙","點數第三丙"];
+  try{
+    let accounts=[];
+    for(let i=0;i<3;i++){
+      const account=await api(srv.url,"register",creds[i]);assert.equal(account.status,200);
+      assert.equal((await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},account.cookie)).status,200);
+      accounts.push(account);
+    }
+    const db=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{for(const [i,points] of [12,-4,8].entries())db.prepare("UPDATE characters SET kpoint=? WHERE name=?").run(points,names[i]);}finally{db.close();}
+    const states=()=>Promise.all(accounts.map(a=>api(srv.url,"state",undefined,a.cookie)));
+    const before=await states();
+    assert.deepEqual(before.map(a=>a.result.character.kpoint),[12,-4,8]);
+    assert.equal(new Set(before.map(a=>a.result.enterpriseReceiptScope)).size,3);
+    const payload={recipientName:names[1],message:"K 點附件 HTTP",requestId:"kmail_http_a1334",kpointAmount:5};
+    assert.equal((await api(srv.url,"mail/send",payload)).status,401);
+    assert.equal((await api(srv.url,"mail/send",{...payload,kpointAmount:13},accounts[0].cookie)).status,400);
+    const sent=await api(srv.url,"mail/send",payload,accounts[0].cookie);
+    assert.equal(sent.status,200);assert.equal(sent.result.mailResult.replayed,false);
+    assert.equal(sent.result.mailResult.kpointAmount,5);
+    assert.equal(sent.result.enterpriseReceiptScope,before[0].result.enterpriseReceiptScope);
+    const after=await states();
+    assert.deepEqual(after.map(a=>a.result.character.kpoint),[7,1,8]);
+    assert.equal(after[0].result.mailbox[0].direction,"sent");assert.equal(after[1].result.mailbox[0].direction,"inbox");
+    assert.equal(after[0].result.mailbox[0].kpointAmount,5);assert.equal(after[1].result.mailbox[0].kpointAmount,5);
+    assert.deepEqual(after[2].result.mailbox,[]);
+    const replay=await api(srv.url,"mail/send",payload,accounts[0].cookie);
+    assert.equal(replay.status,200);assert.equal(replay.result.mailResult.replayed,true);
+    assert.equal((await api(srv.url,"mail/send",{...payload,kpointAmount:4},accounts[0].cookie)).status,400);
+    assert.equal((await api(srv.url,"mail/delete",{mailId:after[1].result.mailbox[0].id},accounts[2].cookie)).status,400);
+    await srv.stop({preserveData:true});
+    srv=await start("multi",null,directory);
+    accounts=await Promise.all(creds.map(c=>api(srv.url,"login",c)));
+    for(const a of accounts)assert.equal(a.status,200);
+    const restarted=await states();
+    assert.deepEqual(restarted.map(a=>a.result.character.kpoint),[7,1,8]);
+    assert.deepEqual(restarted.map(a=>a.result.enterpriseReceiptScope),before.map(a=>a.result.enterpriseReceiptScope));
+    assert.equal(restarted[1].result.mailbox[0].kpointAmount,5);
+    assert.equal((await api(srv.url,"mail/send",payload,accounts[0].cookie)).result.mailResult.replayed,true);
+    const final=await states();
+    assert.deepEqual(final.map(a=>a.result.character.kpoint),[7,1,8]);
+    assert.deepEqual(final.map(a=>a.result.mailbox.length),[1,1,0]);
+  }finally{await srv.stop();}
+});
+
 test("普通出售回執生命週期：真單機HTTP刪角、重建、SQLite重啟及舊物請求不重播",async()=>{
   const directory=mkdtempSync(join(tmpdir(),"town-direct-sale-lifecycle-"));
   let srv;
