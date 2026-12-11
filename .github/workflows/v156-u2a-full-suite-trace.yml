@@ -1,0 +1,57 @@
+name: V156 U2a full suite input trace (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v156-u2a-full-suite-trace-20261212']
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact historical failed candidate, original full suite with one observation wrapper
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v156-u2a-full"
+          git worktree add --detach "$D" 8ac17a1b74ce583ec5fccdb53c1a9798de0ce772
+          test "$(git -C "$D" rev-parse HEAD)" = 8ac17a1b74ce583ec5fccdb53c1a9798de0ce772
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = bd6842be80855332ead1d0817e5d70fcc17de87f
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V156_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin web/tests/u2a-landing-browser.test.mjs b8e88a065c9b6d61f868ef0d02de579d6a21c03a
+          pin web/public/ui-landing.css 3bfb41af8ed8aa20503b3abebb7d83d2454e2c64
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/public/app.js 5d66637ddad0e8bf1e865fdc7b4aab30da40131a
+          pin web/public/index.html 78a68e0dd5d8b3f45e1e8051e7a4ff2f496f117c
+          pin web/src/server.mjs 2a70393628a34854b21c6b13a43164c1c8f5ab86
+          pin web/package.json fd155ff17dcbf991ca2529eec833d0df700fb7e3
+          pin .github/workflows/town-web.yml 42c50b3701a1049310ac602b7f7887ff8a98cc60
+          echo V156_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          SRC="$D/web/tests/u2a-landing-browser.test.mjs"
+          ORIGINAL="$RUNNER_TEMP/v156-u2a-original.mjs"
+          DERIVED="$RUNNER_TEMP/v156-u2a-derived.mjs"
+          cp "$SRC" "$ORIGINAL"
+          trap 'cp "$ORIGINAL" "$SRC"; rm -f "$ORIGINAL" "$DERIVED"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v156-u2a-full-suite-trace.mjs" "$ORIGINAL" "$DERIVED"
+          node --check "$DERIVED"
+          cp "$DERIVED" "$SRC"
+          echo "V156 target=8ac17a1b74ce583ec5fccdb53c1a9798de0ce772 original=$(git hash-object "$ORIGINAL") derived=$(git hash-object "$SRC") single-dispatch=true full-suite=true human=false"
+          test "$(git -C "$D" diff --name-only)" = web/tests/u2a-landing-browser.test.mjs
+          code=0
+          (cd "$D/web" && npm test) || code=$?
+          cp "$ORIGINAL" "$SRC"
+          rm "$ORIGINAL" "$DERIVED"; trap - EXIT
+          test "$(git hash-object "$SRC")" = b8e88a065c9b6d61f868ef0d02de579d6a21c03a
+          echo V156_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          if [ "$code" -eq 0 ]; then (cd "$D/web" && node --check src/server.mjs && node --check public/app.js); fi
+          exit "$code"
