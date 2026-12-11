@@ -745,10 +745,13 @@ async function handle(req, res) {
               return map.configured&&map.cells.some(cell=>cell.key===symbol);
             }
           });
-        else result=sendGift(db,user.id,{
-          sourceLine:data.sourceLine,quantity:data.quantity,
-          recipientName:data.recipientName,message:data.message,requestId:data.requestId,now
-        });
+        else {
+          if(data.giftCoupon!==undefined&&data.giftCoupon!==false)throw Error("優惠券附件尚未支援");
+          result=sendGift(db,user.id,{
+            sourceLine:data.sourceLine,quantity:data.quantity,
+            recipientName:data.recipientName,message:data.message,requestId:data.requestId,now,kpointAmount:data.kpointAmount
+          });
+        }
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),giftResult:result});
     }
