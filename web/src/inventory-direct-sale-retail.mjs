@@ -13,6 +13,13 @@ const knownCraftedZero=row=>row.durability_unit==="回"&&row.effect==="無"&&
 // Only reviewed acquisition paths writing a numeric held-row f31.
 // Received gifts have an explicit zero, not a blank acquisition price.
 export function projectPurchasedDirectSale(row,now){
+  return projectPurchasedDirectSaleRow(row,now,false);
+}
+
+// A separate, internal read-only projection may inspect the exact exhausted
+// count-row boundary selected by the original name/category scan. The normal
+// quote API still excludes all exhausted rows.
+function projectPurchasedDirectSaleRow(row,now,inspectExhaustedBoundary){
   if(!row||!["__web_retail__","__web_store__","__web_recycle__","__web_treasure__","__web_fishing__","__web_gift__","__web_crafting__"].includes(row.original_id)||
      // Frozen treasure pool only grants ordinary count-unit inventory; the sole
      // day-unit prize is the excluded final entry and has an immediate effect.
@@ -42,7 +49,8 @@ export function projectPurchasedDirectSale(row,now){
      Number(f[30])!==row.purchased_at||!field(f[31])||!field(f[23])||
      (["__web_gift__","__web_crafting__"].includes(row.original_id)&&f[31]!=="0"))return null;
   const life=inventoryLife(row,now);
-  if(!life.visible||life.remaining<=0||row.purchased_at>Math.floor(now/1000))return null;
+  const exhaustedBoundary=inspectExhaustedBoundary&&row.durability_unit==="回"&&life.remaining===0;
+  if((!exhaustedBoundary&&(!life.visible||life.remaining<=0))||row.purchased_at>Math.floor(now/1000))return null;
   const usage=row.web_remaining;
   if(usage!=null&&(!integer(usage)||usage>row.durability))return null;
   const rawLast=f[26]===""?0:field(f[26])?Number(f[26]):null;
@@ -51,6 +59,8 @@ export function projectPurchasedDirectSale(row,now){
   if(!integer(lastUsedMs)||lastUsedMs>now)return null;
   const interval=Number(f[23]);
   if(!integer(lastUsedMs+interval*60000))return null;
+  if(exhaustedBoundary&&(lastUsedMs+interval*60000>now||
+     Math.floor(lastUsedMs/1000)+interval*60!==Math.floor(now/1000)))return null;
   const quote=projectDirectSale({
     now:Math.floor(now/1000),purchasedAt:row.purchased_at,
     lastUsedAt:Math.floor(lastUsedMs/1000),intervalMinutes:interval,
@@ -125,7 +135,17 @@ export function resolvePurchasedDirectSaleCandidate({rows,userId,name,category,n
 // name/category scan. Never convert a visible-row click into a different
 // item identity, including V113's hidden zero-durability first row.
 // This remains an internal candidate, not a public inventory endpoint.
-export function resolvePurchasedDirectSaleFormCandidate({rows,userId,name,category,now,itemId,sourceLine,mealCooldownUntilMs}={}){
+export function resolvePurchasedDirectSaleFormCandidate(args){
+  return resolvePurchasedDirectSaleFormInternal(args,false);
+}
+
+// V113: distinguish the actual source-selected exhausted row from the
+// visible form that made the original POST reachable. Read-only evidence
+// for a future explicit confirmation; never grants transaction permission.
+export function inspectPurchasedDirectSaleFormTargetCandidate(args){
+  return resolvePurchasedDirectSaleFormInternal(args,true);
+}
+function resolvePurchasedDirectSaleFormInternal({rows,userId,name,category,now,itemId,sourceLine,mealCooldownUntilMs}={},inspectTarget){
   const args={rows,userId,name,category,now,itemId,sourceLine};
   const selection=resolvePurchasedDirectSaleCandidate(args);
   if(!integer(mealCooldownUntilMs))throw Error("無效本人食事時間");
@@ -175,7 +195,14 @@ export function resolvePurchasedDirectSaleFormCandidate({rows,userId,name,catego
   if(raw.status!=="sold")return deny(raw.status);
   if(raw.index!==index){
     const selected=rows[raw.index];
-    return deny("selection-mismatch",{itemId:selected.id,sourceLine:selected.source_line});
+    const pin={itemId:selected.id,sourceLine:selected.source_line};
+    if(inspectTarget&&sourceRows[raw.index].unit==="回"&&sourceRows[raw.index].durability===0&&raw.price===0){
+      const formQuote=projectPurchasedDirectSale(rows[index],now);
+      const quote=projectPurchasedDirectSaleRow(selected,now,true);
+      if(formQuote?.status==="sold"&&quote?.status==="sold"&&quote.remaining===0&&quote.price===0)
+        return {status:"requires-explicit-target",form:{itemId,sourceLine},selected:pin,quote,waits:[]};
+    }
+    return deny("selection-mismatch",pin);
   }
   if(selection.status==="sold"&&selection.quote.price!==raw.price)return deny("blocked-row");
   return selection;

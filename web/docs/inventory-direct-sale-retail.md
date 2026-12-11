@@ -225,3 +225,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 ### A13.86 明確零價合成冰淇淋：食事表單內部接線
 - 凍結 dat_dir/gousei.cgi blob 9d0bc02b68b21852eb78ddc2743a13279de07db5 的食料品／アイスクリーム，原異常材料尾冒號冷蔵庫:1:＋ミルク:2 由既有原解析器保留；f17=200、f21=1、f22=回、f23=30、f31=0。gouseiya.cgi 原材料扣減及成品原位/append 不變。basic.cgi L2195–2342 的食事限制以 A13.84 既有角色 last_meal_at 及毫秒 guard 核證；不混用 f17 或成本當出售價。
 - 只擴既有五飲品 allowlist 至這一精確食品來源、回／無／明確0；其餘空價、錯品、特殊載具仍拒絕，未擴公開 HTTP/UI 或隱藏首列選擇。新真百貨購入材料→真合成→form-gated internal 零收入刪整列、材料不動、食事邊界（受控本人時間，不是自然吃飯）、購入等待、owner、空/非零價與未知品、故障全表回滾、重開重送及FK；新CI尚未取得。舊飲品測試不改。非真人驗收。
+
+### A13.91 V113 原版表單與實際首列唯讀雙身份補件
+- V113 正常表單實選隱藏零耐久首列（run47407992894/job145303579840；basic.cgi L2586–2608）：新增獨立內部 inspection，分列可見表單 itemId/sourceLine 與原版實際目標 itemId/sourceLine。僅已核來源、回制、明確數字 f31、剩餘0、原版精確秒邊界且 Web 毫秒冷卻已完、正常可見表單本身可售，回傳 requires-explicit-target 與零收入估價。未核來源、空價、冷卻、非本人、非零同名另一列仍拒絕。+1至999ms 原秒仍有效，+1000ms 原掃描跳過耗盡列。
+- 原 normal quote 與 form-gated transaction 不改任何允許範圍，仍拒絕 mismatch；不刪任何持有列、不增加公開 API/UI，不假裝已解正式選擇語義。新受控回歸保留原斷言，待 exact CI；下一步評估完整雙身份回執與明確玩家操作契約。

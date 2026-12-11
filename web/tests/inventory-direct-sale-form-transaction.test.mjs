@@ -8,7 +8,7 @@ import {decodeLegacyText} from "../src/engine.mjs";
 import {initBankTables} from "../src/banking.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
-import {resolvePurchasedDirectSaleFormCandidate} from "../src/inventory-direct-sale-retail.mjs";
+import {resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
 import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 
 const now=Date.parse("2026-12-10T02:00:00Z"), day="2026-12-10";
@@ -83,4 +83,29 @@ test("form-gated ordinary sale uses real retail identity, trusted actor meal fie
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("V113 ordinary sale form witness distinguishes the hidden exhausted source target without authorizing a sale",()=>{
+  const hidden=row(5,{remaining:0,last:now-60000}),visible=row(6);
+  const args=(rows,target,at=now)=>({rows,userId:1,name:target.original_name,
+    category:target.category,itemId:target.id,sourceLine:target.source_line,now:at,mealCooldownUntilMs:0});
+  const rows=[hidden,visible],before=structuredClone(rows);
+  for(const at of [now,now+1,now+999]){
+    const witness=inspectPurchasedDirectSaleFormTargetCandidate(args(rows,visible,at));
+    assert.equal(witness.status,"requires-explicit-target");
+    assert.deepEqual(witness.form,{itemId:visible.id,sourceLine:visible.source_line});
+    assert.deepEqual(witness.selected,{itemId:hidden.id,sourceLine:hidden.source_line});
+    assert.equal(witness.quote.remaining,0);assert.equal(witness.quote.price,0);
+    assert.equal(witness.quote.unitPrice,12);
+    assert.equal(projectPurchasedDirectSale(hidden,at),null,"ordinary quote remains closed to exhausted rows");
+    assert.equal(resolvePurchasedDirectSaleFormCandidate(args(rows,visible,at)).status,"selection-mismatch");
+  }
+  assert.deepEqual(rows,before,"inspection cannot change held rows");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args(rows,visible,now+1000)).status,"sold");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args(rows,hidden)).status,"form-blocked");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([row(5,{remaining:0,last:now-59999}),visible],visible)).status,"form-blocked");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([row(5,{remaining:0,last:now-60000,price:""}),visible],visible)).status,"blocked-row");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([{...hidden,original_id:"__unknown__"},visible],visible)).status,"selection-mismatch");
+  assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([row(7),visible],visible)).status,"selection-mismatch");
+  assert.throws(()=>inspectPurchasedDirectSaleFormTargetCandidate(args([{...hidden,user_id:2},visible],visible)),/無效本人持有物/);
 });
