@@ -1,3 +1,4 @@
+import * as housingReadModel from "../src/housing-read-model.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -345,5 +346,78 @@ test("地圖與房屋狀態不一致時改裝回滾，不會部分扣款或改�
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before);
     assert.equal(listHouses(db,1)[0].image,smallHouse);
     assert.equal(listHouseRemodelEvents(db,1).length,0);
+  } finally {db.close();}
+});
+
+test("M82 住宅讀取：原公開函式身分、全城排序、本人清冊及完整座標欄位", () => {
+  assert.equal(listHouses,housingReadModel.listHouses);
+  assert.equal(listHouseEvents,housingReadModel.listHouseEvents);
+  assert.equal(listHouseRemodelEvents,housingReadModel.listHouseRemodelEvents);
+  const db=createDb();
+  try {
+    const options={image:smallHouse,interiorRank:3,payment:"cash"};
+    const one=buildHouse(db,catalog,1,{row:0,column:0},options,1000);
+    db.prepare("UPDATE characters SET town_id=2 WHERE user_id=2").run();
+    const tiles=emptyTownMap(); tiles[191]="空地4";
+    storeTownMap(db,2,{tiles},"web-edited");
+    const two=buildHouse(db,catalog,2,{row:11,column:15},options,2000);
+    const changes=db.prepare("SELECT total_changes() AS n").get().n;
+    assert.deepEqual(listHouses(db).map(h=>h.id),[two.houseId,one.houseId]);
+    assert.deepEqual(listHouses(db,1),[{
+      id:one.houseId,ownerUserId:1,ownerName:"甲",townId:3,townName:"和歌山島",
+      row:0,column:0,location:"A1",name:"甲的家",image:smallHouse,interiorRank:3,
+      purchasePrice:6500000,originalPlot:"空地",builtAt:1000
+    }]);
+    assert.deepEqual(listHouses(db,2).map(h=>[h.id,h.location,h.townName,h.originalPlot]),
+      [[two.houseId,"L16","奈良市","空地4"]]);
+    assert.deepEqual(listHouses(db,999),[]);
+    assert.equal(db.prepare("SELECT total_changes() AS n").get().n,changes);
+  } finally {db.close();}
+});
+
+test("M82 住宅讀取：真建造改裝出售紀錄、本人隔離與唯讀副作用", () => {
+  const db=createDb();
+  try {
+    const options={image:smallHouse,interiorRank:3,payment:"cash"};
+    const one=buildHouse(db,catalog,1,{row:0,column:0},options,1000);
+    const two=buildHouse(db,catalog,2,{row:0,column:1},options,1100);
+    remodelHouse(db,catalog,1,one.houseId,{image:largeHouse,interiorRank:2},2000);
+    sellHouse(db,catalog,1,one.houseId,3000);
+    const changes=db.prepare("SELECT total_changes() AS n").get().n;
+    assert.deepEqual(listHouses(db,1),[]);
+    assert.deepEqual(listHouses(db,2).map(h=>h.id),[two.houseId]);
+    assert.deepEqual(listHouseEvents(db,1).map(({houseId,action,townName,location,image,amount,occurredAt})=>
+      [houseId,action,townName,location,image,amount,occurredAt]),[
+      [one.houseId,"sold","和歌山島","A1",largeHouse,5000000,3000],
+      [one.houseId,"built","和歌山島","A1",smallHouse,6500000,1000]
+    ]);
+    assert.deepEqual(listHouseRemodelEvents(db,1).map(({houseId,location,oldImage,newImage,oldInteriorRank,newInteriorRank,amount,occurredAt})=>
+      [houseId,location,oldImage,newImage,oldInteriorRank,newInteriorRank,amount,occurredAt]),
+      [[one.houseId,"A1",smallHouse,largeHouse,3,2,5600000,2000]]);
+    assert.deepEqual(listHouseEvents(db,2).map(x=>[x.houseId,x.action]),[[two.houseId,"built"]]);
+    assert.deepEqual(listHouseRemodelEvents(db,2),[]);
+    assert.equal(db.prepare("SELECT total_changes() AS n").get().n,changes);
+  } finally {db.close();}
+});
+
+test("M82 住宅讀取：兩種歷史原 ID 倒序、20 預設／50 上限與無效玩家拒絕", () => {
+  const db=createDb();
+  try {
+    const one=buildHouse(db,catalog,1,{row:0,column:0},{image:smallHouse,interiorRank:3,payment:"cash"},1000);
+    remodelHouse(db,catalog,1,one.houseId,{image:largeHouse,interiorRank:null},2000);
+    // 受控歷史量 fixture：僅驗證查詢範圍，並非玩家進行55次交易。
+    const events=db.prepare("INSERT INTO house_events(user_id,house_id,event_type,town_id,row_num,column_num,house_name,image,amount,created_at) SELECT user_id,house_id,event_type,town_id,row_num,column_num,house_name,image,amount,created_at FROM house_events WHERE id=1");
+    const remodels=db.prepare("INSERT INTO house_remodel_events(user_id,house_id,town_id,row_num,column_num,old_image,new_image,old_interior_rank,new_interior_rank,amount,created_at) SELECT user_id,house_id,town_id,row_num,column_num,old_image,new_image,old_interior_rank,new_interior_rank,amount,created_at FROM house_remodel_events WHERE id=1");
+    for(let i=0;i<54;i++){events.run();remodels.run();}
+    const changes=db.prepare("SELECT total_changes() AS n").get().n;
+    for(const read of [listHouseEvents,listHouseRemodelEvents]){
+      assert.deepEqual(read(db,1).map(x=>x.id),Array.from({length:20},(_,i)=>55-i));
+      assert.deepEqual(read(db,1,999).map(x=>x.id),Array.from({length:50},(_,i)=>55-i));
+      assert.deepEqual(read(db,1,0).map(x=>x.id),[55]);
+      assert.equal(read(db,1,1.5).length,20);
+      assert.deepEqual(read(db,2),[]);
+      for(const invalid of [0,-1,1.5,"1",null])assert.throws(()=>read(db,invalid),/無效的玩家/);
+    }
+    assert.equal(db.prepare("SELECT total_changes() AS n").get().n,changes);
   } finally {db.close();}
 });
