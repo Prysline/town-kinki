@@ -191,6 +191,14 @@ let previewLoading=false;
 const FACILITY_TAB_NAMES = Object.freeze(["house","dining","shops","games","training","jobs","bank","hospital","onsen","events","battle","mail"]);
 const PROFILE_VIEWS = Object.freeze(["status","inventory","attributes"]);
 let activeProfileView="status";
+function openInventoryCouponLedger(){
+  const scope=state?.enterpriseReceiptScope;
+  if(!scope||!state.character)return;
+  // Explicit original item-page gesture, never a passive render or stale state reply.
+  api("inventory/open",{}).catch(error=>{
+    if(state?.enterpriseReceiptScope===scope)notify(error.message,true);
+  });
+}
 function selectProfileView(name,{focus=false}={}) {
   if(!PROFILE_VIEWS.includes(name))return false;
   activeProfileView=name;
@@ -265,7 +273,7 @@ function goToFacility(panelId) {
   if(!target||!state?.character)return;
   const pane=target.closest(".facility-pane");
   if(pane)selectFacilityTab(pane.id.slice("facility-pane-".length));
-  if(target.closest("#inventory-panel"))selectProfileView("inventory");
+  if(target.closest("#inventory-panel")){selectProfileView("inventory");openInventoryCouponLedger();}
   target.scrollIntoView({behavior:"smooth",block:"start"});
   target.classList.add("facility-focused");
   target.setAttribute("tabindex","-1");
@@ -4080,7 +4088,7 @@ el("event-popup-claim").addEventListener("click",claimCurrentCockroach);
 el("event-popup-close").addEventListener("click",dismissEventPopup);
 el("profile-view-tabs").addEventListener("click",event=>{
   const button=event.target.closest("button[data-profile-view]");
-  if(button)selectProfileView(button.dataset.profileView);
+  if(button){selectProfileView(button.dataset.profileView);if(button.dataset.profileView==="inventory")openInventoryCouponLedger();}
 });
 el("profile-view-tabs").addEventListener("keydown",event=>{
   if(!["ArrowRight","ArrowLeft","Home","End"].includes(event.key))return;
@@ -4089,6 +4097,7 @@ el("profile-view-tabs").addEventListener("keydown",event=>{
     (index+(event.key==="ArrowRight"?1:-1)+PROFILE_VIEWS.length)%PROFILE_VIEWS.length;
   event.preventDefault();
   selectProfileView(PROFILE_VIEWS[next],{focus:true});
+  if(PROFILE_VIEWS[next]==="inventory")openInventoryCouponLedger();
 });
 el("mail-gift").addEventListener("change",()=>syncPrivateMailScope());
 el("mail-compose").addEventListener("submit",event=>{
