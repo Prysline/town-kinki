@@ -1,0 +1,55 @@
+name: V155 AP05 controlled decision replay and strict readiness (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v155-ap05-readiness-contract-20261212']
+permissions:
+  contents: read
+jobs:
+  witness:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [replay, strict]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed original failed formal target
+        env:
+          TZ: UTC
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v155-ap05"
+          git worktree add --detach "$D" 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD)" = 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 3980c0541c9b802063f2bda155c5d0804da2a033
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V155_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/public/app.js 88ed949e09fa9631cd92a6e6887a6a5e04140951
+          pin web/public/index.html 45001f2138b1086dd992b8fb3bbc767f5d1cb3ff
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          pin web/tests/browser-viewport-smoke.test.mjs 8924f3aecca186cfd19391b43eba5296630a7301
+          pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          echo V155_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          TEMP="$D/web/tests/v155-ap05-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v155-ap05-readiness-contract.mjs" "$D/web/tests/browser-viewport-smoke.test.mjs" "$TEMP" "$VARIANT"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern='^Chrome AP-05：四城已保存地圖' tests/v155-ap05-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V155_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
