@@ -1,0 +1,99 @@
+name: V155 M67 equipment projection before and after (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v155-m67-equipment-projection-20261212']
+permissions:
+  contents: read
+jobs:
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed before runtime and original contract assertions
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v155-before"
+          git worktree add --detach "$D" 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD)" = 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 3980c0541c9b802063f2bda155c5d0804da2a033
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V155_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin dat_dir/soubi.cgi 1c345b745ebccbf82a41e141820fd3265d01afb3
+          pin web/src/equipment.mjs a20fe52918e7e0c30bf4512b96a431d7bd19243b
+          pin web/src/routes/equipment.mjs 93737eae9bdb1397ebb52c3916d1acefb996a613
+          pin web/tests/equipment.test.mjs d9ced249305612de24c359689cc5e7bc01b598f7
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          echo V155_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          C="$RUNNER_TEMP/v155-after-source"
+          git worktree add --detach "$C" 3792ef05aa9d43b4844d933cb5c387ceb8c78616
+          test "$(git -C "$C" rev-parse HEAD)" = 3792ef05aa9d43b4844d933cb5c387ceb8c78616
+          test "$(git -C "$C" rev-parse HEAD^{tree})" = 873e6c29f547fb0fcf854dabea4cf1f989a46e20
+          for spec in 'web/src/server.mjs fb6418404e4f0edb3650348f100b999aa077f90b' 'web/src/snapshot-equipment-projection.mjs 6ab438a3fea3507f12845d979e3936fcd9597066' 'web/tests/snapshot-equipment-projection.test.mjs a59b0b8be2a437b900664842a33528460dbfcda7'; do
+            read -r p expected <<< "$spec"; actual="$(git -C "$C" rev-parse "HEAD:$p")"; echo "V155_SOURCE_PIN $p expected=$expected actual=$actual"; test "$actual" = "$expected"
+          done
+          test -z "$(git -C "$C" status --porcelain)"
+          TEMP="$D/web/tests/snapshot-equipment-projection.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v155-m67-before.mjs" "$D/web/src/server.mjs" "$C/web/src/server.mjs" "$C/web/src/snapshot-equipment-projection.mjs" "$C/web/tests/snapshot-equipment-projection.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test tests/equipment.test.mjs tests/snapshot-equipment-projection.test.mjs) || code=$?
+          (cd "$D/web" && node --test --test-name-pattern='^原版(裝備屋|鍛造) HTTP：' tests/server.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          test -z "$(git -C "$C" status --porcelain)"
+          echo V155_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed after runtime and original contract assertions
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v155-after"
+          git worktree add --detach "$D" 3792ef05aa9d43b4844d933cb5c387ceb8c78616
+          test "$(git -C "$D" rev-parse HEAD)" = 3792ef05aa9d43b4844d933cb5c387ceb8c78616
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 873e6c29f547fb0fcf854dabea4cf1f989a46e20
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V155_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin dat_dir/soubi.cgi 1c345b745ebccbf82a41e141820fd3265d01afb3
+          pin web/src/equipment.mjs a20fe52918e7e0c30bf4512b96a431d7bd19243b
+          pin web/src/routes/equipment.mjs 93737eae9bdb1397ebb52c3916d1acefb996a613
+          pin web/tests/equipment.test.mjs d9ced249305612de24c359689cc5e7bc01b598f7
+          pin web/tests/server.test.mjs 51a2305cf9a51c9f04d9c37d9a6d576ce7a0eefa
+          pin web/src/server.mjs fb6418404e4f0edb3650348f100b999aa077f90b
+          pin web/src/snapshot-equipment-projection.mjs 6ab438a3fea3507f12845d979e3936fcd9597066
+          pin web/tests/snapshot-equipment-projection.test.mjs a59b0b8be2a437b900664842a33528460dbfcda7
+          echo V155_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/equipment.test.mjs tests/snapshot-equipment-projection.test.mjs) || code=$?
+          (cd "$D/web" && node --test --test-name-pattern='^原版(裝備屋|鍛造) HTTP：' tests/server.test.mjs) || code=$?
+          echo V155_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
