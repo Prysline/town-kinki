@@ -677,12 +677,35 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     await viewport(chrome,375,812);
     await click(chrome,"#profile-tab-inventory");
     await waitRemoved("explicit inventory tab did not remove zero coupon row");
-    // Controlled zero-row fixtures only for the other two explicit entry paths.
+    // Refresh belongs to the status panel, not the inventory panel.
+    // Delay one real GET response, switch using a real inventory click, then
+    // seed a controlled zero row after that explicit cleanup. Completing the
+    // real refresh while inventory is selected must not do another cleanup.
     seedZero();
-    await click(chrome,"#refresh");
-    await until(chrome,"!document.querySelector('#inventory-panel').hidden","passive inventory render");
-    assert.equal(couponRow(),0,"refresh/render while inventory is selected must remain passive");
     await viewport(chrome,1440,900);
+    await click(chrome,"#profile-tab-status");
+    await evaluate(chrome,`(()=>{const real=window.fetch.bind(window);
+      window.couponRefresh={waiting:false};
+      window.fetch=async(input,init)=>{
+        const response=await real(input,init);
+        if(String(input)==="/api/state"&&!window.couponRefresh.waiting){
+          window.couponRefresh.waiting=true;
+          await new Promise(resolve=>{window.couponRefresh.release=resolve;});
+          window.fetch=real;
+        }
+        return response;
+      };
+      return true;
+    })()`);
+    await click(chrome,"#refresh");
+    await until(chrome,"window.couponRefresh?.waiting===true","actual refresh response delayed");
+    assert.equal(couponRow(),0,"GET alone preserves zero ledger");
+    await click(chrome,"#profile-tab-inventory");
+    await waitRemoved("explicit click during refresh did not clean zero row");
+    seedZero();
+    await evaluate(chrome,"window.couponRefresh.release();true");
+    await until(chrome,"!document.querySelector('#inventory-panel').hidden&&Array.from(document.querySelectorAll('.operation-feedback,#result-dialog-message')).some(x=>x.textContent.includes('遊戲資料已更新'))","actual refresh rendered selected inventory");
+    assert.equal(couponRow(),0,"refresh/render while inventory is selected must remain passive");
     await click(chrome,"#profile-tab-status");
     await click(chrome,'#facility-shortcuts [data-facility="inventory-panel"]');
     await waitRemoved("map shortcut did not remove zero coupon row");
