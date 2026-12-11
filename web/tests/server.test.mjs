@@ -8474,3 +8474,88 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     assert.equal(saved().inventory_direct_sales.length,1);
   }finally{if(srv)await srv.stop({preserveData:true});rmSync(directory,{recursive:true,force:true});}
 });
+
+
+// Freeze only the spawned test process's clock, not a product/API time override.
+// V113's exact second is deliberately controlled, never human/natural timing.
+test("A13.96 actual HTTP V113 confirmed target: two pins, zero amount, atomic rollback and restart replay",async()=>{
+  const directory=mkdtempSync(join(tmpdir(),"town-confirmed-sale-http-"));
+  const at=Date.parse(new Date().toISOString().slice(0,10)+"T04:00:00Z");
+  const clock=join(directory,"controlled-clock.cjs");
+  const env={NODE_OPTIONS:[process.env.NODE_OPTIONS,"--require="+clock].filter(Boolean).join(" ")};
+  const fixed=t=>writeFileSync(clock,"Date.now=()=>"+t+";\n");
+  const withDb=fn=>{const db=new DatabaseSync(join(directory,"multi.sqlite"));try{db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");return fn(db);}finally{db.close();}};
+  const creds=[{username:"target_http_a",password:"target-http-pass-a"},{username:"target_http_b",password:"target-http-pass-b"}];
+  const names=["雙身份出售甲","雙身份出售乙"],route="inventory/direct-sale/confirmed-target";
+  let srv;
+  try{
+    fixed(at);srv=await start("multi",null,directory,env);
+    for(let i=0;i<2;i++){
+      const a=await api(srv.url,"register",creds[i]);assert.equal(a.status,200);
+      assert.equal((await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},a.cookie)).status,200);
+    }
+    await srv.stop({preserveData:true});srv=undefined;
+    const {hidden,visible}=withDb(db=>{
+      const actor=db.prepare("SELECT user_id,last_event_day FROM characters WHERE name=?").get(names[0]);
+      const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+      const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+      db.prepare("UPDATE characters SET money=1000000 WHERE user_id=?").run(actor.user_id);
+      ensureRetailDay(db,catalog,actor.last_event_day,()=>0);
+      const stock=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' AND sku=?").get(paper.sku);
+      if(stock)db.prepare("UPDATE retail_stock SET remaining=10 WHERE shop='depart1' AND sku=?").run(paper.sku);
+      else{
+        const slot=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' ORDER BY position LIMIT 1").get();assert.ok(slot);
+        db.prepare("UPDATE retail_stock SET sku=?,remaining=10 WHERE shop='depart1' AND position=?").run(paper.sku,slot.position);
+      }
+      const bought=buyRetailItem(db,actor.user_id,catalog,{shop:"depart1",sku:paper.sku,requestId:"target_http_buy01",now:at-3600000,day:actor.last_event_day,hasBuilding:()=>true});
+      const hidden=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,bought.sourceLine);
+      const raw=JSON.parse(hidden.raw_fields_json),interval=Number(raw[23])*60000;
+      assert.equal(hidden.durability_unit,"回");assert.ok(interval>0&&interval<3600000);
+      // A controlled duplicate models V113's raw original rows, not a legal duplicate purchase.
+      const line=hidden.source_line+100;
+      db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .run(actor.user_id,hidden.original_id,line,hidden.category,hidden.original_name,hidden.effect,hidden.durability,hidden.durability_unit,hidden.purchased_at,hidden.last_used_at,hidden.raw_fields_json);
+      const visible=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,line);
+      db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,?)").run(actor.user_id,hidden.source_line,at-interval);
+      return {hidden,visible};
+    });
+    srv=await start("multi",null,directory,env);
+    const [a,b]=await Promise.all(creds.map(c=>api(srv.url,"login",c)));assert.equal(a.status,200);assert.equal(b.status,200);
+    const fields={itemId:visible.id,sourceLine:visible.source_line,name:visible.original_name,category:visible.category,targetItemId:hidden.id,targetSourceLine:hidden.source_line};
+    const body={...fields,requestId:"target_http_sale01",confirm:true};
+    const tables=["legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","inventory_direct_sales","inventory_direct_sale_forms","bank_tax_state","bank_ledger","bank_tax_assessments"];
+    const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),...Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]))}));
+    const before=saved(),post=(payload=body,cookie=a.cookie)=>api(srv.url,route,payload,cookie);
+    const offers=await api(srv.url,route,undefined,a.cookie);assert.equal(offers.status,200,JSON.stringify(offers.result));
+    assert.deepEqual(offers.result,{items:[{...fields,amount:0}]});
+    assert.deepEqual((await api(srv.url,route,undefined,b.cookie)).result,{items:[]});
+    assert.deepEqual((await api(srv.url,"inventory/direct-sale",undefined,a.cookie)).result,{items:[]});
+    assert.equal((await post(body,b.cookie)).status,400);
+    assert.equal((await post({...body,confirm:false})).status,400);
+    assert.equal((await post({...body,targetItemId:visible.id})).status,400);
+    assert.equal((await post({...body,targetSourceLine:hidden.source_line+1})).status,400);
+    const {targetItemId,targetSourceLine,confirm,...ordinary}=body;
+    assert.equal((await api(srv.url,"inventory/direct-sale",ordinary,a.cookie)).status,400);
+    assert.deepEqual(saved(),before);
+    withDb(db=>db.exec("CREATE TRIGGER refuse_dual_http_receipt BEFORE INSERT ON inventory_direct_sale_forms BEGIN SELECT RAISE(ABORT,'dual HTTP receipt fault'); END"));
+    const fault=await post();assert.equal(fault.status,400);assert.match(fault.result.error,/dual HTTP receipt fault/);assert.deepEqual(saved(),before);
+    withDb(db=>db.exec("DROP TRIGGER refuse_dual_http_receipt"));
+    const sold=await post();assert.equal(sold.status,200,JSON.stringify(sold.result.error));
+    const expected={itemId:hidden.id,sourceLine:hidden.source_line,name:visible.original_name,category:visible.category,amount:0,replayed:false,form:{itemId:visible.id,sourceLine:visible.source_line}};
+    assert.deepEqual(sold.result.inventoryDirectSaleResult,expected);
+    const after=saved();assert.deepEqual(after.money,before.money);assert.deepEqual(after.retail_purchases,before.retail_purchases);
+    assert.equal(after.legacy_inventory_items.some(x=>x.id===hidden.id),false);
+    assert.deepEqual(after.legacy_inventory_items.find(x=>x.id===visible.id),visible);
+    assert.equal(after.inventory_direct_sales.length,1);assert.equal(after.inventory_direct_sale_forms.length,1);
+    assert.deepEqual((await post()).result.inventoryDirectSaleResult,{...expected,replayed:true});
+    assert.deepEqual(saved(),after);
+    await srv.stop({preserveData:true});srv=undefined;fixed(at+10000);srv=await start("multi",null,directory,env);
+    const login=await api(srv.url,"login",creds[0]);assert.equal(login.status,200);
+    const replay=await api(srv.url,route,body,login.cookie);assert.equal(replay.status,200);assert.deepEqual(replay.result.inventoryDirectSaleResult,{...expected,replayed:true});
+    assert.equal((await api(srv.url,route,{...body,targetSourceLine:hidden.source_line+1},login.cookie)).status,400);
+    assert.equal((await api(srv.url,"inventory/direct-sale",ordinary,login.cookie)).status,400);
+    assert.equal(saved().inventory_direct_sales.length,1);assert.equal(saved().inventory_direct_sale_forms.length,1);
+    assert.deepEqual(withDb(db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
+    console.log("A1396_CONFIRMED_SALE_HTTP "+JSON.stringify({actualHttp:true,fixedProcessClock:true,controlledDuplicate:true,zeroPrice:true,rollback:true,restartReplay:true,human:false}));
+  }finally{if(srv)await srv.stop({preserveData:true});rmSync(directory,{force:true,recursive:true});}
+});
