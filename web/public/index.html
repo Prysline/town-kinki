@@ -1144,6 +1144,12 @@
             <label for="mail-message">信件內容
               <textarea id="mail-message" name="message" rows="4" maxlength="1000" required placeholder="寫給其他角色的訊息（最多 1,000 字）"></textarea>
             </label>
+            <label for="mail-gift">普通禮品附件（選填）
+              <select id="mail-gift" name="giftAttachment"><option value="">無</option></select>
+            </label>
+            <label for="mail-gift-quantity">禮品寄送份數
+              <input id="mail-gift-quantity" name="giftQuantity" type="number" min="1" max="1000000" step="1" value="1" disabled>
+            </label>
             <label for="mail-kpoint">K 點附件（0 為不寄送）
               <input id="mail-kpoint" name="kpointAmount" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="16" value="0" required>
             </label>

@@ -18,3 +18,9 @@
 - #348 正式 Push 48847269856/job150202986331 raw7347 1127/1128 TAP158 AP05 #solo-continue zero-size；#1 同 tree 1128/1128；歷史 TAP157 等仍保留。[新紅原始](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7631800454)。#349 合後 1131/1131 雙原始完整，不銷紅。其他歷史紅及原始範圍見 [V154](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7632085418) / [V152](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7628536104)。
 
 固定候選證據不代最新 required、非移植總分母；#347 後繼 cf960c79bd0fb1b907c3b040a0aea4e2c0653a61 相對固定版僅 #349 doc，#336 後繼 721cbef4f8e8d7b25e51544e235ad56ea8aca6a0 含 M67 及 doc，不能冒稱最新已執行。52+31+2=85 次指定前後/契約測試，另自然 series 1 test（6場）與2項機制 test，非88新功能；全局75ID/14域及72可追溯非完成率，不更動原矩陣。V繼續自然多人、歷史根因、合法跨帳號/持久化/長程/真人驗收。
+
+## V155 必要正式前移同步的新增成熟證據
+
+M67 裝備主狀態投影：before #348 98340e8b59fa9b7d387aa52941f88b246c9d8fc9/tree3980c0541c9b802063f2bda155c5d0804da2a033；after #333 3792ef05aa9d43b4844d933cb5c387ceb8c78616/tree873e6c29f547fb0fcf854dabea4cf1f989a46e20；隔離 198e0da740ce18197d8c934726ec2e9fcec61424/tree1b2018a354fc73ec94182735168aafc1ac0df802，[run48861471876](https://github.com/Prysline/town-kinki/actions/runs/48861471876) before150253237880 raw511/after150253238222 raw493，雙13 SQLite/adapter+2真HTTP、四零、同名同序、6/8 pins+before三source pins、clean。四欄逆向server全文相等；before 提取原四欄成局部test function替代不存在module import，reverseExact/serverReverseExact=true，4964→5250 bytes derived6f4ec8a0b10d6b3a216a5d2e7a8b4224b40101cb，其餘斷言原封，after原封。27商品、本人倉庫不依建築消失、真買換鍛賣、隔離、20筆順序、例外/唯讀、原地圖閘門/重送回滾。30次指定受控執行非30新功能/真人；[完整證據](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7632643011)。聚合為115次指定前後/契約、另1自然六場series及2機制，非118新功能。
+
+#347 已由 A 窗正式合併為 968c8f6f3cf7f5c7616913e46f5ecfd1369e0bfe/tree d046a5db49623a65343520a5c8e8816e4e8cafaf，雙親原#349/cf960c79bd0fb1b907c3b040a0aea4e2c0653a61；相對固定獨立候選 be0d89e7acd22b9bf0d4ab69bf52784e58a06163，該 A head 差分僅已正式 #349 doc；當下合後原始尚待核。固定獨立正證保留，不取代 A 正式 required。此次因真正式前移才同步，原20行全文保留並納入後成熟M67，不為單件重啟。
