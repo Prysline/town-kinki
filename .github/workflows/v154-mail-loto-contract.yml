@@ -1,0 +1,179 @@
+name: V154 fixed mail and instant lottery contracts (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v154-mail-loto-contract-20261212']
+permissions:
+  contents: read
+jobs:
+  mail_contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact candidate mail SQLite VM HTTP
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V154_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          D="$RUNNER_TEMP/v154-mail"
+          git fetch origin be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          git worktree add --detach "$D" be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          test "$(git -C "$D" rev-parse HEAD)" = be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = d492edfdb5fa55e4076de3c4294bf1527e33eb1a
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin command.pl 56ab47085701368c2812f8a676a7fe3910406570
+          pin web/public/app.js 5d66637ddad0e8bf1e865fdc7b4aab30da40131a
+          pin web/public/index.html 78a68e0dd5d8b3f45e1e8051e7a4ff2f496f117c
+          pin web/src/gift-shop.mjs 3baa5e5f589c003a42638df0aec9a520b358e061
+          pin web/src/private-mail.mjs 3fa4f8a80488148066b9caec8f94a5838af032f7
+          pin web/src/server.mjs 2a70393628a34854b21c6b13a43164c1c8f5ab86
+          pin web/tests/browser-viewport-smoke.test.mjs c081add36ec6213d6cb35069b838cbef50c11dd2
+          pin web/tests/gift-shop.test.mjs 5c055a72b8dd9d368b682948ae45c5212f7e0508
+          pin web/tests/private-mail-ui-scope.test.mjs 366ed1db3d1e550e900b89da527941e681ec27e9
+          pin web/tests/server.test.mjs 44501bc4e7aa4f8b87e92a714d662c09becd27d0
+          echo V154_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/gift-shop.test.mjs tests/private-mail-ui-scope.test.mjs tests/private-mail.test.mjs) || code=$?
+          (cd "$D/web" && node --test --test-name-pattern='^A13.89 普通禮品與 K 點真 HTTP' tests/server.test.mjs) || code=$?
+          echo V154_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  mail_chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact candidate real Chrome
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V154_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          D="$RUNNER_TEMP/v154-mail-chrome"
+          git fetch origin be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          git worktree add --detach "$D" be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          test "$(git -C "$D" rev-parse HEAD)" = be0d89e7acd22b9bf0d4ab69bf52784e58a06163
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = d492edfdb5fa55e4076de3c4294bf1527e33eb1a
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin command.pl 56ab47085701368c2812f8a676a7fe3910406570
+          pin web/public/app.js 5d66637ddad0e8bf1e865fdc7b4aab30da40131a
+          pin web/public/index.html 78a68e0dd5d8b3f45e1e8051e7a4ff2f496f117c
+          pin web/src/gift-shop.mjs 3baa5e5f589c003a42638df0aec9a520b358e061
+          pin web/src/private-mail.mjs 3fa4f8a80488148066b9caec8f94a5838af032f7
+          pin web/src/server.mjs 2a70393628a34854b21c6b13a43164c1c8f5ab86
+          pin web/tests/browser-viewport-smoke.test.mjs c081add36ec6213d6cb35069b838cbef50c11dd2
+          pin web/tests/gift-shop.test.mjs 5c055a72b8dd9d368b682948ae45c5212f7e0508
+          pin web/tests/private-mail-ui-scope.test.mjs 366ed1db3d1e550e900b89da527941e681ec27e9
+          pin web/tests/server.test.mjs 44501bc4e7aa4f8b87e92a714d662c09becd27d0
+          echo V154_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern='^A13.90 Chrome 普通禮品與 K 點同封郵件' tests/browser-viewport-smoke.test.mjs) || code=$?
+          echo V154_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  loto_before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact candidate and real before runtime
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V154_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          D="$RUNNER_TEMP/v154-loto-candidate"
+          git fetch origin 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          git worktree add --detach "$D" 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          test "$(git -C "$D" rev-parse HEAD)" = 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 3cfc38dd2401844d41ebb339cc9493c101acf1f3
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin web/public/style.css 97c4731abbf23100e4e2bf974b70ebf0a7aad29f
+          pin web/public/ui-instant-loto.css 0b4af1974798d631d51dd57ed63519a5cbb5e247
+          pin web/tests/u1-time-theme-browser.test.mjs 8eab3920cfad71d402c47bc0af469e551cab490b
+          pin web/public/app.js 88ed949e09fa9631cd92a6e6887a6a5e04140951
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          C="$D"
+          D="$RUNNER_TEMP/v154-loto-before"
+          git fetch origin 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          git worktree add --detach "$D" 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD)" = 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 3980c0541c9b802063f2bda155c5d0804da2a033
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/public/app.js 88ed949e09fa9631cd92a6e6887a6a5e04140951
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+
+          echo V154_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          test -z "$(git -C "$C" status --porcelain)"
+          U_VISUAL_ROOT="$D/web" U_VISUAL_VARIANT=before node --test --test-name-pattern='^U1 真 Chrome' "$C/web/tests/u1-time-theme-browser.test.mjs" || code=$?
+          test -z "$(git -C "$C" status --porcelain)"
+          echo V154_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  loto_after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact candidate and real after runtime
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V154_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          D="$RUNNER_TEMP/v154-loto-candidate"
+          git fetch origin 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          git worktree add --detach "$D" 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          test "$(git -C "$D" rev-parse HEAD)" = 17fbbcca91d5e63fe2bdf268d05987e53f516045
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 3cfc38dd2401844d41ebb339cc9493c101acf1f3
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin web/public/style.css 97c4731abbf23100e4e2bf974b70ebf0a7aad29f
+          pin web/public/ui-instant-loto.css 0b4af1974798d631d51dd57ed63519a5cbb5e247
+          pin web/tests/u1-time-theme-browser.test.mjs 8eab3920cfad71d402c47bc0af469e551cab490b
+          pin web/public/app.js 88ed949e09fa9631cd92a6e6887a6a5e04140951
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          C="$D"
+
+          echo V154_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          test -z "$(git -C "$C" status --porcelain)"
+          U_VISUAL_ROOT="$D/web" U_VISUAL_VARIANT=after node --test --test-name-pattern='^U1 真 Chrome' "$C/web/tests/u1-time-theme-browser.test.mjs" || code=$?
+          test -z "$(git -C "$C" status --porcelain)"
+          echo V154_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
