@@ -8184,3 +8184,94 @@ test("A13.34 一般 K 點站內信真 HTTP：三帳號、重送、拒絕、各�
     assert.deepEqual(final.map(a=>a.result.mailbox.length),[1,1,0]);
   }finally{await srv.stop();}
 });
+
+test("A13.89 普通禮品與 K 點真 HTTP：三帳號、舊 schema 升級、重啟與原請求重送",async()=>{
+  let srv=await start("multi");const directory=srv.directory;
+  const creds=[{username:"comboAlpha36",password:"combo-alpha-12345"},{username:"comboBeta36",password:"combo-beta-12345"},{username:"comboGamma36",password:"combo-gamma-12345"}];
+  const names=["複合寄件甲","複合收件乙","複合第三丙"];
+  try{
+    let accounts=[];
+    for(let i=0;i<3;i++){
+      const a=await api(srv.url,"register",creds[i]);assert.equal(a.status,200);
+      assert.equal((await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},a.cookie)).status,200);
+      accounts.push(a);
+    }
+    const states=()=>Promise.all(accounts.map(a=>api(srv.url,"state",undefined,a.cookie)));
+    const initial=await states(),raw=Array(33).fill("0");
+    raw[0]="ギフト";raw[1]="油取り紙";raw[9]="無";raw[21]="3";raw[22]="回";raw[30]=String(Math.floor(initial[0].result.gameTimeMs/1000));
+    const db=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{
+      for(const [i,points] of [12,-4,8].entries())db.prepare("UPDATE characters SET kpoint=? WHERE name=?").run(points,names[i]);
+      const id=db.prepare("SELECT user_id FROM characters WHERE name=?").get(names[0]).user_id;
+      db.exec("DELETE FROM character_coupons");
+      db.prepare("INSERT INTO character_coupons(user_id,quantity) VALUES(?,3)").run(id);
+      db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,'__web_gift__',1000036,'ギフト','油取り紙','無',3,'回',?,0,?)").run(id,Number(raw[30]),JSON.stringify(raw));
+    }finally{db.close();}
+    const oldText={recipientName:names[1],message:"舊純文字信",requestId:"combo_old_text_36"};
+    const oldGift={sourceLine:1000036,quantity:1,recipientName:names[1],message:"舊寄禮信",requestId:"combo_old_gift_36"};
+    assert.equal((await api(srv.url,"mail/send",oldText,accounts[0].cookie)).status,200);
+    assert.equal((await api(srv.url,"gift/send",oldGift,accounts[0].cookie)).status,200);
+    const oldStates=await states();
+    await srv.stop({preserveData:true});
+    const historical=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{
+      for(const table of ["gift_events","gift_mail_messages","private_mail_events"]){
+        assert.equal(historical.prepare("SELECT COUNT(*) AS n FROM "+table+" WHERE kpoint_amount<>0").get().n,0);
+        historical.exec("ALTER TABLE "+table+" DROP COLUMN kpoint_amount");
+      }
+      assert.deepEqual(historical.prepare("PRAGMA foreign_key_check").all(),[]);
+    }finally{historical.close();}
+    srv=await start("multi",null,directory);
+    accounts=await Promise.all(creds.map(c=>api(srv.url,"login",c)));
+    for(const a of accounts)assert.equal(a.status,200);
+    const migrated=await states();
+    assert.deepEqual(migrated.map(a=>a.result.mailbox),oldStates.map(a=>a.result.mailbox));
+    assert.equal((await api(srv.url,"gift/send",oldGift,accounts[0].cookie)).result.giftResult.replayed,true);
+    assert.equal((await api(srv.url,"mail/send",oldText,accounts[0].cookie)).result.mailResult.replayed,true);
+    const gift={...oldGift,quantity:2,message:"普通禮品與點數",requestId:"combo_gift_http_36",kpointAmount:5};
+    const coupon={giftCoupon:true,quantity:3,recipientName:names[1],message:"優惠券與點數",requestId:"combo_coupon_http_36",kpointAmount:7};
+    assert.equal((await api(srv.url,"gift/send",coupon,accounts[0].cookie)).status,400);
+    assert.equal((await api(srv.url,"gift/send",gift)).status,401);
+    assert.equal((await api(srv.url,"gift/send",{...gift,kpointAmount:13},accounts[0].cookie)).status,400);
+    assert.equal((await api(srv.url,"gift/send",gift,accounts[2].cookie)).status,400);
+    const unchanged=await states();
+    assert.deepEqual(unchanged.map(a=>a.result.mailbox),migrated.map(a=>a.result.mailbox));
+    assert.deepEqual(unchanged.map(a=>a.result.character.kpoint),[12,-4,8]);
+    for(const body of [gift]){
+      const sent=await api(srv.url,"gift/send",body,accounts[0].cookie);
+      assert.equal(sent.status,200);assert.equal(sent.result.giftResult.replayed,false);
+      assert.equal(sent.result.giftResult.kpointAmount,body.kpointAmount);
+      assert.equal(sent.result.enterpriseReceiptScope,initial[0].result.enterpriseReceiptScope);
+    }
+    const after=await states();
+    assert.deepEqual(after.map(a=>a.result.character.kpoint),[7,1,8]);
+    assert.equal(after[0].result.couponBalance,3);assert.equal(after[1].result.couponBalance,0);
+    assert.equal(after[0].result.giftSources.some(x=>x.sourceLine===1000036),false);
+    assert.equal(after[1].result.giftSources.some(x=>x.name==="クーポン"),false);
+    for(const [i,direction] of [[0,"sent"],[1,"inbox"]]){
+      for(const [body,name] of [[gift,"油取り紙"]]){
+        const mail=after[i].result.mailbox.find(x=>x.message===body.message);
+        assert.equal(mail.direction,direction);assert.equal(mail.giftName,name);
+        assert.equal(mail.quantity,body.quantity);assert.equal(mail.kpointAmount,body.kpointAmount);
+      }
+    }
+    assert.deepEqual(after[2].result.mailbox,[]);
+    assert.equal((await api(srv.url,"gift/send",{...gift,kpointAmount:4},accounts[0].cookie)).status,400);
+    assert.equal((await api(srv.url,"mail/delete",{mailId:after[1].result.mailbox[0].id},accounts[2].cookie)).status,400);
+    await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+    accounts=await Promise.all(creds.map(c=>api(srv.url,"login",c)));
+    for(const a of accounts)assert.equal(a.status,200);
+    for(const body of [gift]){
+      const replay=await api(srv.url,"gift/send",body,accounts[0].cookie);
+      assert.equal(replay.status,200);assert.equal(replay.result.giftResult.replayed,true);
+      assert.equal(replay.result.giftResult.kpointAmount,body.kpointAmount);
+    }
+    const final=await states();
+    assert.deepEqual(final.map(a=>a.result.character.kpoint),[7,1,8]);
+    assert.deepEqual(final.map(a=>a.result.mailbox),after.map(a=>a.result.mailbox));
+    assert.deepEqual(final.map(a=>a.result.couponBalance),after.map(a=>a.result.couponBalance));
+    assert.deepEqual(final.map(a=>a.result.enterpriseReceiptScope),initial.map(a=>a.result.enterpriseReceiptScope));
+    const check=new DatabaseSync(join(directory,"multi.sqlite"));
+    try{assert.deepEqual(check.prepare("PRAGMA foreign_key_check").all(),[]);}finally{check.close();}
+  }finally{await srv.stop();}
+});
