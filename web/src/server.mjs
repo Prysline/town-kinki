@@ -463,7 +463,7 @@ async function handle(req, res) {
         }
       });
     }
-    if(req.method==="GET"&&path==="/api/inventory/direct-sale"){
+    if(req.method==="GET"&&(path==="/api/inventory/direct-sale"||path==="/api/inventory/direct-sale/confirmed-target")){
       const owner=getUser(req);
       if(!owner)throw new HttpError(401,"請先登入");
       if(activeOnsenVisit(db,owner.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
@@ -473,7 +473,8 @@ async function handle(req, res) {
         try{sameHost=new URL(origin).host===req.headers.host;}catch{}
         if(!sameHost)throw new HttpError(403,"不允許跨來源操作");
       }
-      return sendJson(res,200,handleInventoryDirectSaleGet({db,user:owner,gameNow,HttpError,searchParams:url.searchParams}));
+      return sendJson(res,200,handleInventoryDirectSaleGet({db,user:owner,gameNow,HttpError,searchParams:url.searchParams,
+        confirmedTarget:path==="/api/inventory/direct-sale/confirmed-target"}));
     }
     if (req.method === "GET" && path === "/api/house/visit") {
       const visitor = getUser(req);

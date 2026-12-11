@@ -8407,6 +8407,24 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     assert.equal((await getOffers()).status,401);
     assert.equal((await getOffers(a.cookie,"?userId="+held.user_id)).status,400);
     assert.equal((await getOffers(a.cookie,"",{Origin:"https://example.invalid"})).status,403);
+    const targetRoute=route+"/confirmed-target";
+    const getTargets=async(cookie,query="",extra={})=>{
+      const response=await fetch(srv.url+"/api/"+targetRoute+query,{headers:{...(cookie?{Cookie:cookie}:{}),...extra}});
+      return {status:response.status,result:await response.json(),cache:response.headers.get("cache-control")};
+    };
+    assert.equal((await getTargets()).status,401);
+    assert.equal((await getTargets(a.cookie,"?userId="+held.user_id)).status,400);
+    assert.equal((await getTargets(a.cookie,"",{Origin:"https://example.invalid"})).status,403);
+    assert.deepEqual(await getTargets(a.cookie),{status:200,result:{items:[]},cache:"no-store"});
+    assert.deepEqual((await getTargets(b.cookie)).result,{items:[]});
+    const impossible={...body,targetItemId:held.id+1,targetSourceLine:held.source_line+1,confirm:true};
+    assert.equal((await api(srv.url,targetRoute,impossible)).status,401);
+    assert.equal((await api(srv.url,targetRoute,impossible,b.cookie)).status,400);
+    assert.equal((await api(srv.url,targetRoute,impossible,a.cookie)).status,400);
+    assert.equal((await api(srv.url,targetRoute,{...impossible,confirm:false},a.cookie)).status,400);
+    assert.equal((await api(srv.url,targetRoute,{...impossible,amount:0},a.cookie)).status,400);
+    const foreignTarget=await fetch(srv.url+"/api/"+targetRoute,{method:"POST",headers:{"Content-Type":"application/json",Cookie:a.cookie,Origin:"https://example.invalid"},body:JSON.stringify(impossible)});
+    assert.equal(foreignTarget.status,403);
     const otherOffers=await getOffers(b.cookie);
     assert.equal(otherOffers.status,200);assert.deepEqual(otherOffers.result,{items:[]});
     const offers=await getOffers(a.cookie);
@@ -8423,7 +8441,10 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     const bath=await api(srv.url,"onsen/enter",{bathKey:"futuu",requestId:"sale_http_bath_01"},a.cookie);
     assert.equal(bath.status,200,JSON.stringify(bath.result));
     const bathing=saved();assert.equal((await post()).status,409);
-    assert.equal((await getOffers(a.cookie)).status,409);assert.deepEqual(saved(),bathing);
+    assert.equal((await getOffers(a.cookie)).status,409);
+    assert.equal((await getTargets(a.cookie)).status,409);
+    assert.equal((await api(srv.url,targetRoute,impossible,a.cookie)).status,409);
+    assert.deepEqual(saved(),bathing);
     assert.equal((await api(srv.url,"onsen/leave",{visitId:bath.result.onsen.active.id},a.cookie)).status,200);
     const before=saved();
     withDb(db=>db.exec("CREATE TRIGGER reject_http_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'http sale receipt fault'); END"));

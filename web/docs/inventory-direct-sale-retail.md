@@ -241,3 +241,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 ### A13.94 本人普通出售可售投影（候選，待 exact CI）
 - GET /api/inventory/direct-sale 不接受 query、actor、價格或時鐘，沿真 session/Origin/浴池 guard、no-store JSON；僅本人完整原序與既有同身份 form gate 的可售五欄，明確零額保留，其他列不當可售。讀取不執行 snapshot、銀行結算、排序、清掃或出售；交易仍在 actor hook 後重核，不保證過時估價。
 - 凍結 basic.cgi item/item_do（blob 557446ddf45cbd903811ac2211961e27ee1a47b8，L2195–2342、2395–2415、2586–2608），保留既有完整原序/前置寫回拒絕及食事原門檻。雙身份原版目標仍僅內部，沒有公開授權或 UI。擴原 A13.93 真 HTTP 整合斷言（不移除舊斷言）：未登入、跨來源、外部 actor、本人/他人、no-store、浴池、出售前後真 DB 無副作用。受控測試，非真人或自然取得，待 Actions。
+
+### A13.95 — V113 雙身份明確確認安全接口（候選）
+
+沿 A13.91/92 原版可見表單與實際隱藏首列，新增獨立 GET/POST `/api/inventory/direct-sale/confirmed-target`。GET 唯讀本人完整原序、實際雙身份與零價，不授權出售，普通 GET/POST 形狀及拒絕保留。POST 必須明確 confirm=true 及兩組原身份；其餘 actor/clock/price/額外欄拒絕，伺服器在同一原交易內結算後重核 exact 原版秒邊界、剩餘零、價格零與兩 pin，過期、原目標變動或錯 pin 拒絕，永不自動改售可見列或其他列。保留原回執、重啟重送、session/Origin/入浴與 afterSave。受控固定時鐘的真 SQLite 路由測試驗證雙身份正證、原拒絕、唯讀及重啟重送；真多人 HTTP 增加認證、跨帳號、Origin、入浴、禁止偽造及普通列不可誤用。未宣稱自然真人能在一秒內完成操作，正向真 HTTP/玩家 UI/Chrome 和完整原版物品頁寫回仍待。這是候選明確確認安全相容設計，不是新增遊戲規則或縮減原版範圍，待必要 CI。

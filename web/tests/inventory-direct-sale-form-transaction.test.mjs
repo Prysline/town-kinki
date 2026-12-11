@@ -9,7 +9,8 @@ import {initBankTables} from "../src/banking.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 import {resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
-import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate,sellOrdinaryInventoryConfirmedTargetCandidate} from "../src/inventory-direct-sale-transaction.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate,sellOrdinaryInventoryConfirmedTargetCandidate,listOrdinaryInventorySaleForms,listOrdinaryInventoryConfirmedTargets} from "../src/inventory-direct-sale-transaction.mjs";
+import {handleInventoryDirectSaleGet,handleInventoryDirectSalePost} from "../src/routes/inventory-direct-sale.mjs";
 
 const now=Date.parse("2026-12-10T02:00:00Z"), day="2026-12-10";
 function row(id,{name="same",category="A",remaining=3,last=0,price="12"}={}){
@@ -65,6 +66,12 @@ test("form-gated ordinary sale uses real retail identity, trusted actor meal fie
     const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","sqlite_sequence"];
     const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
     const before=snapshot();
+    const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;
+    assert.deepEqual(listOrdinaryInventorySaleForms(db,1,now+59999),[]);
+    assert.deepEqual(listOrdinaryInventorySaleForms(db,1,args.now),[{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,amount}]);
+    assert.deepEqual(listOrdinaryInventorySaleForms(db,2,args.now),[]);
+    assert.deepEqual(listOrdinaryInventoryConfirmedTargets(db,1,args.now),[]);
+    assert.deepEqual(snapshot(),before);
     assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,{...args,now:now+59999}),/form-blocked/);
     assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,2,args),/not-found/);
     assert.deepEqual(snapshot(),before);
@@ -72,7 +79,6 @@ test("form-gated ordinary sale uses real retail identity, trusted actor meal fie
     assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,args),/form receipt fault/);
     assert.deepEqual(snapshot(),before);db.exec("DROP TRIGGER reject_sale_form");
     const result=sellOrdinaryInventoryFormCandidate(db,1,args);
-    const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;
     assert.deepEqual(result,{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,amount,replayed:false});
     assert.equal(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(held.id),undefined);
     assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before.characters.find(x=>x.user_id===1).money+amount);
@@ -145,6 +151,28 @@ test("V113 explicitly confirmed source target sale: two identities, exact bounda
     const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","inventory_direct_sale_forms","sqlite_sequence"];
     const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
     const before=snapshot();
+    class HttpError extends Error{constructor(status,message){super(message);this.status=status;}}
+    const query=(userId=1,time=at,searchParams=new URLSearchParams())=>handleInventoryDirectSaleGet({db,user:{id:userId},gameNow:()=>time,HttpError,searchParams,confirmedTarget:true});
+    const explicit={itemId:visible.id,sourceLine:visible.source_line,name:visible.original_name,category:visible.category,targetItemId:hidden.id,targetSourceLine:hidden.source_line,requestId:args.requestId,confirm:true};
+    const route="/api/inventory/direct-sale/confirmed-target";
+    const post=(data=explicit,userId=1,time=at,path=route)=>handleInventoryDirectSalePost(path,data,{db,user:{id:userId},gameNow:()=>time,todayFor:()=>day,snapshot:()=>({}),HttpError}).inventoryDirectSaleResult;
+    assert.deepEqual(listOrdinaryInventorySaleForms(db,1,at),[]);
+    for(const time of [at,at+1,at+999]){
+      assert.deepEqual(query(1,time),{items:[{itemId:visible.id,sourceLine:visible.source_line,name:visible.original_name,category:visible.category,targetItemId:hidden.id,targetSourceLine:hidden.source_line,amount:0}]});
+    }
+    assert.deepEqual(query(2),{items:[]});
+    assert.deepEqual(query(1,at-1),{items:[]});
+    assert.throws(()=>query(1,at+1000),/寫回/);
+    assert.throws(()=>query(1,at,new URLSearchParams("userId=2")),/外部條件/);
+    assert.throws(()=>post({...explicit,confirm:false}),/確認/);
+    assert.throws(()=>post({...explicit,amount:0}),/確認/);
+    assert.throws(()=>post({...explicit,now:at}),/確認/);
+    assert.throws(()=>post({...explicit,userId:1}),/確認/);
+    assert.throws(()=>post(explicit,1,at,"/api/inventory/direct-sale"),/確認/);
+    assert.throws(()=>post(explicit,2),/目標/);
+    assert.throws(()=>post({...explicit,targetSourceLine:hidden.source_line+1}),/目標/);
+    assert.throws(()=>post(explicit,1,at+1000),/寫回|目標/);
+    assert.deepEqual(snapshot(),before);
     const sell=(p=args,user=1)=>sellOrdinaryInventoryConfirmedTargetCandidate(db,user,p);
     assert.throws(()=>sell({...args,targetItemId:visible.id}),/不同/);
     assert.throws(()=>sell({...args,targetSourceLine:hidden.source_line+1}),/目標/);
@@ -157,7 +185,7 @@ test("V113 explicitly confirmed source target sale: two identities, exact bounda
     assert.throws(()=>sell(),/dual receipt fault/);
     assert.deepEqual(snapshot(),before);
     db.exec("DROP TRIGGER reject_dual_sale");
-    const out=sell();
+    const out=post();
     assert.deepEqual(out,{itemId:hidden.id,sourceLine:hidden.source_line,name:visible.original_name,category:visible.category,amount:0,replayed:false,form:{itemId:visible.id,sourceLine:visible.source_line}});
     assert.equal(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(hidden.id),undefined);
     assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(visible.id),visible);
@@ -167,6 +195,7 @@ test("V113 explicitly confirmed source target sale: two identities, exact bounda
     assert.deepEqual(db.prepare("SELECT * FROM retail_purchases ORDER BY rowid").all(),before.retail_purchases);
     const committed=snapshot();
     db.close();db=new DatabaseSync(file);db.exec("PRAGMA foreign_keys=ON");initInventoryDirectSaleTables(db);
+    assert.deepEqual(post(explicit,1,at+10000),{...out,replayed:true});
     assert.deepEqual(sell({...args,now:at+10000}),{...out,replayed:true});
     assert.throws(()=>sell({...args,targetSourceLine:hidden.source_line+1}),/請求編號/);
     assert.throws(()=>sell({...args,itemId:visible.id+100}),/請求編號/);

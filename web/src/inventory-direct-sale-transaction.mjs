@@ -110,6 +110,22 @@ export function listOrdinaryInventorySaleForms(db,userId,now){
   });
 }
 
+// Separate projection for the original hidden zero-durability target.
+// It does not change or grant permission to act on the visible form.
+export function listOrdinaryInventoryConfirmedTargets(db,userId,now){
+  if(!positive(userId)||!positive(now))throw Error("無效本人持有物查詢");
+  const mealCooldownUntilMs=ordinaryMealDeadline(db,userId,now);
+  const rows=completeOrdinaryRows(db,userId,now);
+  return rows.flatMap(row=>{
+    const {id:itemId,source_line:sourceLine,original_name:name,category}=row;
+    const selection=inspectPurchasedDirectSaleFormTargetCandidate({rows,userId,now,itemId,sourceLine,name,category,mealCooldownUntilMs});
+    if(selection.status!=="requires-explicit-target"||
+       selection.form?.itemId!==itemId||selection.form?.sourceLine!==sourceLine||
+       selection.quote?.remaining!==0||selection.quote?.price!==0)return [];
+    return [{itemId,sourceLine,name,category,targetItemId:selection.selected.itemId,targetSourceLine:selection.selected.sourceLine,amount:0}];
+  });
+}
+
 // userId/day/now must come from the trusted actor and game clock, never an
 // HTTP body. Selection checks are repeated inside the same write transaction.
 export function sellOrdinaryInventoryCandidate(db,userId,args){
@@ -125,7 +141,8 @@ export function sellOrdinaryInventoryFormCandidate(db,userId,args){
 // Separate internal entry: both identities must be explicitly supplied.
 // Never call this from the ordinary form route or infer the target from a
 // client-selected name. The exact source choice is rechecked after actor
-// settlement in the write transaction. No public authorization is added.
+// settlement in the write transaction. Only the separate explicit-confirmation
+// route may call this entry; the normal form never gains this permission.
 export function sellOrdinaryInventoryConfirmedTargetCandidate(db,userId,args){
   return sellOrdinaryInventoryInternal(db,userId,args,true,true);
 }
