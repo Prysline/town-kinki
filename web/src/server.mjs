@@ -90,6 +90,7 @@ import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import {reserveLegacyInventoryReceiptHistory} from "./legacy-inventory-identity.mjs";
 import {initInventoryDirectSaleTables} from "./inventory-direct-sale-transaction.mjs";
+import {handleInventoryDirectSalePost} from "./routes/inventory-direct-sale.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
 import { createGameClock, advanceSoloClock } from "./solo-clock.mjs";
@@ -584,6 +585,11 @@ async function handle(req, res) {
     if (path === "/api/work") return handleWork(res,user,data);
 
     if (path === "/api/hospital/treat") return handleHospitalTreat(res,user);
+
+    // Ordinary direct sale: authenticated POST, Origin and bath guards already ran.
+    const inventorySaleResponse=handleInventoryDirectSalePost(path,data,{db,user,gameNow,
+      todayFor:now=>calendarDay(now,GAME_TIMEZONE),snapshot,HttpError});
+    if(inventorySaleResponse!==null)return sendJson(res,200,inventorySaleResponse);
 
     if (path === "/api/inventory/legacy/use") {
       let result;

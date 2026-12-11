@@ -233,3 +233,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 ### A13.92 V113 雙身份內部交易（待 exact CI）
 - 原版合法表單與實際隱藏零耐久首列分列。新增明確雙身份內部入口，與原交易共用 BEGIN IMMEDIATE、actor舊稅基、完整本人原序及原版秒／Web毫秒gate；在交易內重新核對表單和目標兩pin、零剩餘及零收入，時間或身份變動拒絕，不替換成其他列。原普通表單仍拒絕 mismatch，未加入任何公開 route 或客端 bypass。
 - 主回執仍記實際刪除列，新增 FK cascade companion 僅記雙身份表單pin；舊回執與DTO不變、重送核對雙身份及入口類型，歷史身份保留追加明確form sourceLine引用。受控真百貨購入後建立V113重複列及usage邊界、錯pin/跨帳/過期/原普通入口拒絕、companion故障全表回滾、僅實際目標移除、原可見列/購入歷史/現金保持、真舊候選schema、SQLite重開重送及本人刪除cascade；非真人或公開HTTP/UI，最終玩家操作契約未定。
+
+### A13.93 普通原版出售候選 HTTP 接線（待 exact CI）
+- 只接正常同一身份 form-gated 入口 POST /api/inventory/direct-sale，沿現有 authenticated actor/Origin/activeOnsenVisit、server gameNow/day、交易內完整原序及銀行actor hook、提交後既有snapshot/稅基。嚴格欄位白名單，禁止客端 actor/time/day/price/requireForm/target pin，未知身份或原版 mismatch仍拒絕；雙身份特殊路徑尚未公開，無新UI或清掃擴權。
+- 新真多人HTTP回歸：合法兩帳建角，受控停機後真百貨service購入及歷史時間，未登入/他人/跨Origin/多餘欄位拒絕、真入浴阻擋/出浴、回執故障全表回滾、出售現金與本人持有列、原購入歷史及他人不變、程序重啟及原請求重送。新CI待核，非自然購後等待或真人，正式可玩UI及完整來源仍未完成。

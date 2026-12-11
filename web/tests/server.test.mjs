@@ -8260,3 +8260,89 @@ test("普通出售回執生命週期：真單機HTTP刪角、重建、SQLite重�
     });
   }finally{if(srv)await srv.stop({preserveData:true});rmSync(directory,{recursive:true,force:true});}
 });
+
+test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollback and restart receipt",async()=>{
+  const directory=mkdtempSync(join(tmpdir(),"town-direct-sale-http-"));
+  let srv;
+  const withDb=fn=>{const db=new DatabaseSync(join(directory,"multi.sqlite"));try{db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");return fn(db);}finally{db.close();}};
+  const credentials=[{username:"sale_http_a",password:"sale-http-pass-a"},{username:"sale_http_b",password:"sale-http-pass-b"}];
+  const names=["普通出售甲","普通出售乙"],route="inventory/direct-sale";
+  try{
+    srv=await start("multi",dir=>{
+      const db=new DatabaseSync(join(dir,"multi.sqlite"));try{
+        db.exec("CREATE TABLE town_maps(town_id INTEGER PRIMARY KEY, original_name TEXT NOT NULL DEFAULT '', original_record TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, tiles_json TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+        const grid=Array(192).fill("");grid[0]="温泉";grid[1]="デパ";
+        db.prepare("INSERT INTO town_maps(town_id,original_name,source,tiles_json,updated_at) VALUES(?,?,?,?,?)").run(0,"京阪神ストリート","legacy-import",JSON.stringify(grid),Date.now());
+      }finally{db.close();}
+    },directory);
+    let accounts=[];
+    for(let i=0;i<2;i++){
+      const account=await api(srv.url,"register",credentials[i]);assert.equal(account.status,200);
+      assert.equal((await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},account.cookie)).status,200);
+      accounts.push(account);
+    }
+    await srv.stop({preserveData:true});srv=undefined;
+    // Controlled prior purchase/time, using the actual retail service and
+    // its own receipt/order. No fake public sale, no direct item insertion.
+    const held=withDb(db=>{
+      const actor=db.prepare("SELECT user_id,last_event_day FROM characters WHERE name=?").get(names[0]);
+      const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+      const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+      db.prepare("UPDATE characters SET money=1000000 WHERE user_id=?").run(actor.user_id);
+      ensureRetailDay(db,catalog,actor.last_event_day,()=>0);
+      const stock=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' AND sku=?").get(paper.sku);
+      if(stock)db.prepare("UPDATE retail_stock SET remaining=10 WHERE shop='depart1' AND sku=?").run(paper.sku);
+      else{
+        const slot=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' ORDER BY position LIMIT 1").get();assert.ok(slot);
+        db.prepare("UPDATE retail_stock SET sku=?,remaining=10 WHERE shop='depart1' AND position=?").run(paper.sku,slot.position);
+      }
+      const bought=buyRetailItem(db,actor.user_id,catalog,{shop:"depart1",sku:paper.sku,requestId:"sale_http_buy_01",now:Date.now()-120000,day:actor.last_event_day,hasBuilding:()=>true});
+      return db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,bought.sourceLine);
+    });
+    const body={itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,requestId:"sale_http_req_01"};
+    const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;
+    assert.ok(amount>0);
+    srv=await start("multi",null,directory);
+    accounts=await Promise.all(credentials.map(c=>api(srv.url,"login",c)));for(const a of accounts)assert.equal(a.status,200);
+    const [a,b]=accounts;
+    const post=(payload=body,cookie=a.cookie)=>api(srv.url,route,payload,cookie);
+    const tables=["legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","inventory_direct_sales","inventory_direct_sale_forms","bank_tax_state","bank_ledger","bank_tax_assessments"];
+    const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),...Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]))}));
+    const initial=saved();
+    assert.equal((await api(srv.url,route,body)).status,401);
+    assert.equal((await post(body,b.cookie)).status,400);
+    for(const extra of [{userId:held.user_id},{now:1},{day:"2000-01-01"},{amount:999999},{targetItemId:held.id},{requireForm:false}])
+      assert.equal((await post({...body,...extra})).status,400);
+    const foreign=await fetch(srv.url+"/api/"+route,{method:"POST",headers:{"Content-Type":"application/json",Cookie:a.cookie,Origin:"https://example.invalid"},body:JSON.stringify(body)});
+    assert.equal(foreign.status,403);
+    assert.deepEqual(saved(),initial);
+    const bath=await api(srv.url,"onsen/enter",{bathKey:"futuu",requestId:"sale_http_bath_01"},a.cookie);
+    assert.equal(bath.status,200,JSON.stringify(bath.result));
+    const bathing=saved();assert.equal((await post()).status,409);assert.deepEqual(saved(),bathing);
+    assert.equal((await api(srv.url,"onsen/leave",{visitId:bath.result.onsen.active.id},a.cookie)).status,200);
+    const before=saved();
+    withDb(db=>db.exec("CREATE TRIGGER reject_http_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'http sale receipt fault'); END"));
+    const fault=await post();assert.equal(fault.status,400);assert.match(fault.result.error,/http sale receipt fault/);
+    assert.deepEqual(saved(),before);
+    withDb(db=>db.exec("DROP TRIGGER reject_http_sale"));
+    const sold=await post();assert.equal(sold.status,200,JSON.stringify(sold.result.error));
+    assert.deepEqual(sold.result.inventoryDirectSaleResult,{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,amount,replayed:false});
+    assert.equal(sold.result.character.money,before.money.find(x=>x.user_id===held.user_id).money+amount);
+    assert.equal(sold.result.legacyInventory.some(x=>x.sourceLine===held.source_line),false);
+    const after=saved();
+    assert.deepEqual(after.retail_purchases,before.retail_purchases);
+    assert.equal(after.inventory_direct_sales.length,1);
+    assert.equal(after.inventory_direct_sale_forms.length,0);
+    assert.equal(after.legacy_inventory_items.some(x=>x.id===held.id),false);
+    assert.deepEqual(after.money.filter(x=>x.user_id!==held.user_id),before.money.filter(x=>x.user_id!==held.user_id));
+    assert.equal((await post({...body,sourceLine:held.source_line+1})).status,400);
+    assert.equal((await post()).result.inventoryDirectSaleResult.replayed,true);
+    await srv.stop({preserveData:true});srv=undefined;srv=await start("multi",null,directory);
+    const login=await api(srv.url,"login",credentials[0]);assert.equal(login.status,200);
+    const replay=await api(srv.url,route,body,login.cookie);assert.equal(replay.status,200);
+    assert.deepEqual(replay.result.inventoryDirectSaleResult,{...sold.result.inventoryDirectSaleResult,replayed:true});
+    assert.equal(replay.result.character.money,sold.result.character.money);
+    assert.deepEqual(withDb(db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
+    assert.equal(saved().inventory_direct_sales.length,1);
+  }finally{if(srv)await srv.stop({preserveData:true});rmSync(directory,{recursive:true,force:true});}
+});
