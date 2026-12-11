@@ -1,0 +1,3 @@
+# M84 靜態資源 HTTP 共用介面
+固定正式 3792ef05aa9d43b4844d933cb5c387ceb8c78616 server.mjs fb6418404e4f0edb3650348f100b999aa077f90b L407–428、439–441，safeFile 原函式逐字搬移至 http-static.mjs，由 createStaticFileSender(STATIC_ROOT) 保持同根目錄身分；移出 extname/sep，原三 GET 分派與共用 HttpError、sendJson、catch 次序不改。原路徑解碼、字串前綴 containment、八種 MIME、存在檢查、寫頭後 readFileSync、CSP/nosniff、static HTML/JS/CSS no-store、舊圖像政策保留。此為 Web 既有 HTTP 契約，非原 CGI 規則或新安全硬化；不聲稱解決符號連結或既有檔案系統競態。原 AP-05 Chrome cache assertions 及全部測試保留，不修歷史重載紅。
+三新增受控測試：真暫存檔八種 MIME/bytes/cache、安全標頭及 400/404/相鄰路徑/共用錯誤；真正式 HTTP 首頁/JS/CSS/原圖、GET 分派/JSON 錯誤/無角色。原圖來源 img/button/item.png 6dd790e5f2633d743ebfb15074efb41fe885f78e、img/house/kamakura.gif c15bace85070311352d3f9f188fc5fe0df87aaec，原封不改。A165/279/347 server patch 不重疊此函式/分派，保留 A 契約。必要雙 CI 尚待核證，非真人；回滾僅本四檔。
