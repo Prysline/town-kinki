@@ -663,8 +663,37 @@ test("Chrome：原版優惠券獎車實際兌換→手機背包可辨識→公�
     assert.equal(before.vehicle.seconds,3);
     assert.ok(before.other);
     const line=before.vehicle.sourceLine;
+    // Actual redemption above left the original zero coupon ledger row.
+    // Reads and rendering may not remove it; an explicit inventory gesture does.
+    const couponRow=()=>{const db=new DatabaseSync(join(dataDir,"solo.sqlite"),{readOnly:true});try{
+      return db.prepare("SELECT q.quantity FROM character_coupons q JOIN characters c ON c.user_id=q.user_id WHERE c.name=?").get("Chrome券獎交通居民")?.quantity;
+    }finally{db.close();}};
+    const seedZero=()=>{const db=new DatabaseSync(join(dataDir,"solo.sqlite"));try{
+      db.exec("PRAGMA busy_timeout=5000");
+      db.prepare("INSERT INTO character_coupons(user_id,quantity) SELECT user_id,0 FROM characters WHERE name=? ON CONFLICT(user_id) DO UPDATE SET quantity=excluded.quantity").run("Chrome券獎交通居民");
+    }finally{db.close();}};
+    const waitRemoved=async label=>{for(let i=0;i<80;i++){if(couponRow()===undefined)return;await pause(150);}assert.fail(label);};
+    assert.equal(couponRow(),0,"redemption and state reads preserve zero ledger");
     await viewport(chrome,375,812);
     await click(chrome,"#profile-tab-inventory");
+    await waitRemoved("explicit inventory tab did not remove zero coupon row");
+    // Controlled zero-row fixtures only for the other two explicit entry paths.
+    seedZero();
+    await click(chrome,"#refresh");
+    await until(chrome,"!document.querySelector('#inventory-panel').hidden","passive inventory render");
+    assert.equal(couponRow(),0,"refresh/render while inventory is selected must remain passive");
+    await viewport(chrome,1440,900);
+    await click(chrome,"#profile-tab-status");
+    await click(chrome,'#facility-shortcuts [data-facility="inventory-panel"]');
+    await waitRemoved("map shortcut did not remove zero coupon row");
+    seedZero();
+    await click(chrome,"#profile-tab-status");
+    await chrome.send("Input.dispatchKeyEvent",{type:"keyDown",key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39});
+    await chrome.send("Input.dispatchKeyEvent",{type:"keyUp",key:"ArrowRight",code:"ArrowRight",windowsVirtualKeyCode:39});
+    await until(chrome,"document.querySelector('#profile-tab-inventory').getAttribute('aria-selected')==='true'","keyboard inventory tab");
+    await waitRemoved("keyboard inventory selection did not remove zero coupon row");
+    console.log("A1396_COUPON_LEDGER_CHROME "+JSON.stringify({redeemedZero:true,passivePreserved:true,click:true,shortcut:true,keyboard:true,controlled:true,human:false}));
+    await viewport(chrome,375,812);
     const vehicleSelector='#legacy-inventory-list .inventory-item[data-source-line="'+line+'"]';
     await until(chrome,"document.querySelector("+JSON.stringify(vehicleSelector)+")!==null",
       "375px 真實背包顯示本人的券獎保時捷");

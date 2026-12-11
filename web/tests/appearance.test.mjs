@@ -72,7 +72,10 @@ test("Web 不在載入狀態時外連原版圖示，必須提供本人可點選�
   assert.match(html, /id="legacy-icon-toggle"[^>]*type="button"/);
   assert.doesNotMatch(html, /id="legacy-icon-image"[^>]*src=/);
   assert.match(server, /legacyPlayerIcon: updated \? legacyPlayerIcon\(db,user\.id\)/);
-  assert.match(server, /img-src 'self' data: https:/);
+  const staticHttp = readFileSync(new URL("../src/http-static.mjs", import.meta.url),"utf8");
+  assert.match(server, /import \{createStaticFileSender\} from "\.\/http-static\.mjs";/);
+  assert.match(server, /const safeFile=createStaticFileSender\(STATIC_ROOT\);/);
+  assert.match(staticHttp, /img-src 'self' data: https:/);
   assert.match(js, /el\("legacy-icon-toggle"\)\.addEventListener\("click"/);
   assert.match(js, /image\.src = icon\.url/);
   assert.match(js, /image\.removeAttribute\("src"\)/);
