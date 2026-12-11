@@ -229,3 +229,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 ### A13.91 V113 原版表單與實際首列唯讀雙身份補件
 - V113 正常表單實選隱藏零耐久首列（run47407992894/job145303579840；basic.cgi L2586–2608）：新增獨立內部 inspection，分列可見表單 itemId/sourceLine 與原版實際目標 itemId/sourceLine。僅已核來源、回制、明確數字 f31、剩餘0、原版精確秒邊界且 Web 毫秒冷卻已完、正常可見表單本身可售，回傳 requires-explicit-target 與零收入估價。未核來源、空價、冷卻、非本人、非零同名另一列仍拒絕。+1至999ms 原秒仍有效，+1000ms 原掃描跳過耗盡列。
 - 原 normal quote 與 form-gated transaction 不改任何允許範圍，仍拒絕 mismatch；不刪任何持有列、不增加公開 API/UI，不假裝已解正式選擇語義。新受控回歸保留原斷言，待 exact CI；下一步評估完整雙身份回執與明確玩家操作契約。
+
+### A13.92 V113 雙身份內部交易（待 exact CI）
+- 原版合法表單與實際隱藏零耐久首列分列。新增明確雙身份內部入口，與原交易共用 BEGIN IMMEDIATE、actor舊稅基、完整本人原序及原版秒／Web毫秒gate；在交易內重新核對表單和目標兩pin、零剩餘及零收入，時間或身份變動拒絕，不替換成其他列。原普通表單仍拒絕 mismatch，未加入任何公開 route 或客端 bypass。
+- 主回執仍記實際刪除列，新增 FK cascade companion 僅記雙身份表單pin；舊回執與DTO不變、重送核對雙身份及入口類型，歷史身份保留追加明確form sourceLine引用。受控真百貨購入後建立V113重複列及usage邊界、錯pin/跨帳/過期/原普通入口拒絕、companion故障全表回滾、僅實際目標移除、原可見列/購入歷史/現金保持、真舊候選schema、SQLite重開重送及本人刪除cascade；非真人或公開HTTP/UI，最終玩家操作契約未定。

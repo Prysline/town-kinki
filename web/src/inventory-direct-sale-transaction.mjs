@@ -2,7 +2,7 @@
 // Internal service only. HTTP actor, original form reachability, and remaining
 // lifecycle/origin contracts must be established before any public action.
 import {readLegacyMonoOrder,planLegacyMonoItemWriteback} from "./legacy-mono-order.mjs";
-import {resolvePurchasedDirectSaleCandidate,resolvePurchasedDirectSaleFormCandidate} from "./inventory-direct-sale-retail.mjs";
+import {resolvePurchasedDirectSaleCandidate,resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate} from "./inventory-direct-sale-retail.mjs";
 import {MEAL_COOLDOWN_MS} from "./dining.mjs";
 import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
 
@@ -29,12 +29,22 @@ const saleSchema=`
     );
   `;
 
+// Only dual-identity receipts have a companion row. The existing receipt's
+// item_id/source_line still identify the actual removed row, never the form.
+const dualSaleSchema=`
+    CREATE TABLE IF NOT EXISTS inventory_direct_sale_forms(
+      sale_id INTEGER PRIMARY KEY REFERENCES inventory_direct_sales(id) ON DELETE CASCADE,
+      form_item_id INTEGER NOT NULL CHECK(form_item_id>0),
+      form_source_line INTEGER NOT NULL CHECK(form_source_line>0)
+    );
+  `;
+
 export function initInventoryDirectSaleTables(db){
   const previous=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='inventory_direct_sales'").get();
   // A13.74's unmerged candidate may already have been opened. Rebuild only
   // that known positive-only schema, preserving receipts and the ID sequence.
   if(!previous?.sql?.includes("CHECK(amount>0)")){
-    db.exec(saleSchema);
+    db.exec(saleSchema+dualSaleSchema);
     return;
   }
   db.exec("SAVEPOINT inventory_direct_sales_zero_upgrade");
@@ -51,6 +61,7 @@ export function initInventoryDirectSaleTables(db){
       if(current)db.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='inventory_direct_sales'").run(seq);
       else db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES('inventory_direct_sales',?)").run(seq);
     }
+    db.exec(dualSaleSchema);
     db.exec("RELEASE inventory_direct_sales_zero_upgrade");
   }catch(error){
     db.exec("ROLLBACK TO inventory_direct_sales_zero_upgrade; RELEASE inventory_direct_sales_zero_upgrade");
@@ -87,19 +98,35 @@ export function sellOrdinaryInventoryCandidate(db,userId,args){
 export function sellOrdinaryInventoryFormCandidate(db,userId,args){
   return sellOrdinaryInventoryInternal(db,userId,args,true);
 }
-function sellOrdinaryInventoryInternal(db,userId,{itemId,sourceLine,name,category,requestId,day,now}={},requireForm){
+// Separate internal entry: both identities must be explicitly supplied.
+// Never call this from the ordinary form route or infer the target from a
+// client-selected name. The exact source choice is rechecked after actor
+// settlement in the write transaction. No public authorization is added.
+export function sellOrdinaryInventoryConfirmedTargetCandidate(db,userId,args){
+  return sellOrdinaryInventoryInternal(db,userId,args,true,true);
+}
+function sellOrdinaryInventoryInternal(db,userId,{itemId,sourceLine,name,category,requestId,day,now,targetItemId,targetSourceLine}={},requireForm,confirmedTarget=false){
   if(!positive(userId)||!positive(itemId)||!positive(sourceLine)||!positive(now)||
      typeof requestId!=="string"||!REQUEST.test(requestId)||
      typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(day)||
      typeof name!=="string"||!name||typeof category!=="string"||!category||
      db.prepare("PRAGMA foreign_keys").get().foreign_keys!==1)
     throw Error("無效普通持有物出售請求");
+  if(confirmedTarget&&(!positive(targetItemId)||!positive(targetSourceLine)||
+     targetItemId===itemId||targetSourceLine===sourceLine))
+    throw Error("須提供不同的表單與原版實際目標身份");
+  const soldItemId=confirmedTarget?targetItemId:itemId;
+  const soldSourceLine=confirmedTarget?targetSourceLine:sourceLine;
   db.exec("BEGIN IMMEDIATE");
   try{
     const past=db.prepare("SELECT * FROM inventory_direct_sales WHERE user_id=? AND request_id=?").get(userId,requestId);
-    const result=(amount,replayed)=>({itemId,sourceLine,name,category,amount,replayed});
+    const result=(amount,replayed)=>({itemId:soldItemId,sourceLine:soldSourceLine,name,category,amount,replayed,
+      ...(confirmedTarget?{form:{itemId,sourceLine}}:{})});
     if(past){
-      if(past.item_id!==itemId||past.source_line!==sourceLine||past.name!==name||past.category!==category)
+      const form=db.prepare("SELECT form_item_id,form_source_line FROM inventory_direct_sale_forms WHERE sale_id=?").get(past.id);
+      if(Boolean(form)!==confirmedTarget||
+         (form&&(form.form_item_id!==itemId||form.form_source_line!==sourceLine))||
+         past.item_id!==soldItemId||past.source_line!==soldSourceLine||past.name!==name||past.category!==category)
         throw Error("出售請求編號已用於其他物品");
       db.exec("COMMIT");
       return result(past.amount,true);
@@ -118,23 +145,32 @@ function sellOrdinaryInventoryInternal(db,userId,{itemId,sourceLine,name,categor
       const deadline=lastMeal===0?0:lastMeal+MEAL_COOLDOWN_MS;
       if(!Number.isSafeInteger(lastMeal)||lastMeal<0||lastMeal>now||
          !Number.isSafeInteger(deadline))throw Error("本人食事時間尚未核證");
-      selection=resolvePurchasedDirectSaleFormCandidate({...selectedArgs,mealCooldownUntilMs:deadline});
+      selection=(confirmedTarget?inspectPurchasedDirectSaleFormTargetCandidate:resolvePurchasedDirectSaleFormCandidate)({...selectedArgs,mealCooldownUntilMs:deadline});
     }else selection=resolvePurchasedDirectSaleCandidate(selectedArgs);
-    if(selection.status!=="sold")throw Error("普通出售拒絕："+selection.status);
+    if(confirmedTarget){
+      if(selection.status!=="requires-explicit-target"||
+         selection.form.itemId!==itemId||selection.form.sourceLine!==sourceLine||
+         selection.selected.itemId!==soldItemId||selection.selected.sourceLine!==soldSourceLine||
+         selection.quote.remaining!==0||selection.quote.price!==0)
+        throw Error("原版實際目標已變更或尚未核證");
+    }else if(selection.status!=="sold")throw Error("普通出售拒絕："+selection.status);
     const amount=selection.quote.price;
     if(!Number.isSafeInteger(amount)||amount<0)throw Error("出售金額尚未核證");
     const char=db.prepare("SELECT money FROM characters WHERE user_id=?").get(userId);
     if(!Number.isSafeInteger(char.money)||char.money<0||char.money>Number.MAX_SAFE_INTEGER-amount)
       throw Error("出售收入超出安全範圍");
     if(db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND id=? AND source_line=?")
-        .run(userId,itemId,sourceLine).changes!==1)
+        .run(userId,soldItemId,soldSourceLine).changes!==1)
       throw Error("本人持有物已不存在");
     if(db.prepare("UPDATE characters SET money=money+? WHERE user_id=? AND money=?")
         .run(amount,userId,char.money).changes!==1)
       throw Error("出售現金寫回失敗");
     refreshBankTaxSnapshot(db,userId,day);
-    db.prepare(`INSERT INTO inventory_direct_sales(user_id,request_id,item_id,source_line,name,category,amount,created_at)
-      VALUES(?,?,?,?,?,?,?,?)`).run(userId,requestId,itemId,sourceLine,name,category,amount,now);
+    const receipt=db.prepare(`INSERT INTO inventory_direct_sales(user_id,request_id,item_id,source_line,name,category,amount,created_at)
+      VALUES(?,?,?,?,?,?,?,?)`).run(userId,requestId,soldItemId,soldSourceLine,name,category,amount,now);
+    if(confirmedTarget)
+      db.prepare("INSERT INTO inventory_direct_sale_forms(sale_id,form_item_id,form_source_line) VALUES(?,?,?)")
+        .run(receipt.lastInsertRowid,itemId,sourceLine);
     db.exec("COMMIT");
     return result(amount,false);
   }catch(error){db.exec("ROLLBACK");throw error;}

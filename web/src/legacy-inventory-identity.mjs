@@ -102,6 +102,8 @@ export function reserveLegacyInventoryReceiptHistory(db){
     const references=[...receiptReferences];
     if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inventory_direct_sales'").get())
       references.push("SELECT user_id,source_line FROM inventory_direct_sales");
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inventory_direct_sale_forms'").get())
+      references.push("SELECT s.user_id,f.form_source_line FROM inventory_direct_sales s JOIN inventory_direct_sale_forms f ON f.sale_id=s.id");
     db.exec(`
       INSERT INTO legacy_inventory_identity(user_id,max_seen_line)
       SELECT u.id,MAX(r.line) FROM (

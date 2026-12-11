@@ -9,7 +9,7 @@ import {initBankTables} from "../src/banking.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 import {resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
-import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate} from "../src/inventory-direct-sale-transaction.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate,sellOrdinaryInventoryConfirmedTargetCandidate} from "../src/inventory-direct-sale-transaction.mjs";
 
 const now=Date.parse("2026-12-10T02:00:00Z"), day="2026-12-10";
 function row(id,{name="same",category="A",remaining=3,last=0,price="12"}={}){
@@ -108,4 +108,73 @@ test("V113 ordinary sale form witness distinguishes the hidden exhausted source 
   assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([{...hidden,original_id:"__unknown__"},visible],visible)).status,"selection-mismatch");
   assert.equal(inspectPurchasedDirectSaleFormTargetCandidate(args([row(7),visible],visible)).status,"selection-mismatch");
   assert.throws(()=>inspectPurchasedDirectSaleFormTargetCandidate(args([{...hidden,user_id:2},visible],visible)),/無效本人持有物/);
+});
+
+test("V113 explicitly confirmed source target sale: two identities, exact boundary, atomic receipt and restart replay",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-sale-target-")),file=join(dir,"target.sqlite");
+  let db;
+  try{
+    db=new DatabaseSync(file);
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,money INTEGER NOT NULL,bank INTEGER NOT NULL,town_id INTEGER NOT NULL,last_meal_at INTEGER NOT NULL DEFAULT 0); INSERT INTO users VALUES(1),(2); INSERT INTO characters(user_id,money,bank,town_id) VALUES(1,9999999,9999999,0),(2,9999999,9999999,0);");
+    initBankTables(db);initLegacyItemUseTables(db);initRetailTables(db);
+    // Existing candidate database: receipt table without the new companion.
+    db.exec("CREATE TABLE inventory_direct_sales(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,request_id TEXT NOT NULL,item_id INTEGER NOT NULL,source_line INTEGER NOT NULL,name TEXT NOT NULL,category TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>=0),created_at INTEGER NOT NULL,UNIQUE(user_id,request_id));");
+    db.prepare("INSERT INTO inventory_direct_sales(user_id,request_id,item_id,source_line,name,category,amount,created_at) VALUES(2,'old_sale_123',9,99,'old','A',12,?)").run(now);
+    const oldReceipt=db.prepare("SELECT * FROM inventory_direct_sales").get();
+    initInventoryDirectSaleTables(db);
+    assert.deepEqual(db.prepare("SELECT * FROM inventory_direct_sales").get(),oldReceipt);
+    assert.equal(db.prepare("SELECT count(*) n FROM inventory_direct_sale_forms").get().n,0);
+    assert.deepEqual(sellOrdinaryInventoryFormCandidate(db,2,{itemId:9,sourceLine:99,name:"old",category:"A",requestId:"old_sale_123",day,now}),{itemId:9,sourceLine:99,name:"old",category:"A",amount:12,replayed:true});
+    const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+    const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+    ensureRetailDay(db,[paper],day,()=>0);
+    const bought=buyRetailItem(db,1,[paper],{shop:"depart1",sku:paper.sku,requestId:"target_buy_001",now,day,hasBuilding:()=>true});
+    const hidden=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(bought.sourceLine);
+    const raw=JSON.parse(hidden.raw_fields_json);
+    // V113's duplicate original rows are a controlled fixture, not a claim
+    // that an ordinary repeat purchase appends a duplicate.
+    const line=hidden.source_line+100;
+    db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(1,hidden.original_id,line,hidden.category,hidden.original_name,hidden.effect,hidden.durability,hidden.durability_unit,hidden.purchased_at,hidden.last_used_at,hidden.raw_fields_json);
+    const visible=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(line);
+    assert.equal(hidden.durability_unit,"回");
+    const interval=Number(raw[23])*60000;
+    const used=now+120000,at=used+interval;
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,?)").run(1,hidden.source_line,used);
+    const args={itemId:visible.id,sourceLine:visible.source_line,targetItemId:hidden.id,targetSourceLine:hidden.source_line,name:visible.original_name,category:visible.category,requestId:"target_sale_001",day,now:at};
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","inventory_direct_sale_forms","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    const sell=(p=args,user=1)=>sellOrdinaryInventoryConfirmedTargetCandidate(db,user,p);
+    assert.throws(()=>sell({...args,targetItemId:visible.id}),/不同/);
+    assert.throws(()=>sell({...args,targetSourceLine:hidden.source_line+1}),/目標/);
+    assert.throws(()=>sell({...args,now:at-1}),/目標/);
+    assert.throws(()=>sell({...args,now:at+1000}),/寫回|目標/);
+    assert.throws(()=>sell(args,2),/目標/);
+    assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,args),/selection-mismatch/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("CREATE TRIGGER reject_dual_sale BEFORE INSERT ON inventory_direct_sale_forms BEGIN SELECT RAISE(ABORT,'dual receipt fault'); END");
+    assert.throws(()=>sell(),/dual receipt fault/);
+    assert.deepEqual(snapshot(),before);
+    db.exec("DROP TRIGGER reject_dual_sale");
+    const out=sell();
+    assert.deepEqual(out,{itemId:hidden.id,sourceLine:hidden.source_line,name:visible.original_name,category:visible.category,amount:0,replayed:false,form:{itemId:visible.id,sourceLine:visible.source_line}});
+    assert.equal(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(hidden.id),undefined);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(visible.id),visible);
+    assert.equal(db.prepare("SELECT * FROM legacy_item_usage WHERE user_id=1 AND source_line=?").get(hidden.source_line),undefined);
+    assert.equal(db.prepare("SELECT * FROM legacy_mono_order WHERE item_id=?").get(hidden.id),undefined);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,before.characters[0].money);
+    assert.deepEqual(db.prepare("SELECT * FROM retail_purchases ORDER BY rowid").all(),before.retail_purchases);
+    const committed=snapshot();
+    db.close();db=new DatabaseSync(file);db.exec("PRAGMA foreign_keys=ON");initInventoryDirectSaleTables(db);
+    assert.deepEqual(sell({...args,now:at+10000}),{...out,replayed:true});
+    assert.throws(()=>sell({...args,targetSourceLine:hidden.source_line+1}),/請求編號/);
+    assert.throws(()=>sell({...args,itemId:visible.id+100}),/請求編號/);
+    assert.throws(()=>sellOrdinaryInventoryFormCandidate(db,1,{...args,itemId:hidden.id,sourceLine:hidden.source_line}),/請求編號/);
+    assert.deepEqual(snapshot(),committed);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    db.exec("DELETE FROM users WHERE id=1");
+    assert.equal(db.prepare("SELECT count(*) n FROM inventory_direct_sale_forms").get().n,0);
+    assert.deepEqual(db.prepare("SELECT * FROM inventory_direct_sales").get(),oldReceipt);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
