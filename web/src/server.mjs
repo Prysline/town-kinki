@@ -90,7 +90,7 @@ import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import {reserveLegacyInventoryReceiptHistory} from "./legacy-inventory-identity.mjs";
 import {initInventoryDirectSaleTables} from "./inventory-direct-sale-transaction.mjs";
-import {handleInventoryDirectSalePost} from "./routes/inventory-direct-sale.mjs";
+import {handleInventoryDirectSalePost,handleInventoryDirectSaleGet} from "./routes/inventory-direct-sale.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
 import { createGameClock, advanceSoloClock } from "./solo-clock.mjs";
@@ -462,6 +462,18 @@ async function handle(req, res) {
           }))
         }
       });
+    }
+    if(req.method==="GET"&&path==="/api/inventory/direct-sale"){
+      const owner=getUser(req);
+      if(!owner)throw new HttpError(401,"請先登入");
+      if(activeOnsenVisit(db,owner.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      const origin=req.headers.origin;
+      if(origin){
+        let sameHost=false;
+        try{sameHost=new URL(origin).host===req.headers.host;}catch{}
+        if(!sameHost)throw new HttpError(403,"不允許跨來源操作");
+      }
+      return sendJson(res,200,handleInventoryDirectSaleGet({db,user:owner,gameNow,HttpError,searchParams:url.searchParams}));
     }
     if (req.method === "GET" && path === "/api/house/visit") {
       const visitor = getUser(req);

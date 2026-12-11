@@ -8309,6 +8309,19 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     const tables=["legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","inventory_direct_sales","inventory_direct_sale_forms","bank_tax_state","bank_ledger","bank_tax_assessments"];
     const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),...Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]))}));
     const initial=saved();
+    const getOffers=async(cookie,query="",extra={})=>{
+      const response=await fetch(srv.url+"/api/"+route+query,{headers:{...(cookie?{Cookie:cookie}:{}),...extra}});
+      return {status:response.status,result:await response.json(),cache:response.headers.get("cache-control")};
+    };
+    assert.equal((await getOffers()).status,401);
+    assert.equal((await getOffers(a.cookie,"?userId="+held.user_id)).status,400);
+    assert.equal((await getOffers(a.cookie,"",{Origin:"https://example.invalid"})).status,403);
+    const otherOffers=await getOffers(b.cookie);
+    assert.equal(otherOffers.status,200);assert.deepEqual(otherOffers.result,{items:[]});
+    const offers=await getOffers(a.cookie);
+    assert.equal(offers.status,200);assert.equal(offers.cache,"no-store");
+    assert.deepEqual(offers.result,{items:[{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,amount}]});
+    assert.deepEqual(saved(),initial);
     assert.equal((await api(srv.url,route,body)).status,401);
     assert.equal((await post(body,b.cookie)).status,400);
     for(const extra of [{userId:held.user_id},{now:1},{day:"2000-01-01"},{amount:999999},{targetItemId:held.id},{requireForm:false}])
@@ -8318,7 +8331,8 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     assert.deepEqual(saved(),initial);
     const bath=await api(srv.url,"onsen/enter",{bathKey:"futuu",requestId:"sale_http_bath_01"},a.cookie);
     assert.equal(bath.status,200,JSON.stringify(bath.result));
-    const bathing=saved();assert.equal((await post()).status,409);assert.deepEqual(saved(),bathing);
+    const bathing=saved();assert.equal((await post()).status,409);
+    assert.equal((await getOffers(a.cookie)).status,409);assert.deepEqual(saved(),bathing);
     assert.equal((await api(srv.url,"onsen/leave",{visitId:bath.result.onsen.active.id},a.cookie)).status,200);
     const before=saved();
     withDb(db=>db.exec("CREATE TRIGGER reject_http_sale BEFORE INSERT ON inventory_direct_sales BEGIN SELECT RAISE(ABORT,'http sale receipt fault'); END"));
@@ -8330,6 +8344,8 @@ test("A13.93 ordinary direct sale actual HTTP: owner, origin, bath guard, rollba
     assert.equal(sold.result.character.money,before.money.find(x=>x.user_id===held.user_id).money+amount);
     assert.equal(sold.result.legacyInventory.some(x=>x.sourceLine===held.source_line),false);
     const after=saved();
+    assert.deepEqual((await getOffers(a.cookie)).result,{items:[]});
+    assert.deepEqual(saved(),after);
     assert.deepEqual(after.retail_purchases,before.retail_purchases);
     assert.equal(after.inventory_direct_sales.length,1);
     assert.equal(after.inventory_direct_sale_forms.length,0);

@@ -1,7 +1,13 @@
 // Ordinary source-aligned sale only. This route runs after server authentication,
 // Origin and active-bath checks. No actor, clock, price, row order or bypass
 // may come from the request; dual-identity confirmation is not public yet.
-import {sellOrdinaryInventoryFormCandidate} from "../inventory-direct-sale-transaction.mjs";
+import {sellOrdinaryInventoryFormCandidate,listOrdinaryInventorySaleForms} from "../inventory-direct-sale-transaction.mjs";
+
+export function handleInventoryDirectSaleGet({db,user,gameNow,HttpError,searchParams}){
+  if([...searchParams.keys()].length)throw new HttpError(400,"普通出售查詢不接受外部條件");
+  try{return {items:listOrdinaryInventorySaleForms(db,user.id,gameNow())};}
+  catch(error){throw new HttpError(400,error.message);}
+}
 const fields=new Set(["itemId","sourceLine","name","category","requestId"]);
 export function handleInventoryDirectSalePost(path,data,{db,user,gameNow,todayFor,snapshot,HttpError}){
   if(path!=="/api/inventory/direct-sale")return null;

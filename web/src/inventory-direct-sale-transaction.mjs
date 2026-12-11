@@ -86,6 +86,30 @@ function completeOrdinaryRows(db,userId,now){
   return ordered;
 }
 
+function ordinaryMealDeadline(db,userId,now){
+  const lastMeal=db.prepare("SELECT last_meal_at FROM characters WHERE user_id=?").get(userId)?.last_meal_at;
+  const deadline=lastMeal===0?0:lastMeal+MEAL_COOLDOWN_MS;
+  if(!Number.isSafeInteger(lastMeal)||lastMeal<0||lastMeal>now||
+     !Number.isSafeInteger(deadline))throw Error("本人食事時間尚未核證");
+  return deadline;
+}
+
+// Read-only owner projection: exactly the same complete stored order and
+// ordinary form gate as the POST. Never settle, sort, clean or grant a sale.
+// The transaction repeats all checks after its actor hook.
+export function listOrdinaryInventorySaleForms(db,userId,now){
+  if(!positive(userId)||!positive(now))throw Error("無效本人持有物查詢");
+  const mealCooldownUntilMs=ordinaryMealDeadline(db,userId,now);
+  const rows=completeOrdinaryRows(db,userId,now);
+  return rows.flatMap(row=>{
+    const {id:itemId,source_line:sourceLine,original_name:name,category}=row;
+    const selection=resolvePurchasedDirectSaleFormCandidate({rows,userId,now,itemId,sourceLine,name,category,mealCooldownUntilMs});
+    if(selection.status!=="sold"||selection.selected?.itemId!==itemId||
+       selection.selected?.sourceLine!==sourceLine||!Number.isSafeInteger(selection.quote?.price)||selection.quote.price<0)return [];
+    return [{itemId,sourceLine,name,category,amount:selection.quote.price}];
+  });
+}
+
 // userId/day/now must come from the trusted actor and game clock, never an
 // HTTP body. Selection checks are repeated inside the same write transaction.
 export function sellOrdinaryInventoryCandidate(db,userId,args){
@@ -141,10 +165,7 @@ function sellOrdinaryInventoryInternal(db,userId,{itemId,sourceLine,name,categor
     const selectedArgs={rows,userId,name,category,now,itemId,sourceLine};
     let selection;
     if(requireForm){
-      const lastMeal=db.prepare("SELECT last_meal_at FROM characters WHERE user_id=?").get(userId)?.last_meal_at;
-      const deadline=lastMeal===0?0:lastMeal+MEAL_COOLDOWN_MS;
-      if(!Number.isSafeInteger(lastMeal)||lastMeal<0||lastMeal>now||
-         !Number.isSafeInteger(deadline))throw Error("本人食事時間尚未核證");
+      const deadline=ordinaryMealDeadline(db,userId,now);
       selection=(confirmedTarget?inspectPurchasedDirectSaleFormTargetCandidate:resolvePurchasedDirectSaleFormCandidate)({...selectedArgs,mealCooldownUntilMs:deadline});
     }else selection=resolvePurchasedDirectSaleCandidate(selectedArgs);
     if(confirmedTarget){

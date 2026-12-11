@@ -237,3 +237,7 @@ basic.cgi::item_do L2592–2607 無正價限制，既有原封Perl oracle包含f
 ### A13.93 普通原版出售候選 HTTP 接線（待 exact CI）
 - 只接正常同一身份 form-gated 入口 POST /api/inventory/direct-sale，沿現有 authenticated actor/Origin/activeOnsenVisit、server gameNow/day、交易內完整原序及銀行actor hook、提交後既有snapshot/稅基。嚴格欄位白名單，禁止客端 actor/time/day/price/requireForm/target pin，未知身份或原版 mismatch仍拒絕；雙身份特殊路徑尚未公開，無新UI或清掃擴權。
 - 新真多人HTTP回歸：合法兩帳建角，受控停機後真百貨service購入及歷史時間，未登入/他人/跨Origin/多餘欄位拒絕、真入浴阻擋/出浴、回執故障全表回滾、出售現金與本人持有列、原購入歷史及他人不變、程序重啟及原請求重送。新CI待核，非自然購後等待或真人，正式可玩UI及完整來源仍未完成。
+
+### A13.94 本人普通出售可售投影（候選，待 exact CI）
+- GET /api/inventory/direct-sale 不接受 query、actor、價格或時鐘，沿真 session/Origin/浴池 guard、no-store JSON；僅本人完整原序與既有同身份 form gate 的可售五欄，明確零額保留，其他列不當可售。讀取不執行 snapshot、銀行結算、排序、清掃或出售；交易仍在 actor hook 後重核，不保證過時估價。
+- 凍結 basic.cgi item/item_do（blob 557446ddf45cbd903811ac2211961e27ee1a47b8，L2195–2342、2395–2415、2586–2608），保留既有完整原序/前置寫回拒絕及食事原門檻。雙身份原版目標仍僅內部，沒有公開授權或 UI。擴原 A13.93 真 HTTP 整合斷言（不移除舊斷言）：未登入、跨來源、外部 actor、本人/他人、no-store、浴池、出售前後真 DB 無副作用。受控測試，非真人或自然取得，待 Actions。
