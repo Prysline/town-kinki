@@ -1,0 +1,46 @@
+name: V157 natural horse fixed six opportunities (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v157-horse-multi-natural-series-20261212']
+permissions:
+  contents: read
+jobs:
+  natural_series:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target, one multi world, two accounts and six precommitted opportunities
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v157-horse-multi-series"
+          git worktree add --detach "$D" 2f6f9ba4c43a3d506e9c99a1a421b690b1bf1d80
+          test "$(git -C "$D" rev-parse HEAD)" = 2f6f9ba4c43a3d506e9c99a1a421b690b1bf1d80
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = d8e311d11eae46820a5f926c706737fa129cc868
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V157_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin basic.cgi 557446ddf45cbd903811ac2211961e27ee1a47b8
+          pin town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd
+          pin web/public/modules/horse-race.js 50ebad3e52be812814b7c7635c9bba927a7e81b2
+          pin web/src/horse-race-source.mjs 224c85aafb7d5a4ca7b0b5cf160c007e095c5055
+          pin web/src/horse-race.mjs 1a4b458483c87413a2916d7eadefc0788f7bd114
+          pin web/src/routes/horse-race.mjs 96cb2e4384454cc2155a83dc0844e0b59c7c636a
+          pin web/src/server.mjs cf9411cce7d7a4d4a8a29cdea29106d179fb5b0a
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          echo V157_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v157-horse-multi-natural-series.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v157-horse-multi-natural-series.mjs" || code=$?
+          echo V157_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
