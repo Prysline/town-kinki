@@ -1,0 +1,98 @@
+name: V156 M84 static HTTP before after (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v156-m84-static-http-20261212']
+permissions:
+  contents: read
+jobs:
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed before original contract
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v156-before"
+          git worktree add --detach "$D" 968c8f6f3cf7f5c7616913e46f5ecfd1369e0bfe
+          test "$(git -C "$D" rev-parse HEAD)" = 968c8f6f3cf7f5c7616913e46f5ecfd1369e0bfe
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = d046a5db49623a65343520a5c8e8816e4e8cafaf
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V156_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin img/button/item.png 6dd790e5f2633d743ebfb15074efb41fe885f78e
+          pin img/house/kamakura.gif c15bace85070311352d3f9f188fc5fe0df87aaec
+          pin web/public/app.js 5d66637ddad0e8bf1e865fdc7b4aab30da40131a
+          pin web/public/index.html 78a68e0dd5d8b3f45e1e8051e7a4ff2f496f117c
+          pin web/public/modules/station-view.js 95e009d153e9b43a2fefe10aee1929958c2e8b0c
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/src/http-json.mjs 9e8cff9b43d258cfc0ef7008561712cf2116b378
+          pin web/src/server.mjs 2a70393628a34854b21c6b13a43164c1c8f5ab86
+          pin web/tests/appearance.test.mjs c4b15ef1eb1e5963aa9609949849292017289535
+          echo V156_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          C="$RUNNER_TEMP/v156-after-source"
+          git worktree add --detach "$C" 1f2dd44bbf93d0692fd835cc359d6abb2d128948
+          test "$(git -C "$C" rev-parse HEAD^{tree})" = d8e311d11eae46820a5f926c706737fa129cc868
+          for spec in 'web/src/server.mjs cf9411cce7d7a4d4a8a29cdea29106d179fb5b0a' 'web/src/http-static.mjs 529ff9fe9669068941526c6debe521fad32c0a78' 'web/tests/http-static.test.mjs 1aa87204069e49d6a1c4e97739fbf1a1992549d8'; do
+            read -r p expected <<< "$spec"; actual="$(git -C "$C" rev-parse "HEAD:$p")"; echo "V156_SOURCE_PIN $p expected=$expected actual=$actual"; test "$actual" = "$expected"
+          done
+          test -z "$(git -C "$C" status --porcelain)"
+          TEMP="$D/web/tests/http-static.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v156-m84-before.mjs" "$D/web/src/server.mjs" "$C/web/src/server.mjs" "$C/web/src/http-static.mjs" "$C/web/tests/http-static.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test tests/appearance.test.mjs tests/http-static.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          test -z "$(git -C "$C" status --porcelain)"
+          echo V156_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
+  after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed after original contract
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v156-after"
+          git worktree add --detach "$D" 1f2dd44bbf93d0692fd835cc359d6abb2d128948
+          test "$(git -C "$D" rev-parse HEAD)" = 1f2dd44bbf93d0692fd835cc359d6abb2d128948
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = d8e311d11eae46820a5f926c706737fa129cc868
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V156_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin img/button/item.png 6dd790e5f2633d743ebfb15074efb41fe885f78e
+          pin img/house/kamakura.gif c15bace85070311352d3f9f188fc5fe0df87aaec
+          pin web/public/app.js 5d66637ddad0e8bf1e865fdc7b4aab30da40131a
+          pin web/public/index.html 78a68e0dd5d8b3f45e1e8051e7a4ff2f496f117c
+          pin web/public/modules/station-view.js 95e009d153e9b43a2fefe10aee1929958c2e8b0c
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/src/http-json.mjs 9e8cff9b43d258cfc0ef7008561712cf2116b378
+          pin web/src/server.mjs cf9411cce7d7a4d4a8a29cdea29106d179fb5b0a
+          pin web/tests/appearance.test.mjs 67861b44597b8f69d7b92df538c321b104e42ac7
+          pin web/src/http-static.mjs 529ff9fe9669068941526c6debe521fad32c0a78
+          pin web/tests/http-static.test.mjs 1aa87204069e49d6a1c4e97739fbf1a1992549d8
+          echo V156_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          (cd "$D/web" && node --test tests/appearance.test.mjs tests/http-static.test.mjs) || code=$?
+          echo V156_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
