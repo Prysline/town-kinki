@@ -1,0 +1,48 @@
+name: V152 controlled initial clock U1 boundary witness (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v152-u1-boundary-witness-20261212']
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact formal and unchanged original helper
+        env:
+          TZ: UTC
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v152-boundary"
+          git worktree add --detach "$D" 107770c5b2cb3e1cd7896fcac060418adffca7b3
+          test "$(git -C "$D" rev-parse HEAD)" = 107770c5b2cb3e1cd7896fcac060418adffca7b3
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 998128195892bf646b8dd698212bd6a4b23fe9ae
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; printf 'V152_PIN %s expected=%s actual=%s\n' "$1" "$2" "$actual"; test "$actual" = "$2"; }
+          pin web/tests/u1-time-theme-browser.test.mjs 28cfcb90d06a70943136c5cbab8a41eeba8700e4
+          pin web/tests/helpers/browser-readiness.mjs 6a74c5ad40b8be96f7e7287a8d22574bfd4d6617
+          pin web/public/app.js 88ed949e09fa9631cd92a6e6887a6a5e04140951
+          pin web/public/time-theme.js 102044e78cdf16ef635ab8417db66de5c9409a25
+          pin web/public/index.html 45001f2138b1086dd992b8fb3bbc767f5d1cb3ff
+          pin web/public/style.css 2228795a335f4ea591e03090c0c7c5e2837389b2
+          pin web/src/server.mjs 63e2b72c893063eda088a7563d4745f7abbe3860
+          echo V152_PRE_STATUS; test -z "$(git -C "$D" status --porcelain)"
+          TEMP="$D/web/tests/v152-boundary-derived.test.mjs"
+          test ! -e "$TEMP"
+          trap 'rm -f "$TEMP"' EXIT
+          node "$GITHUB_WORKSPACE/.github/validation/v152-u1-boundary.mjs" "$D/web/tests/u1-time-theme-browser.test.mjs" "$TEMP"
+          git hash-object "$TEMP"
+          node --check "$TEMP"
+          code=0
+          (cd "$D/web" && node --test --test-name-pattern="^V152 controlled initial solo clock" tests/v152-boundary-derived.test.mjs) || code=$?
+          rm "$TEMP"; trap - EXIT
+          echo V152_POST_STATUS; git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
