@@ -72,6 +72,7 @@ import {parseArenaCatalog} from "./b-league-core.mjs";
 import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} from "./b-league.mjs";
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,EQUIPMENT_SYMBOL} from "./equipment.mjs";
 import {createEquipmentRoutes} from "./routes/equipment.mjs";
+import {projectSnapshotEquipment} from "./snapshot-equipment-projection.mjs";
 import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
 import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
 import {createMailboxRoutes} from "./routes/mailbox.mjs";
@@ -342,9 +343,7 @@ function snapshot(user) {
     vendingAvailable,vendingGoods,
     vendingPeriod:vendingAvailable?vendingPeriodKey(now,GAME_TIMEZONE):null,
     bLeague:updated?arenaOverview(db,user.id,now,retailMap?.configured&&retailMap.cells.some(cell=>cell.key===ARENA_SYMBOL)):null,
-    equipmentAvailable,equipmentGoods:equipmentAvailable?equipmentCatalog:[],
-    equipmentItems:updated?listEquipmentItems(db,user.id):[],
-    equipmentTransactions:updated?listEquipmentTransactions(db,user.id):[],
+    ...projectSnapshotEquipment({db,listEquipmentItems,listEquipmentTransactions},user,updated,equipmentAvailable,equipmentCatalog),
     giftShopAvailable,
     giftSources:updated?listGiftSources(db,user.id,now):[],
     giftEvents:updated?listGiftEvents(db,user.id):[],
