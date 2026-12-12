@@ -1,5 +1,7 @@
 import {createStaticFileSender} from "./http-static.mjs";
 import {HttpError,sendJson,readBody} from "./http-json.mjs";
+import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
+import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -439,13 +441,7 @@ async function handle(req, res) {
       try{return sendJson(res,200,viewPlayerStore(db,visitor.id,houseId));}
       catch(error){throw new HttpError(400,error.message);}
     }
-    if (req.method !== "POST") throw new HttpError(404, "找不到指定的功能");
-    const origin = req.headers.origin;
-    if (origin) {
-      let sameHost = false;
-      try { sameHost = new URL(origin).host === req.headers.host; } catch {}
-      if (!sameHost) throw new HttpError(403, "不允許跨來源操作");
-    }
+    assertPostRequest(req);
     const data = await readBody(req);
 
     if (path === "/api/register") return handleRegister(res,data);
@@ -669,48 +665,9 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),giftResult:result});
     }
     if(path==="/api/recycle/sell"||path==="/api/recycle/buy") return handleRecycle(res,user,data,path);
-    if(path==="/api/shop/price"||path==="/api/shop/buy"){
-      let result;
-      try{
-        if(path==="/api/shop/price")
-          result=setPlayerStorePrice(db,user.id,{
-            houseId:data.houseId,sku:data.sku,price:data.price
-          });
-        else result=buyPlayerStore(db,user.id,{
-          houseId:data.houseId,sku:data.sku,quantity:data.quantity,
-          payment:data.payment,cardSourceLine:data.cardSourceLine,
-          requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),playerStoreResult:result});
-    }
+    if(path==="/api/shop/price"||path==="/api/shop/buy") return handlePlayerStore(path,res,user,data);
     if(path==="/api/shop/config"||
-       path==="/api/wholesale/buy"||path==="/api/wholesale/return"){
-      const now=gameNow();
-      let result;
-      try{
-        if(path==="/api/shop/config"){
-          result=configurePlayerShop(db,user.id,data.houseId,{
-            category:data.category,title:data.title,confirmClear:data.confirmClear===true
-          },now);
-        }else{
-          const opts={
-            houseId:data.houseId,sku:data.sku,quantity:data.quantity,
-            requestId:data.requestId,now,
-            hasBuilding:(symbol,townId)=>{
-              const map=publicTownMap(db,townId,false);
-              return map.configured&&map.cells.some(cell=>cell.key===symbol);
-            }
-          };
-          result=path==="/api/wholesale/buy"?
-            buyWholesale(db,user.id,wholesaleCatalog,{
-              ...opts,day:calendarDay(now,GAME_TIMEZONE)
-            }):
-            returnWholesale(db,user.id,{...opts,quantity:data.quantity??0});
-        }
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),wholesaleResult:result});
-    }
+       path==="/api/wholesale/buy"||path==="/api/wholesale/return") return handleWholesale(path,res,user,data);
     if (path === "/api/meal/eat") return handleMealEat(res,user,data);
 
     if (path === "/api/train") {
@@ -788,18 +745,7 @@ async function handle(req, res) {
     if (path === "/api/move") return handleStationMove(res,user,data);
     throw new HttpError(404, "找不到指定的功能");
   } catch (error) {
-    if (error?.code?.startsWith("ERR_SQLITE") || /UNIQUE constraint failed/.test(error?.message || "")) {
-      return sendJson(res, 409, { error: "資料已存在，請更換名稱" });
-    }
-    if (error instanceof HttpError) return sendJson(res, error.status, { error: error.message });
-    if (["請先選擇職業", "身體或頭腦能量不足"].includes(error.message) ||
-        error.message?.startsWith("還需要等待") ||
-        error.message?.includes("不足") || error.message?.includes("限制") ||
-        error.message?.includes("精通")) {
-      return sendJson(res, 400, { error: error.message });
-    }
-    console.error(error);
-    return sendJson(res, 500, { error: "伺服器發生錯誤" });
+    return sendDispatchError(res,error);
   }
 }
 
@@ -809,6 +755,7 @@ const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insura
 const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
+const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
