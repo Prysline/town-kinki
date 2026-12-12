@@ -1,0 +1,71 @@
+name: V47 V48 V49 three-way independent (validation only)
+on:
+  push:
+    branches: [validation/v47-v49-m-three-way-20261201]
+jobs:
+  crafting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          google-chrome --version
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/crafting-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          git -C "$RUNNER_TEMP/crafting-0" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse af215cfdf3dea743b5304483eb8a09708c570c06^{tree})" = "c5cbea83ead8ceb5ef2ce55e5b1390f2df85c97e"
+          git worktree add --detach "$RUNNER_TEMP/crafting-1" af215cfdf3dea743b5304483eb8a09708c570c06
+          git -C "$RUNNER_TEMP/crafting-1" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 24afcb81bbf1d8ce316e38c84e0bc43d39b55458^{tree})" = "ad83037bf662c5df4b0861337a0bc10b423a3bc7"
+          git worktree add --detach "$RUNNER_TEMP/crafting-2" 24afcb81bbf1d8ce316e38c84e0bc43d39b55458
+          git -C "$RUNNER_TEMP/crafting-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v47-v49-m-diff.mjs crafting "$RUNNER_TEMP/crafting-0" "$RUNNER_TEMP/crafting-1" "$RUNNER_TEMP/crafting-2"
+  road:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          google-chrome --version
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/road-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          git -C "$RUNNER_TEMP/road-0" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 17c26ba1c54436734f54e3cb3937cc3195134f6a^{tree})" = "596bd9f7ba909bee069ec5af4a985682a4aa343b"
+          git worktree add --detach "$RUNNER_TEMP/road-1" 17c26ba1c54436734f54e3cb3937cc3195134f6a
+          git -C "$RUNNER_TEMP/road-1" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 9d6910bf72cce540c5363bbc1ce55cf1c0f157da^{tree})" = "afaf56d1e948aaf5f6856dc3ad965b98dc782437"
+          git worktree add --detach "$RUNNER_TEMP/road-2" 9d6910bf72cce540c5363bbc1ce55cf1c0f157da
+          git -C "$RUNNER_TEMP/road-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v47-v49-m-diff.mjs road "$RUNNER_TEMP/road-0" "$RUNNER_TEMP/road-1" "$RUNNER_TEMP/road-2"
+  station:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          google-chrome --version
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git worktree add --detach "$RUNNER_TEMP/station-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          git -C "$RUNNER_TEMP/station-0" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse fa898b761ce7d86716eddde4ef6103d356657fcd^{tree})" = "252613139d070119bf789a0ab44d9671289a45ae"
+          git worktree add --detach "$RUNNER_TEMP/station-1" fa898b761ce7d86716eddde4ef6103d356657fcd
+          git -C "$RUNNER_TEMP/station-1" rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse d4c8f11a944b488c669431143befba035a85e273^{tree})" = "c7f68e46d55ec34a322ab3b4ad600c26e5cd941b"
+          git worktree add --detach "$RUNNER_TEMP/station-2" d4c8f11a944b488c669431143befba035a85e273
+          git -C "$RUNNER_TEMP/station-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v47-v49-m-diff.mjs station "$RUNNER_TEMP/station-0" "$RUNNER_TEMP/station-1" "$RUNNER_TEMP/station-2"

@@ -1,0 +1,8 @@
+# V51 original road branch differential
+Base c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e; original f74e077780ed96f9b271f66e5afe63037c7c7403 / 6d2c623bdddaa347c2db0ad53063eb737717f0a5. Source blobs compared.
+- town_lib.pl L541–552, L590–640: walking 5/5/5/5/5; bicycle 3/3/5/5/5. Existing web/src/road-travel.mjs exerciseWalk uses 3/3/5/3/3. Source-confirmed discrepancy, actual strict differential pending.
+- town_maker.cgi L270–329: original accident branch only decrements first matching non-ギフト row with positive durability; with sole matching ギフト ベスパ no decrement. Web debitAccident currently has no category filter. Actual strict differential pending.
+- Original header consumes accident RNG even for walking/bus (bus overwrites off; walking skips actual debit); original lost-only draws unused rand(4). Web omits these unused draws. Not equivalent RNG consumption; report as known implementation difference, no claim natural original RNG sequence.
+- Four true solo HTTP tests; controlled stock/map/balance and clock, legal positive-price retail purchase (not inventory injection), RNG overridden only in isolated process road-travel call stack, one remaining durability boundary controlled. Test replay, pending result secrecy, restart, arrival, SQLite. Two strict source mismatch assertions deliberately preserve any red, not xfail. No runtime changes.
+- Separate historical-browser-isolation job runs exact old M2 station failing test unchanged on old/new pinned candidates. Test-name selection only for isolated reproduction, not full-suite evidence; full CI remains independent. Historical red cannot be erased by later pass.
+- Human=false; no natural cooldown / probability claim. Pending CI. Do not merge.
