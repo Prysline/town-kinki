@@ -1,4 +1,5 @@
 import {createOperationFeedback} from "./modules/operation-feedback.js";
+import {createBrowserGameClock} from "./modules/browser-game-clock.js";
 import {createApiClient} from "./modules/api-client.js";
 import {createBankView} from "./modules/bank-view.js";
 import {renderCharacterAbilities,renderCharacterCompactStatus} from "./modules/character-view.js";
@@ -135,9 +136,7 @@ let activeRoom = null;
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
 try { soloAtHome=sessionStorage.getItem("town-solo-at-home")==="1"; } catch {}
-let syncedGameMs=Date.now();
-let syncedAtRealMs=Date.now();
-const browserGameNow=()=>syncedGameMs+Math.max(0,Date.now()-syncedAtRealMs);
+const {browserGameNow,syncGameClock}=createBrowserGameClock();
 // 使用伺服器的遊戲時間／時區，不使用瀏覽器所在地時區；單機快轉即時生效。
 function updateTownTheme() {
   if (!state) return;
@@ -3596,8 +3595,7 @@ el("town-return").addEventListener("click",async()=>{
 function render() {
   if (!state) return;
   const solo = state.mode === "solo";
-  syncedGameMs=state.gameTimeMs??Date.now();
-  syncedAtRealMs=Date.now();
+  syncGameClock(state.gameTimeMs);
   updateTownTheme();
   text("mode", solo ? "單機模式" : "多人模式");
   syncPrivateMailScope();

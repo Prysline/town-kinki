@@ -54,7 +54,9 @@ test("單人快轉、多人伺服器時鐘及跨小時皆會更新色系",()=>{
   assert.match(app,/import \{ townTimePhase \} from "\.\/time-theme\.js"/);
   assert.match(app,/townTimePhase\(browserGameNow\(\),state\.gameTimeZone\|\|"Asia\/Taipei"\)/);
   assert.match(app,/document\.documentElement\.dataset\.townTime=phase/);
-  assert.match(app,/syncedGameMs=state\.gameTimeMs\?\?Date\.now\(\);\s*syncedAtRealMs=Date\.now\(\);\s*updateTownTheme\(\)/);
+  const clock=readFileSync(new URL("../public/modules/browser-game-clock.js",import.meta.url),"utf8");
+  assert.match(clock,/syncedGameMs=gameTimeMs\?\?now\(\);\s*syncedAtRealMs=now\(\);/);
+  assert.match(app,/syncGameClock\(state\.gameTimeMs\);\s*updateTownTheme\(\)/);
   assert.match(app,/setInterval\(\(\)=>\{\s*updateTownTheme\(\)/);
 });
 
