@@ -287,7 +287,10 @@ test("SC-02 HTTP received physical coupon -> paid gift conversion -> original co
   }finally{db.close();}};
   assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭2",0]]);
   assert.equal((await api(srv.url,"inventory/open",{})).status,401);
-  assert.deepEqual((await call(c,"inventory/open",{userId:target})).result,{removed:false});
+  const forgedOpen=await call(c,"inventory/open",{userId:target});
+  assert.equal(forgedOpen.status,400);
+  assert.match(forgedOpen.result.error,/開啟持有物不接受外部條件/);
+  assert.deepEqual((await call(c,"inventory/open",{})).result,{removed:false});
   assert.deepEqual(ledger().map(row=>[row.name,row.quantity]),[["券家庭2",0]]);
   assert.deepEqual((await call(b,"inventory/open",{})).result,{removed:true});
   assert.deepEqual((await call(b,"inventory/open",{})).result,{removed:false});

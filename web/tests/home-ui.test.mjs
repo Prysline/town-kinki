@@ -676,7 +676,7 @@ test("原版右側物品頁籤保留保險、消耗品與使用紀錄，地圖�
   assert.match(script,/const PROFILE_VIEWS = Object\.freeze\(\["status","inventory","attributes"\]\)/);
   assert.match(script,/inventory:"inventory-panel"/);
   // Explicit inventory gestures select the panel AND request the original exhausted-row cleanup.
-  assert.match(script,/if\(target\.closest\("#inventory-panel"\)\)\{selectProfileView\("inventory"\);openInventoryCouponLedger\(\);\}/);
+  assert.match(script,/if\(target\.closest\("#inventory-panel"\)\)selectProfileView\("inventory"\);\s*if\(target\.closest\("#inventory-panel"\)\)openInventoryCouponLedger\(\);/);
   assert.match(script,/if\(button\)\{selectProfileView\(button\.dataset\.profileView\);if\(button\.dataset\.profileView==="inventory"\)openInventoryCouponLedger\(\);\}/);
   assert.match(script,/selectProfileView\(PROFILE_VIEWS\[next\],\{focus:true\}\);\s*if\(PROFILE_VIEWS\[next\]==="inventory"\)openInventoryCouponLedger\(\);/);
   assert.match(script,/api\("inventory\/open",\{\}\)\.catch/);
