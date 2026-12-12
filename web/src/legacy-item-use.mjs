@@ -6,6 +6,7 @@ import { diseaseFromIndex } from "./health.mjs";
 import { MEAL_COOLDOWN_MS } from "./dining.mjs";
 import { DAY_MS } from "./inventory.mjs";
 import { initLegacyInventoryTables } from "./legacy-inventory.mjs";
+import {clearExhaustedCouponRows} from "./inventory-life.mjs";
 
 export const CONSUMABLE_REJECTED_EFFECTS=Object.freeze(["ランダム品"]);
 const STATS_INDEX=Object.freeze([
@@ -459,6 +460,9 @@ export function useLegacyItem(db,userId,sourceLine,requestId,now=Date.now(),rand
       "VALUES(?,?,?,?,?,?)"
     ].join(" ")).run(userId,sourceLine,requestId,item.name,
       JSON.stringify(applied.changes),now);
+    // Original item_do writes the entire held-item list after a successful use.
+    // Keep zero-coupon cleanup in the same transaction as effects, durability and receipt.
+    clearExhaustedCouponRows(db,userId,now);
     db.exec("COMMIT");
     return {sourceLine,name:item.name,changes:applied.changes,usedAt:now,replayed:false};
   }catch(error){
