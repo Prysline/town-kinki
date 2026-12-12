@@ -1,0 +1,66 @@
+name: V163 M90 M92 true HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v163-m90-m92-http-20261213']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: before
+            ref: 5fff3e3452b878216cff779c16a860696abc6af9
+            tree: 5d624b50e58638742b359c0c4f03f88f6e9c796f
+            pins: 'dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/http-json.mjs=9e8cff9b43d258cfc0ef7008561712cf2116b378 web/src/player-store.mjs=f70caca1d4c4d4935614932d275effc610605283 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/server.mjs=73880de1d5a59076d6eab054739dc08d65d179c8 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/wholesale.mjs=8d19f8354669bf5f720abda4a5368938d078eeac'
+          - lane: m90
+            ref: 2bac0bf68ef1bf6fd1337c85c78e2ac50af2cc57
+            tree: 2e02ee11a22db8eb778c52a132e7d6efcb0e986f
+            pins: 'dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/http-dispatch-boundary.mjs=d141b42cdbbb527030eda61cbc0184dfa7707f02 web/src/http-json.mjs=9e8cff9b43d258cfc0ef7008561712cf2116b378 web/src/player-store.mjs=f70caca1d4c4d4935614932d275effc610605283 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/server.mjs=11462269908b7ea8fba22b35283da10d7e08ca5d web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/wholesale.mjs=8d19f8354669bf5f720abda4a5368938d078eeac'
+          - lane: m91
+            ref: beb7059ffee4af00131962ba85a14debba439a4c
+            tree: 9fcf890160c5509c4fed99a1963ccf1cdf51fc87
+            pins: 'dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/http-dispatch-boundary.mjs=d141b42cdbbb527030eda61cbc0184dfa7707f02 web/src/http-json.mjs=9e8cff9b43d258cfc0ef7008561712cf2116b378 web/src/player-store.mjs=f70caca1d4c4d4935614932d275effc610605283 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/routes/player-commerce.mjs=a3d7f4ff1e64b879ac08dd28f424f85c5708fbbc web/src/server.mjs=c6d7468deafddf5a4f2306080739788f5351a287 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/wholesale.mjs=8d19f8354669bf5f720abda4a5368938d078eeac'
+          - lane: m92
+            ref: d247fee03d00d79360849a8e373cf1eda415965e
+            tree: f0a43bd532cb2c71f3be5f8d42b2d7b352f3c7da
+            pins: 'dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/http-dispatch-boundary.mjs=d141b42cdbbb527030eda61cbc0184dfa7707f02 web/src/http-json.mjs=9e8cff9b43d258cfc0ef7008561712cf2116b378 web/src/player-store.mjs=f70caca1d4c4d4935614932d275effc610605283 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/routes/housing-lifecycle.mjs=a478c885271e71af40dc18c2b81cbf09bbabe375 web/src/routes/player-commerce.mjs=a3d7f4ff1e64b879ac08dd28f424f85c5708fbbc web/src/server.mjs=c45f382bc5e7e66ec7acb1306d5ddf0f45f842e8 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/wholesale.mjs=8d19f8354669bf5f720abda4a5368938d078eeac'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed target and actual HTTP
+        env:
+          TARGET: ${{ matrix.ref }}
+          TREE: ${{ matrix.tree }}
+          PINS: ${{ matrix.pins }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v163-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V163_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V163_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v163-m90-m92-http.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v163-m90-m92-http.mjs" || code=$?
+          echo V163_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
