@@ -974,6 +974,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diceOffice(chrome,"solo",manifest);
     await highLowOffice(chrome,"solo",manifest);
     await donutsOffice(chrome,"solo",manifest);
+    await instantLotoOffice(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -1009,6 +1010,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diceOffice(chrome,"multi",manifest);
     await highLowOffice(chrome,"multi",manifest);
     await donutsOffice(chrome,"multi",manifest);
+    await instantLotoOffice(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1810,6 +1812,92 @@ async function donutsOffice(cdp,mode,manifest){
   }else{
     const unchanged=await read();assert.equal(unchanged.cash,initial.cash);assert.equal(unchanged.bank,initial.bank);assert.deepEqual(unchanged.modes,initial.modes);
     console.log("U5G3_DONUTS "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+}
+
+/* U5g.4: instant lottery real positions, leading zero/repeated digits,
+   native confirmation, server draw/settlement and same-player cooldown. */
+async function instantLotoOffice(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-games");
+  await until(cdp,"document.querySelector('#facility-pane-games')?.hidden===false&&document.querySelector('#arcade-loto-quote')?.textContent.includes('所選號碼')","instant lottery facility ready");
+  const read=()=>evaluate(cdp,`(async()=>{
+    const r=await fetch('/api/state');if(!r.ok)throw Error('HTTP '+r.status);
+    const s=await r.json(),d=s.instantLoto,p=document.querySelector('#arcade-loto-panel');
+    const selectors=[...p.querySelectorAll('.arcade-loto-digit')],stake=p.querySelector('#arcade-loto-stake'),b=p.querySelector('#arcade-loto-submit'),bounds=p.getBoundingClientRect();
+    const controls=[...p.querySelectorAll('select,button,summary')].map(e=>{const x=e.getBoundingClientRect();return {height:x.height,inside:x.left>=bounds.left-1&&x.right<=bounds.right+1}});
+    return {available:d.available,cash:s.character.money,bank:s.character.bank,loto:d,
+      digits:selectors.map(e=>Number(e.value)),options:selectors.map(e=>[...e.options].map(o=>Number(o.value))),
+      stake:Number(stake.value),stakes:[...stake.options].map(o=>Number(o.value)),disabled:b.disabled,
+      status:p.querySelector('#arcade-loto-status').textContent,quote:p.querySelector('#arcade-loto-quote').textContent,
+      result:p.querySelector('#arcade-loto-result').textContent,historyText:p.querySelector('#arcade-loto-history').textContent,
+      rows:p.querySelectorAll('#arcade-loto-history li').length,border:getComputedStyle(p.querySelector('#arcade-loto-quote')).borderLeftWidth,
+      columns:getComputedStyle(p.querySelector('.retail-filters')).gridTemplateColumns.split(' ').length,controls};
+  })()`);
+  const digits=[0,1,1,2,0,3],rates=[500,1000,5000,10000,50000,100000],multipliers=[0,2,5,20,100,500,1000],amount=500;
+  const money=n=>new Intl.NumberFormat("zh-TW").format(n)+" 元";
+  const initial=await read();
+  assert.equal(initial.available,mode==="solo");assert.equal(initial.loto.digits,6);
+  assert.deepEqual(initial.stakes,rates);assert.deepEqual(initial.loto.rates,rates);assert.deepEqual(initial.loto.multipliers,multipliers);
+  assert.equal(initial.loto.cooldownMs,180000);assert.equal(initial.loto.readyAt,null);assert.deepEqual(initial.loto.history,[]);
+  assert.deepEqual(initial.options,Array.from({length:6},()=>Array.from({length:10},(_,i)=>i)));
+  await viewport(cdp,375,812);
+  for(let i=0;i<6;i++){
+    const selector="#arcade-loto-digit-"+(i+1);
+    await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").focus({preventScroll:true});true");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),selector.slice(1));
+    for(const [key,code] of [["Home",36],...Array.from({length:digits[i]},()=>["ArrowDown",40])])
+      for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
+    await until(cdp,"document.querySelector("+JSON.stringify(selector)+").value==="+JSON.stringify(String(digits[i])),"native lottery digit "+(i+1));
+  }
+  await evaluate(cdp,"document.querySelector('#arcade-loto-stake').focus({preventScroll:true});true");
+  for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key:"Home",code:"Home",windowsVirtualKeyCode:36});
+  await until(cdp,"document.querySelector('#arcade-loto-stake').value==='500'","native lottery stake");
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);const x=await read();
+    assert.deepEqual(x.digits,digits);assert.equal(x.stake,amount);assert.equal(x.rows,0);
+    assert.equal(x.disabled,mode!=="solo"||x.cash<amount);
+    assert.ok(x.quote.includes("所選號碼 "+digits.join(""))&&x.quote.includes("下注 "+money(amount))&&x.quote.includes("0位中獎會損失 "+money(amount))&&x.quote.includes("最高發還 "+money(amount*1000)));
+    assert.match(x.status,mode==="solo"?/可立即開獎/:/沒有遊樂中心/);
+    assert.match(x.result,/尚無本人六位數樂透紀錄/);
+    if(VARIANT==="after"){assert.equal(x.border,"3px");assert.equal(x.columns,width<=700?3:6);assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));}
+    await evaluate(cdp,"document.querySelector('#arcade-loto-quote').scrollIntoView({behavior:'instant',block:'center'});true");
+    await capture(cdp,mode+"-instant-loto-quote-"+width,manifest);
+  }
+  await click(cdp,"#arcade-loto-panel .explain>summary");
+  assert.equal(await evaluate(cdp,"document.querySelector('#arcade-loto-panel .explain').open"),true);
+  await click(cdp,"#arcade-loto-panel .explain>summary");
+  if(mode==="solo"){
+    const before=await read();assert.ok(before.cash>=amount);assert.equal(before.disabled,false);
+    const native=cdp.expectConfirm("確認以現金");
+    const [prompt]=await Promise.all([native,click(cdp,"#arcade-loto-submit")]);
+    assert.ok(prompt.includes(money(amount))&&prompt.includes(digits.join("")));
+    await until(cdp,"document.querySelector('#result-dialog')?.open===true&&document.querySelector('#result-dialog-message')?.textContent.includes('六位數樂透：你的 "+digits.join("")+"')","real instant lottery receipt");
+    await closeResult(cdp);await until(cdp,"document.querySelector('#result-dialog')?.open===false","lottery receipt closed");
+    const played=await read(),r=played.loto.history[0];
+    assert.equal(played.loto.history.length,1);assert.equal(played.rows,1);
+    assert.deepEqual(r.chosenDigits,digits);assert.equal(r.stake,amount);
+    assert.equal(r.drawnDigits.length,6);assert.ok(r.drawnDigits.every(n=>Number.isInteger(n)&&n>=0&&n<=9));
+    const matches=r.drawnDigits.filter((n,i)=>n===digits[i]).length;
+    assert.equal(r.matches,matches);assert.equal(r.multiplier,multipliers[matches]);assert.equal(r.gross,amount*r.multiplier);assert.equal(r.delta,r.gross-amount);
+    assert.equal(played.cash,before.cash+r.delta);assert.equal(played.bank,before.bank);
+    assert.equal(played.loto.readyAt,r.playedAt+180000);assert.equal(played.loto.totalPlays,initial.loto.totalPlays+1);assert.equal(played.disabled,true);
+    assert.match(played.status,/最後一位玩樂透的仍是本人/);
+    assert.ok(played.result.includes(digits.join("")+"/"+r.drawnDigits.join(""))||played.result.includes(digits.join("")+"／"+r.drawnDigits.join("")));
+    assert.ok(played.result.includes(money(r.gross))&&played.historyText.includes(digits.join("")));
+    for(const [width,height] of SIZES){
+      await viewport(cdp,width,height);
+      await evaluate(cdp,"document.querySelector('#arcade-loto-result').scrollIntoView({behavior:'instant',block:'center'});true");
+      await capture(cdp,mode+"-instant-loto-result-"+width,manifest);
+    }
+    const url=await evaluate(cdp,"location.href");await navigate(cdp,url);
+    await until(cdp,"document.querySelector('#game')?.hidden===false&&document.querySelectorAll('#town-map button.map-cell').length===192","lottery reload");
+    await click(cdp,"#facility-tab-games");await until(cdp,"document.querySelector('#arcade-loto-history')?.querySelectorAll('li').length===1","lottery persisted row");
+    const restored=await read();assert.deepEqual(restored.loto,played.loto);assert.equal(restored.cash,played.cash);assert.equal(restored.bank,played.bank);assert.equal(restored.disabled,true);
+    console.log("U5G4_INSTANT_LOTO "+JSON.stringify({mode,widths:[1440,768,375],nativeConfirm:true,realRng:true,round:r,cashBefore:before.cash,cashAfter:played.cash,bankUnchanged:true,cooldownMs:180000,reload:true,human:false}));
+  }else{
+    const x=await read();assert.equal(x.cash,initial.cash);assert.equal(x.bank,initial.bank);assert.deepEqual(x.loto,initial.loto);
+    console.log("U5G4_INSTANT_LOTO "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
   }
   await viewport(cdp,1440,900);await top(cdp);
 }
