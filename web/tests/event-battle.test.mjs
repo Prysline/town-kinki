@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {STAT_KEYS} from "../src/engine.mjs";
 import {resolveNonItemEvent} from "../src/event-effects.mjs";
@@ -13,8 +16,8 @@ const NOW=Date.UTC(2026,10,25,8),DAY="2026-11-25";
 const stats=power=>({...Object.fromEntries(STAT_KEYS.map(k=>[k,20])),power});
 const row=(power,extra={})=>({money:100000,body_energy:20,brain_energy:20,stats_json:JSON.stringify(stats(power)),...extra});
 function rng(...values){return ()=>{if(!values.length)throw Error("額外亂數");return values.shift();};}
-function setup(){
-  const db=new DatabaseSync(":memory:");db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1),(2);CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,health_index INTEGER DEFAULT 50,last_event_day TEXT DEFAULT '2026-11-24',money INTEGER DEFAULT 100000,kpoint INTEGER DEFAULT 0,body_energy INTEGER DEFAULT 20,brain_energy INTEGER DEFAULT 20,recovered_at INTEGER DEFAULT 1,stats_json TEXT NOT NULL);");
+function setup(filename=":memory:"){
+  const db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON;CREATE TABLE users(id INTEGER PRIMARY KEY);INSERT INTO users VALUES(1),(2);CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,health_index INTEGER DEFAULT 50,last_event_day TEXT DEFAULT '2026-11-24',money INTEGER DEFAULT 100000,kpoint INTEGER DEFAULT 0,body_energy INTEGER DEFAULT 20,brain_energy INTEGER DEFAULT 20,recovered_at INTEGER DEFAULT 1,stats_json TEXT NOT NULL);");
   for(const id of [1,2])db.prepare("INSERT INTO characters(user_id,stats_json) VALUES(?,?)").run(id,JSON.stringify(stats(1000)));
   initCharacterEvents(db);initLegacyItemUseTables(db);return db;
 }
@@ -142,4 +145,59 @@ test("#40 25格先拒絕同名合併但仍可扣500；未滿時全部同名列�
     assert.deepEqual(db.prepare("SELECT remaining FROM legacy_item_usage ORDER BY source_line").all().map(x=>x.remaining),[6,6]);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：事件38與40新列、日標記回滾、原位累加與重開",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-event-prize-cross-"));
+  const filename=join(dir,"event.sqlite");
+  let db;
+  try{
+    db=setup(filename);
+    const removed=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?");
+    function reserve(id,line){
+      // Controlled historical row, not a public acquisition or cleanup.
+      seed(db,id,line,RIVER_ITEMS[1]);
+      assert.equal(removed.run(id,line).changes,1);
+      assert.equal(legacyInventorySeenLine(db,id),line);
+    }
+    reserve(1,11000000);reserve(2,14000000);
+    const snapshot=()=>Object.fromEntries(["characters","legacy_inventory_items","legacy_item_usage",
+      "legacy_inventory_identity","character_events"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const fail=()=>db.exec("CREATE TRIGGER reject_cross_event BEFORE INSERT ON character_events BEGIN SELECT RAISE(ABORT,'event identity fault'); END");
+    const clear=()=>db.exec("DROP TRIGGER reject_cross_event");
+    let before=snapshot();fail();
+    assert.throws(()=>trigger(db,38,[0,0]),/event identity fault/);
+    assert.deepEqual(snapshot(),before);clear();
+    trigger(db,38,[0,0]);
+    const [santa]=owned(db);
+    assert.equal(santa.source_line,11000001);
+    assert.equal(santa.original_id,SANTA_FIGHT_ITEM_ORIGIN);
+    assert.deepEqual(listCharacterEvents(db,1)[0].effects.santaFightItem.items,[{sourceLine:santa.source_line,remaining:5,merged:false}]);
+    reserve(1,12000000);
+    const nextDay="2026-11-26",nextNow=NOW+86400000;
+    before=snapshot();fail();
+    assert.throws(()=>trigger(db,40,[0,.99],nextDay,1,nextNow),/event identity fault/);
+    assert.deepEqual(snapshot(),before);clear();
+    trigger(db,40,[0,.99],nextDay,1,nextNow);
+    const river=owned(db).find(x=>x.original_id===RIVER_ITEM_ORIGIN);
+    assert.ok(river);
+    assert.equal(river.source_line,12000001);
+    const expected=[...RIVER_ITEMS[0]];expected[30]=String(Math.floor(nextNow/1000));expected[32]="";
+    assert.deepEqual(JSON.parse(river.raw_fields_json),expected);
+    assert.equal(char(db).money,99500);
+    assert.deepEqual(listCharacterEvents(db,1)[0].effects.riverItem.items,[{sourceLine:river.source_line,remaining:3,merged:false}]);
+    trigger(db,40,[0,0],"2026-11-27",1,nextNow+86400000);
+    assert.equal(owned(db).length,2);
+    assert.deepEqual(listCharacterEvents(db,1)[0].effects.riverItem.items,[{sourceLine:river.source_line,remaining:6,merged:true}]);
+    assert.equal(legacyInventorySeenLine(db,1),12000001);
+    assert.equal(legacyInventorySeenLine(db,2),14000000);
+    assert.equal(owned(db,2).length,0);
+    assert.equal(listCharacterEvents(db,2).length,0);
+    const saved=snapshot();
+    db.close();db=undefined;
+    db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+    assert.equal(settleDailyIllnessEvent(db,1,"2026-11-27",nextNow+86400001,rng()).checked,false);
+    assert.deepEqual(snapshot(),saved);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

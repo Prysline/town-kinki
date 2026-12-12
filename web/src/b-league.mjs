@@ -4,6 +4,7 @@ import {recoverEnergy} from "./engine.mjs";
 import {settleBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
 import {heldInventoryRows} from "./inventory-life.mjs";
 import {initLegacyItemUseTables} from "./legacy-item-use.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 import {initEquipmentTables} from "./equipment.mjs";
 import {ARENA_SYMBOL,ARENA_RANKS,DEFAULT_NAMES,DROP_NAMES,defaultGear,rollArena} from "./b-league-core.mjs";
 export {ARENA_SYMBOL};
@@ -73,7 +74,7 @@ function grantDrop(db,userId,fields,now){
     return {name:fields[1],granted:true,merged:true,sourceLine:existing.source_line};
   }
   // Do not modify or merge a historical imported record.
-  const line=Math.max(9_000_000,db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n+1);
+  const line=Math.max(9_000_000,db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n+1,legacyInventorySeenLine(db,userId)+1);
   if(!Number.isSafeInteger(line))throw new Error("獎品行號超出範圍");
   const raw=[...fields];raw[30]=String(Math.floor(now/1000));
   db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)")

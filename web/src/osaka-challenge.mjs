@@ -6,6 +6,7 @@ import {readTownMap} from "./town-storage.mjs";
 import {describeTile} from "./town-map.mjs";
 import {heldInventoryRows} from "./inventory-life.mjs";
 import {initLegacyItemUseTables} from "./legacy-item-use.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 import {OSAKA_MODES,rollOsaka} from "./osaka-challenge-core.mjs";
 
 export const OSAKA_COOLDOWN_MS=5000;
@@ -92,7 +93,7 @@ function grantPrize(db,userId,rules,prize,now){
     db.prepare("UPDATE legacy_item_usage SET remaining=? WHERE user_id=? AND source_line=?").run(remaining,userId,existing.source_line);
     return {name:prize.name,granted:true,blocked:false,merged:true,sourceLine:existing.source_line};
   }
-  const sourceLine=Math.max(10_000_000,db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n+1);
+  const sourceLine=Math.max(10_000_000,db.prepare("SELECT COALESCE(MAX(source_line),0) n FROM legacy_inventory_items WHERE user_id=?").get(userId).n+1,legacyInventorySeenLine(db,userId)+1);
   if(!Number.isSafeInteger(sourceLine))throw new Error("大阪獎品行號超出範圍");
   fields[30]=String(Math.floor(now/1000));
   db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)")

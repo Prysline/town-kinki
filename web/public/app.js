@@ -1,5 +1,6 @@
 import {createOperationFeedback} from "./modules/operation-feedback.js";
 import {createApiClient} from "./modules/api-client.js";
+import {createOrdinarySaleUI} from "./modules/ordinary-sale.js";
 import {createBankView} from "./modules/bank-view.js";
 import {renderCharacterAbilities,renderCharacterCompactStatus} from "./modules/character-view.js";
 import { createDiningView } from "./modules/dining-view.js";
@@ -191,6 +192,10 @@ let previewLoading=false;
 const FACILITY_TAB_NAMES = Object.freeze(["house","dining","shops","games","training","jobs","bank","hospital","onsen","events","battle","mail"]);
 const PROFILE_VIEWS = Object.freeze(["status","inventory","attributes"]);
 let activeProfileView="status";
+const ordinarySaleUI=createOrdinarySaleUI({document,el,getState:()=>state,
+  getScope:()=>state?.character&&(state.mode!=="solo"||!soloAtHome)&&!state.onsen?.active&&!state.horseRace?.active?state.enterpriseReceiptScope??null:null,
+  api,confirm:message=>window.confirm(message),random:()=>crypto.randomUUID(),
+  accept:next=>{state=next;render();},notice:message=>notify(message),displayName:displayRetailItemName,money});
 function openInventoryCouponLedger(){
   const scope=state?.enterpriseReceiptScope;
   if(!scope||!state.character)return;
@@ -3601,6 +3606,7 @@ function render() {
   updateTownTheme();
   text("mode", solo ? "單機模式" : "多人模式");
   syncPrivateMailScope();
+  ordinarySaleUI.sync();
   const lobby=solo && Boolean(state.character) && soloAtHome;
   el("auth").hidden = solo || Boolean(state.user);
   el("create").hidden = !state.user || Boolean(state.character);
@@ -3954,17 +3960,19 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
+  ordinarySaleUI.suspend();
   suspendPrivateMail();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
+    ordinarySaleUI.resume();
     resumePrivateMail();render();
     notify("已登出多人模式帳號");
   }catch(error){
     // The active account is unknown until the authoritative state is fetched.
-    try{state=await api("state");resumePrivateMail();render();}catch{}
+    try{state=await api("state");ordinarySaleUI.resume();resumePrivateMail();render();}catch{}
     notify(error.message,true);
   }
 });

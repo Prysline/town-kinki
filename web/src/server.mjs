@@ -71,7 +71,7 @@ import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
-import { inventorySlotUsage,clearExhaustedCouponOnInventoryOpen } from "./inventory-life.mjs";
+import { inventorySlotUsage } from "./inventory-life.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL} from "./vending.mjs";
 import {createRetailRoutes} from "./routes/retail.mjs";
@@ -95,6 +95,9 @@ import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
 import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
+import {reserveLegacyInventoryReceiptHistory} from "./legacy-inventory-identity.mjs";
+import {initInventoryDirectSaleTables,openInventoryWithOrdinaryWriteback} from "./inventory-direct-sale-transaction.mjs";
+import {handleInventoryDirectSalePost,handleInventoryDirectSaleGet} from "./routes/inventory-direct-sale.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
 import { createGameClock, advanceSoloClock } from "./solo-clock.mjs";
@@ -178,6 +181,7 @@ initHorseRaceTables(db);
 initInventoryTables(db);
 initDiningStockTables(db);
 initLegacyItemUseTables(db);
+initInventoryDirectSaleTables(db);
 initRetailTables(db);
 initVendingTables(db);
 initEquipmentTables(db);
@@ -188,6 +192,7 @@ initPrivateMailTables(db);
 initRecycleTables(db);
 initWholesaleTables(db);
 initPlayerStoreTables(db);
+reserveLegacyInventoryReceiptHistory(db);
 // Administrator may supply the original dedicated NPC directory tree separately from player saves.
 const osakaRules=parseOsakaRules(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"obatyan.cgi"))));
 const osakaUpgrade=migrateOsakaPowerPrizes(db,osakaRules);
@@ -423,6 +428,19 @@ async function handle(req, res) {
     if (req.method === "GET" && path.startsWith("/legacy-assets/")) return safeFile(res, IMG_ROOT, path, "/legacy-assets/");
     if (req.method === "GET" && path === "/api/state") return sendJson(res, 200, snapshot(getUser(req)));
     if (req.method === "GET" && path === "/api/town/preview") return handleTownPreview(url,res);
+    if(req.method==="GET"&&(path==="/api/inventory/direct-sale"||path==="/api/inventory/direct-sale/confirmed-target")){
+      const owner=getUser(req);
+      if(!owner)throw new HttpError(401,"請先登入");
+      if(activeOnsenVisit(db,owner.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      const origin=req.headers.origin;
+      if(origin){
+        let sameHost=false;
+        try{sameHost=new URL(origin).host===req.headers.host;}catch{}
+        if(!sameHost)throw new HttpError(403,"不允許跨來源操作");
+      }
+      return sendJson(res,200,handleInventoryDirectSaleGet({db,user:owner,gameNow,HttpError,searchParams:url.searchParams,
+        confirmedTarget:path==="/api/inventory/direct-sale/confirmed-target"}));
+    }
     if (req.method === "GET" && path === "/api/house/visit") {
       const visitor = getUser(req);
       if (!visitor) throw new HttpError(401, "請先登入");
@@ -487,8 +505,16 @@ async function handle(req, res) {
     if (path === "/api/inventory/open") {
       if(Object.keys(data).length)throw new HttpError(400,"開啟持有物不接受外部條件");
       if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
-      return sendJson(res,200,clearExhaustedCouponOnInventoryOpen(db,user.id,gameNow()));
+      let result;
+      try{result=openInventoryWithOrdinaryWriteback(db,user.id,gameNow());}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,result);
     }
+
+    // Ordinary direct sale: authenticated POST, Origin and bath guards already ran.
+    const inventorySaleResponse=handleInventoryDirectSalePost(path,data,{db,user,gameNow,
+      todayFor:now=>calendarDay(now,GAME_TIMEZONE),snapshot,HttpError});
+    if(inventorySaleResponse!==null)return sendJson(res,200,inventorySaleResponse);
 
     if (path === "/api/inventory/legacy/use") {
       let result;

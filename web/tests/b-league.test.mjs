@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -146,4 +147,47 @@ test("B league: herb settlement rolls back effects and cooldown together",()=>{
  db.exec("DROP TRIGGER fail_herb");
  assert.equal(useLegacyItem(db,1,won.reward.sourceLine,"arena-herb-failure",now).changes.healthIndex,5);
  }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：B聯賽新獎品、故障回滾及舊回執不重用",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"arena-cross-"));const filename=join(dir,"arena.sqlite");let db;
+ try{
+  db=new DatabaseSync(filename);fixture(db);
+  const raw=[...drops[0]];raw[30]=String(now/1000);
+  const insert=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  const remove=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?");
+  // Controlled removed rows; not a public acquisition or cleanup.
+  for(const [id,line] of [[1,13000000],[2,17000000]]){
+   insert.run(id,"test-cross-origin",line,raw[0],raw[1],raw[9],1,"",now/1000,0,JSON.stringify(raw));
+   assert.equal(remove.run(id,line).changes,1);
+   assert.equal(legacyInventorySeenLine(db,id),line);
+  }
+  const snapshot=()=>Object.fromEntries(["characters","equipment_items","legacy_inventory_items","legacy_item_usage","legacy_inventory_identity","b_league_battles","b_league_default_gear"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+  const before=snapshot();
+  db.exec("CREATE TRIGGER reject_cross_arena BEFORE INSERT ON b_league_battles BEGIN SELECT RAISE(ABORT,'arena identity fault'); END");
+  assert.throws(()=>play(db,opts("arena-cross-first")),/arena identity fault/);
+  assert.deepEqual(snapshot(),before);
+  db.exec("DROP TRIGGER reject_cross_arena");
+  const first=play(db,opts("arena-cross-first"));
+  assert.equal(first.outcome,"win");assert.equal(first.reward.granted,true);assert.equal(first.reward.sourceLine,13000001);
+  const held=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?");
+  const row=held.get(first.reward.sourceLine);assert.ok(row);
+  assert.equal(row.durability_unit,"");
+  const original=drops.find(f=>f[1]===row.original_name);assert.ok(original);
+  const expected=[...original];expected[30]=String(now/1000);
+  assert.deepEqual(JSON.parse(row.raw_fields_json),expected);
+  assert.equal(cash(db),1050);
+  assert.equal(remove.run(1,first.reward.sourceLine).changes,1);
+  const second=play(db,opts("arena-cross-second",now+5000));
+  assert.equal(second.reward.granted,true);assert.equal(second.reward.sourceLine,13000002);
+  assert.notEqual(held.get(second.reward.sourceLine).id,row.id);
+  assert.equal(legacyInventorySeenLine(db,2),17000000);assert.equal(cash(db,2),1000);
+  const saved=snapshot();
+  db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+  const noRng=()=>{throw Error("unexpected replay RNG");};
+  assert.deepEqual(play(db,opts("arena-cross-first",now+10000,{rng:noRng})),{...first,replayed:true});
+  assert.deepEqual(play(db,opts("arena-cross-second",now+10000,{rng:noRng})),{...second,replayed:true});
+  assert.deepEqual(snapshot(),saved);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

@@ -1,6 +1,7 @@
 // event.pl::get_itm2, event #38；原始 7 筆中 int(rand(6)) 僅能選前 6 筆。
 // 保留來源 33 欄（包括原始錯置的文字欄）；實際入手時依 CGI 覆寫購入時間。
 import {heldInventoryRows,inventoryLife} from "./inventory-life.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 export const SANTA_FIGHT_ITEM_ORIGIN="__web_event38__";
 export const SANTA_FIGHT_SLOT_LIMIT=25;
 export const SANTA_FIGHT_SOURCE_ROWS=Object.freeze([["ゲットアイテム","悪魔の笛","0","0","0","0","0","0","0","無","0","0","0","0","0","0","0","0","0","0","0","5","回","10","5","0","","","0","何が起こるのだろう？","0","0","0"],["ゲットアイテム","天使の笛","0","0","0","0","0","0","0","無","0","0","0","0","0","0","0","0","0","0","0","5","回","10","5","0","","","0","何が起こるのだろう？","0","0","0"],["ゲットアイテム","４次元福袋","1","1","1","1","1","1","1","無","1","1","1","1","1","1","1","10000","1","1","5","10","回","30","0","0","","","","","クリスマスプレゼントです","",""],["ゲットアイテム","等身大サンタさん人形","1","1","1","1","1","1","1","無","1","1","1","1","1","1","1","10000","1","1","5","10","回","30","0","0","","","","","クリスマスプレゼントです","",""],["ゲットアイテム","クリスマスケーキ１日分","1","1","1","1","1","1","1","ウエイトアップ,1,食料品","1","1","1","1","1","1","1","10000","1","1","2","1","回","30","0","100","","","","","クリスマスプレゼントです","",""],["ゲットアイテム","トナカイの肉１匹分","0","0","0","0","0","0","0","無","2","2","2","2","2","2","2","1000","2","2","2","1","回","30","0","10","","","","","クリスマスプレゼントです","",""],["ゲットアイテム","巨大クリスマスツリー","1","1","1","1","1","1","1","無","1","1","1","1","1","1","1","10000","1","1","50","1","回","1","0","0","","","","クリスマスプレゼントです","","",""]].map(Object.freeze));
@@ -43,7 +44,7 @@ function grantEventPrize(db,userId,raw,index,label,origin,now){
     }
   }else{
     const max=db.prepare("SELECT COALESCE(MAX(source_line),0) AS n FROM legacy_inventory_items WHERE user_id=?").get(userId).n;
-    const sourceLine=Math.max(8000000,max+1),purchase=Math.floor(now/1000);
+    const sourceLine=Math.max(8000000,max+1,legacyInventorySeenLine(db,userId)+1),purchase=Math.floor(now/1000);
     if(!Number.isSafeInteger(sourceLine))throw Error("事件獎品行號超出安全範圍");
     const fields=[...raw];fields[30]=String(purchase);fields[32]=""; // CGI split 為 tokubai、寫出 tokubai0（未設）。
     db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(userId,origin,sourceLine,category,name,raw[9],amount,raw[22],purchase,0,JSON.stringify(fields));
