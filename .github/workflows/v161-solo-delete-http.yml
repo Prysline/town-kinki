@@ -1,0 +1,62 @@
+name: V161 M89 independent solo delete HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v161-m89-solo-delete-http-20261212']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            target: 8a98d45005336e5cdb1214e499701b60e4cce856
+            tree: 8f6ad80519fce9ff1a79f59d79cd4f6fb7f72ca4
+            pins: 'web/src/server.mjs=a8e556149b855d84532eaf734b8c9e54f1e3f14b web/src/solo-character.mjs=73fffdee2acc9ace2a7b435d01c4f66994577dae web/src/session-identity.mjs=f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa'
+          - label: after
+            target: 035725e07e02cd3a398b4c5ae23a7fe436efd6d3
+            tree: 764765b843dbec25bb62fc008ad036c45ae6e700
+            pins: 'web/src/server.mjs=f76dc2dbc6e9a214923b674fdbf559bfd65d9491 web/src/solo-character.mjs=73fffdee2acc9ace2a7b435d01c4f66994577dae web/src/session-identity.mjs=f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/routes/solo-delete.mjs=9257503eef01f6f48b835bc9bce76fb5d6e387e1'
+          - label: coupon-formal
+            target: 5fff3e3452b878216cff779c16a860696abc6af9
+            tree: 5d624b50e58638742b359c0c4f03f88f6e9c796f
+            pins: 'web/src/server.mjs=73880de1d5a59076d6eab054739dc08d65d179c8 web/src/solo-character.mjs=73fffdee2acc9ace2a7b435d01c4f66994577dae web/src/session-identity.mjs=f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/routes/solo-delete.mjs=9257503eef01f6f48b835bc9bce76fb5d6e387e1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and real HTTP
+        env:
+          TARGET: ${{ matrix.target }}
+          TREE: ${{ matrix.tree }}
+          PINS: ${{ matrix.pins }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v161-delete"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V161_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V161_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v161-solo-delete-http.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v161-solo-delete-http.mjs" || code=$?
+          echo V161_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
