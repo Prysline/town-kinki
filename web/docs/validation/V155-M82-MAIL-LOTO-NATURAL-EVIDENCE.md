@@ -32,3 +32,9 @@ M67 裝備主狀態投影：before #348 98340e8b59fa9b7d387aa52941f88b246c9d8fc9
 - U2a 原紅 #351 head8ac17a1b74ce583ec5fccdb53c1a9798de0ce772/treebd6842be80855332ead1d0817e5d70fcc17de87f，Push48862515620/job150256962592 raw7393 1135/1136 TAP1122，歷史TAP1080同型；隔離全suite trace [48866452245/job150270963690](https://github.com/Prysline/town-kinki/actions/runs/48866452245/job/150270963690) raw7641 1136/1136四零、同名同序、8pins、clean、reverseExact，四trace皆 originalPassed=true traceDataLoss=false。成功時也有 compositor Failed Hit Test 及後續主執行緒定位/latch/ScrollBy，不足以確診歷史根因；觀測可影響時序。此為診斷非新增成熟功能計數，不替代 required，不銷歷史紅或宣稱修復。[完整原始核證](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7638170282)。
 
 原115+16=131次指定前後/契約，另自然六場series 1 test、原2機制及新增AP05對照2 test；不把全套trace 1136計入成熟功能數，不是136新功能。#347合後雙1136/1136原證 [V156](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7633198208)。此次因 #350 真正式前移才同步，不為求綠重啟；歷史紅保留，最新必要 CI 與正式合併門檻另核。
+
+## V158 必要 M86 正式前移及多人自然 RNG 正證
+
+GM-02 固定 #350 formal 2f6f9ba4c43a3d506e9c99a1a421b690b1bf1d80/tree d8e311d11eae46820a5f926c706737fa129cc868；隔離06940a170e077752dce0f2f99f377fed136608b2/treefc5b8a73fc8e4b19ff73160b2757bc894a864869，[run48895796445/job150373849654](https://github.com/Prysline/town-kinki/actions/runs/48895796445/job/150373849654) raw408、1/1四零、8pins、clean。兩真帳號同一隔離多人世界，固定甲乙交替各三場，每場首兩匹各一張/1000，真等3050ms每回合；派彩[2500,0,1500,0,8000,0]、回合[6,6,7,6,8,6]、實經120933ms、兩帳各支3000、甲收12000乙0、現金[100000,100000]→[109000,97000]、銀行不變、重啟1、原距離/派彩/鎖拒絕/跨帳號/重送/雙排行。僅管理員地圖配置受控，無時鐘/RNG/資金/賽事注入、不挑世界、不依命中停場；自然多人RNG正額待證解除，非完全自然世界/真人/Chrome/機率平衡證明，乙三場零派彩及歷史零保留。[完整原證](https://github.com/Prysline/town-kinki/pull/154#issuecomment-7639977654)。
+
+#351 前一版5d75886eb03ed13e31b294774c63d31123c7ea71雙1142/1142四零雙syntax，合前fresh發現#353正式前移6c5982d268ca66d609196680f321cdd3990bd722/tree71d20c8631e2e2ac99954974e66cfd11262f475c，因真基線變更才同步，原34行保留，不借前版綠或銷歷史紅。131次指定前後/契約+兩項六場系列+4機制對照，非137功能；M85/M86獨立前後另核。
