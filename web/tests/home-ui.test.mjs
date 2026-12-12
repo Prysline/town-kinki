@@ -517,7 +517,11 @@ test("單機介面：只有單機可看到四種實際等待快轉，倒數與�
   assert.match(script,/browserGameNow\(\)/);
   assert.match(script,/panel\.hidden=state\?\.mode!=="solo" \|\| !state\?\.character/);
   assert.match(script,/api\("solo\/time\/advance",\{preset\}\)/);
-  assert.match(script,/const browserGameNow=\(\)=>syncedGameMs\+/);
+  const clockScript=readFileSync(new URL("../public/modules/browser-game-clock.js",import.meta.url),"utf8");
+  assert.match(clockScript,/const browserGameNow=\(\)=>syncedGameMs\+Math\.max\(0,now\(\)-syncedAtRealMs\)/);
+  assert.match(script,/import \{createBrowserGameClock\} from "\.\/modules\/browser-game-clock\.js";/);
+  assert.match(script,/const \{browserGameNow,syncGameClock\}=createBrowserGameClock\(\);/);
+  assert.match(script,/syncGameClock\(state\.gameTimeMs\);\s*updateTownTheme\(\);/);
   assert.match(script,/challenge\.expiresAt-browserGameNow\(\)/);
   assert.match(script,/state\.cockroachChallenge\.expiresAt>browserGameNow\(\)/);
   assert.match(css,/\.game-shell \.solo-time-panel/);
