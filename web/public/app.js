@@ -9,6 +9,11 @@ import { createMailboxView } from "./modules/mailbox-view.js";
 import { renderCouponShopView } from "./modules/coupon-view.js";
 import { renderTowns as renderStationTowns } from "./modules/station-view.js";
 import { renderRoadTravelView } from "./modules/road-travel-view.js";
+import { createEnterpriseUI } from "./modules/enterprise.js";
+import { createFamilyUI } from "./modules/family.js";
+import { createTownNewsUI } from "./modules/town-news.js";
+import { createCouponMailUI } from "./modules/coupon-mail.js";
+import { createPhysicalCouponSaleUI } from "./modules/physical-coupon-sale.js";
 import { townCellAction } from "./town-home.js";
 import {createHorseRaceUI} from "./modules/horse-race.js";
 import {createStockUI} from "./modules/stock.js";
@@ -132,12 +137,17 @@ let selectedHouseSpot = null;
 let selectedMapTown = null;
 let mapEditBusy = false;
 let activeRoom = null;
+const familyUI=createFamilyUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,money,statLabels:labels,displayRetailItemName,displayJobName});
+const townNewsUI=createTownNewsUI({getState:()=>state,api,displayJobName});
+const couponMailUI=createCouponMailUI({getState:()=>state,setState:next=>{state=next;},api,render,notify});
+const enterpriseUI=createEnterpriseUI({getState:()=>state,setState:next=>{state=next;},getSpot:()=>selectedHouseSpot,api,render,notify,money,statLabels:labels,displayJobName,closeRoom,selectFacilityTab});
 // 單機不需要帳號，所謂「離開遊戲」只回到首頁，不移除存檔。
 let soloAtHome=false;
 try { soloAtHome=sessionStorage.getItem("town-solo-at-home")==="1"; } catch {}
 let syncedGameMs=Date.now();
 let syncedAtRealMs=Date.now();
 const browserGameNow=()=>syncedGameMs+Math.max(0,Date.now()-syncedAtRealMs);
+const physicalCouponSaleUI=createPhysicalCouponSaleUI({getState:()=>state,setState:next=>{state=next;},api,render,notify,gameNow:browserGameNow});
 // 使用伺服器的遊戲時間／時區，不使用瀏覽器所在地時區；單機快轉即時生效。
 function updateTownTheme() {
   if (!state) return;
@@ -269,6 +279,7 @@ function selectFacilityTab(name,{focusTab=false,scroll=false}={}) {
   return true;
 }
 function goToFacility(panelId) {
+  if(panelId==="family-panel"&&state?.mode!=="multi"){notify("媒合與家庭需要其他真實玩家。",true);return;}
   const target=el(panelId);
   if(!target||!state?.character)return;
   const pane=target.closest(".facility-pane");
@@ -280,6 +291,8 @@ function goToFacility(panelId) {
   target.setAttribute("tabindex","-1");
   target.focus({preventScroll:true});
   target.addEventListener("blur",()=>target.classList.remove("facility-focused"),{once:true});
+  if(panelId==="family-panel")familyUI.open();
+  if(panelId==="town-news-panel")townNewsUI.open();
 }
 function renderPublicPreview() {
   if(!publicPreview)return;
@@ -517,8 +530,12 @@ function renderTownMap() {
 function closeRoom() {
   activeRoom = null;
   el("room-panel").hidden = true;
+  enterpriseUI.close();
 }
 async function openRoom(houseId, slot = null, scroll = true) {
+  const kind=state?.townHouses?.find(h=>h.id===houseId)?.kind;
+  if(["operation","corporation","resale"].includes(kind))return enterpriseUI.open(houseId,kind);
+  enterpriseUI.close();
   try {
     const search = "houseId=" + encodeURIComponent(houseId) +
       (slot === null ? "" : "&slot=" + encodeURIComponent(slot));
@@ -631,7 +648,7 @@ function renderRoom() {
   if (!current) {
     const empty = document.createElement("p");
     empty.className = "small";
-    empty.textContent = view.owner ?
+    empty.textContent = (view.owner||view.spouse) ?
       "尚未公開任何室內內容，請先設定下方欄位。" : "尚無可觀看的內容。";
     body.append(empty);
   } else if (current.type === "1") {
@@ -711,10 +728,10 @@ function renderRoom() {
     }
   }
   const settings = el("room-settings");
-  settings.hidden = !view.owner;
+  settings.hidden = !(view.owner||view.spouse);
   const slotArea = el("room-slot-inputs");
   slotArea.replaceChildren();
-  if (!view.owner) return;
+  if (!view.owner&&!view.spouse) return;
   for (let i = 0; i < view.capacity; i++) {
     const previous = view.editableSlots[i] || {type:"",title:"",url:""};
     const fieldset = document.createElement("fieldset");
@@ -794,6 +811,7 @@ function updateHouseQuote() {
     if (available < price) addRow(priceList, "付款狀態", "餘額不足");
   }
   submit.disabled = !catalog.canBuild || !isLot || price === null;
+  enterpriseUI.renderBuild();
 }
 
 function makeHouseRemodelForm(house, catalog) {
@@ -879,7 +897,7 @@ function makeHouseRemodelForm(house, catalog) {
 function renderHouses() {
   const catalog = state?.houseCatalog;
   if (!catalog) return;
-  text("house-count", "一般住宅：" + state.houses.length + " / " + catalog.maxNormalHouses);
+  text("house-count", "一般住宅：" + state.houses.filter(h=>!h.kind||h.kind==="home").length + " / " + catalog.maxNormalHouses + (state.enterpriseCatalog?"；全部建物："+state.houses.length+" / "+state.enterpriseCatalog.maxBuildings:""));
   const designSelect = el("house-design");
   const selectedDesign = designSelect.value;
   designSelect.replaceChildren();
@@ -951,12 +969,15 @@ function renderHouses() {
     const visit = document.createElement("button");
     visit.type = "button";
     visit.className = "secondary";
+    visit.dataset.houseId=String(house.id);
     visit.textContent = "進入室內／設定";
     visit.addEventListener("click", () => openRoom(house.id));
     const renameForm = document.createElement("form");
     renameForm.className = "house-rename-form";
     renameForm.append(label, button);
-    box.append(img, title, where, visit, renameForm, makeHouseRemodelForm(house, catalog), saleInfo, sellButton);
+    const extra=house.kind&&house.kind!=="home";
+    if(extra)visit.textContent=["operation","corporation"].includes(house.kind)?"進入企業":house.kind==="resale"?"進入持有物販賣店":"進入分店";
+    box.append(img, title, where, visit, renameForm, extra?enterpriseUI.makeRemodelForm(house,catalog):makeHouseRemodelForm(house, catalog), saleInfo, sellButton);
     renameForm.addEventListener("submit", event => {
       event.preventDefault();
       action("house/rename", { houseId: house.id, name: input.value }, "已更新住宅名稱。");
@@ -1028,7 +1049,8 @@ async function startRoadJourney(destination,vehicleValue){
     "？原版路程 "+seconds+" 秒，旅行時間未滿時不可抵達；"+
     (byBus?"巴士車資500元從現金扣款，不會迷路、事故或鍛鍊。":
       (sourceLine===null?"步行可能增加身體能力。":
-        "有 1/10 機率發生事故，事故會扣所選載具1點耐久。")+
+        "有 1/10 機率發生事故，"+(opt?.category==="ギフト"?
+          "原版禮品類載具不扣事故耐久。":"事故會扣所選載具1點耐久。"))+
       "原版會判定迷路：從和歌山以外出發，持有三輪滑板車必迷路，否則有1/5機率；事故與迷路同時發生時可能改道至其他城鎮，實際結果到站時才會公布。")))return;
   const key=String(destination)+":"+vehicleValue;
   if(!pendingRoadStart||pendingRoadStart.key!==key)
@@ -1068,8 +1090,9 @@ async function finishRoadJourney(tripId){
     notify((trip.replayed?"此旅程先前已完成，未重複處理事故。":"已抵達")+place+
       "；使用 "+(trip.byBus?"巴士":displayRetailItemName(trip.vehicleName))+
       "。"+(trip.byBus?"巴士車資"+trip.farePaid+"元，無事故、迷路或鍛鍊。":
-      trip.accident?"原版交通事故：載具耐久−1，剩餘 "+
-        trip.durabilityAfter+"。":"沒有發生需要扣耐久的事故。")+
+      trip.accident?(trip.durabilityAfter===null?"原版交通事故：未扣載具耐久。":
+        "原版交通事故：載具耐久−1，剩餘 "+trip.durabilityAfter+"。"):
+        "沒有發生需要扣耐久的事故。")+
       lostDescription+
       (exercise.length?"出發時獲得鍛鍊："+exercise.join("、")+"。":""));
   }catch(error){notify(error.message,true);}
@@ -1107,7 +1130,7 @@ function updateRoadCountdown(){
     (byBus?"｜巴士車資"+info.busFare+"元，原版5秒、不會迷路或事故，也不會鍛鍊。":
       "｜可用寶箱／百貨載具 "+(info.choices??[]).length+
       " 件｜有載具時事故機率 1/"+(info.accidentDenominator??10)+
-      "，事故扣1耐久；徒步不扣載具。"+
+      "，一般載具事故扣1耐久；禮品類及徒步不扣載具。"+
       (state.character.townId===3?"｜從和歌山出發不會迷路。":
         (info.choices??[]).some(item=>item.name==="ローラースルーゴーゴー")?
           "｜持有輪滑車，原版必觸發迷路；若又發生事故，改從四城抽實際目的地。":
@@ -1123,7 +1146,8 @@ function updateRoadCountdown(){
     (info.history?.length?
       "最近一次已完成："+(state.towns.find(t=>t.id===info.history[0].toTownId)?.name??"目的地")+
       (info.history[0].byBus?"；巴士已付車資"+info.history[0].farePaid+"元，無事故或迷路。":
-        info.history[0].accident?"；當次事故扣載具1點耐久。":"；當次沒有事故扣耐久。")+
+        info.history[0].accident?(info.history[0].durabilityAfter===null?"；當次事故未扣載具耐久。":
+          "；當次事故扣載具1點耐久。"):"；當次沒有事故扣耐久。")+
       (info.history[0].rerouted?"原版事故且迷路：目的地重新抽選。":
         info.history[0].lost?"當次迷路提示沒有改道。":""):
       "尚無已完成行程。"));
@@ -1534,7 +1558,7 @@ async function submitCouponRedemption(reward){
   if(!pendingCouponRedemption&&!reward.canRedeem)return;
   const prompt=pendingCouponRedemption?
     "重新確認上次「"+displayRetailItemName(reward.originalName)+"」的兌換結果？已完成的請求不會再次扣券或發獎。":
-    "確定使用 "+reward.requiredCoupons+" 點 Web 事件優惠券，兌換「"+
+    "確定使用 "+reward.requiredCoupons+" 點 Web 可兌換優惠券，兌換「"+
       displayRetailItemName(reward.originalName)+"」嗎？此獎品會以原版 33 欄入庫；部分獎品效果仍未支援。";
   if(!window.confirm(prompt))return;
   if(!pendingCouponRedemption){
@@ -1555,7 +1579,7 @@ async function submitCouponRedemption(reward){
     render();
     notify(result.replayed?
       "這筆優惠券兌換已處理過，沒有再次扣券或發獎。":
-      "已扣除 "+result.couponCost+" 點 Web 事件券，兌換「"+
+      "已扣除 "+result.couponCost+" 點 Web 優惠券，兌換「"+
       displayRetailItemName(result.originalName)+"」，獎品已加入本人背包。");
   }catch(error){
     // 即使 HTTP 回報錯誤，交易亦可能已提交但後續 snapshot 失敗；保留原編號。
@@ -1590,7 +1614,7 @@ function renderDining() {
     "治療「" + (quote?.disease.name ?? "未知") + "」需支付現金 " +
       money(quote?.price??0) + "。"));
   el("hospital-treat").disabled=!quote || (state.character.money<quote.price);
-  text("event-coupon-count","Web 事件所得優惠券："+(state.couponBalance ?? 0)+" 點");
+  text("event-coupon-count","Web 可兌換優惠券："+(state.couponBalance ?? 0)+" 點");
   renderCouponShop();
   text("event-kpoint","Web K 點數："+(state.character?.kpoint??0));
   updateCockroachCountdown();
@@ -2830,18 +2854,21 @@ let privateMailScope=null,privateMailVersion=0,privateMailSuspended=false,privat
 const privateMailMemory=new Map();
 // One ordinary mail request owns both attachments; never chain two API calls.
 function privateMailGiftKey(p){
-  return p?.sourceLine!==undefined?String(p.sourceLine):"";
+  return p?.giftCoupon===true?"coupon":p?.sourceLine!==undefined?String(p.sourceLine):"";
 }
 function validPrivateMailGift(p){
   const key=privateMailGiftKey(p);
   if(!key)return p?.quantity===undefined&&p?.giftCoupon===undefined&&p?.sourceLine===undefined;
   return Number.isSafeInteger(p.quantity)&&p.quantity>0&&p.quantity<=1000000&&
-    Number.isSafeInteger(p.sourceLine)&&p.sourceLine>0&&p.giftCoupon===undefined;
+    (key==="coupon"?p.sourceLine===undefined:Number.isSafeInteger(p.sourceLine)&&p.sourceLine>0&&p.giftCoupon===undefined);
 }
 function privateMailGiftOptions(){
   if(state?.mode!=="multi")return [];
-  return (state.giftSources??[]).filter(item=>item.canSend&&Number.isSafeInteger(item.sourceLine)&&item.sourceLine>0&&Number.isSafeInteger(item.quantity)&&item.quantity>0)
-    .map(item=>({key:String(item.sourceLine),label:displayRetailItemName(item.name),quantity:item.quantity}));
+  return [
+    ...(state.giftSources??[]).filter(item=>item.canSend&&Number.isSafeInteger(item.sourceLine)&&item.sourceLine>0&&Number.isSafeInteger(item.quantity)&&item.quantity>0)
+      .map(item=>({key:String(item.sourceLine),label:displayRetailItemName(item.name),quantity:item.quantity})),
+    ...((state.couponBalance??0)>0?[{key:"coupon",label:"優惠券",quantity:state.couponBalance}]:[])
+  ];
 }
 function syncPrivateMailGift(next){
   const select=el("mail-gift"),quantity=el("mail-gift-quantity");
@@ -2849,7 +2876,7 @@ function syncPrivateMailGift(next){
   const key=pendingMailAction?privateMailGiftKey(pendingMailAction):select.value;
   const options=next?privateMailGiftOptions():[];
   if(pendingMailAction&&key&&!options.some(item=>item.key===key))
-    options.push({key,label:"原未確認禮品 #"+key,quantity:pendingMailAction.quantity});
+    options.push({key,label:key==="coupon"?"優惠券":"原未確認禮品 #"+key,quantity:pendingMailAction.quantity});
   const option=(value,label)=>{
     const node=document.createElement("option");node.value=value;node.textContent=label;return node;
   };
@@ -2924,7 +2951,7 @@ async function submitPrivateMail(recipientName,message,kpointAmount=0,gift={}){
     const next=giftKey?await api("gift/send",pendingMailAction):await api("mail/send",pendingMailAction);
     if(version!==privateMailVersion||scope!==state?.enterpriseReceiptScope)return;
     const result=giftKey?next.giftResult:next.mailResult;
-    const correctAttachment=giftKey?result?.action==="send"&&result.sourceLine===body.sourceLine&&
+    const correctAttachment=giftKey?result?.action==="send"&&result.sourceLine===(giftKey==="coupon"?0:body.sourceLine)&&
       result.quantity===body.quantity&&Number.isSafeInteger(result.recipientUserId)&&result.recipientUserId>0:
       result?.recipientName===body.recipientName;
     if(next.enterpriseReceiptScope!==scope||!correctAttachment||
@@ -2952,7 +2979,7 @@ async function deleteMailboxMessage(mailId){
     notify("已刪除自己的信件。");
   }catch(error){if(version===privateMailVersion&&scope===state?.enterpriseReceiptScope)notify(error.message,true);}
 }
-const {renderMailbox}=createMailboxView({getState:()=>state,el,text,deleteMailboxMessage});
+const {renderMailbox}=createMailboxView({getState:()=>state,el,text,deleteMailboxMessage,mailActions:(item,mail)=>familyUI.mailActions(item,mail)});
 
 
 let pendingRecycleAction=null;
@@ -3016,17 +3043,19 @@ function renderWholesale(){
   const titleInput=el("wholesale-shop-title");
   const oldCategory=category.value;
   houseSelect.replaceChildren();
-  for(const house of state.houses??[]){
+  const spouseHomes=(state.spouseShopHomes??[]).filter(h=>h.townId===state.character.townId);
+  const houses=[...(state.houses??[]),...spouseHomes.map(h=>({id:h.houseId,name:h.houseName,location:"配偶住宅",spouse:true}))];
+  for(const house of houses){
     const o=document.createElement("option");
     o.value=String(house.id);
     o.textContent=house.name+"（"+house.location+"）";
     houseSelect.append(o);
   }
-  const houses=state.houses??[];
   if(!houses.some(h=>h.id===selectedWholesaleHouseId))
     selectedWholesaleHouseId=houses[0]?.id??null;
   houseSelect.value=selectedWholesaleHouseId===null?"":String(selectedWholesaleHouseId);
-  const shop=(state.myShops??[]).find(x=>x.houseId===selectedWholesaleHouseId);
+  const spouseHome=spouseHomes.find(x=>x.houseId===selectedWholesaleHouseId);
+  const shop=[...(state.myShops??[]),...spouseHomes.filter(h=>h.category)].find(x=>x.houseId===selectedWholesaleHouseId);
   category.replaceChildren();
   for(const kind of state.shopCategories??[]){
     const o=document.createElement("option");
@@ -3044,7 +3073,7 @@ function renderWholesale(){
     "目前城鎮沒有「問屋」；可以先在自己的住宅配置玩家商店，但不能進貨。");
   text("wholesale-shop-summary",!houses.length?
     "你尚無住宅。必須先建立住宅，於室內配置中選「玩家商店」，再設定店鋪類別。":
-    shop?"已設定「"+shop.title+"」（"+displayRetailItemCategory(shop.category)+
+    shop?(spouseHome?"配偶商店（進貨扣本人普通存款；退貨限屋主）｜":"")+"已設定「"+shop.title+"」（"+displayRetailItemCategory(shop.category)+
       "）｜店鋪倉庫 "+shop.inventory.length+"/100 種；變更類別會清除庫存。":
     "請先進入本人住宅，把至少一個室內欄位設為「玩家商店」，再於此設定店名與類別。");
   const goods=el("wholesale-goods");goods.replaceChildren();
@@ -3113,6 +3142,7 @@ function renderWholesale(){
     name.textContent=displayRetailItemName(stock.name)+"｜"+displayRetailItemCategory(stock.category);
     const note=document.createElement("p");note.className="small";
     note.textContent="店鋪庫存 "+stock.quantity+" 件｜每件進貨原價 "+money(stock.unitPrice);
+    if(spouseHome){tile.append(name,note);warehouse.append(tile);continue;}
     const qtyLabel=document.createElement("label");
     qtyLabel.textContent="退貨數量（0 表示全部）";
     const qty=document.createElement("input");
@@ -3173,7 +3203,7 @@ el("wholesale-shop-save").addEventListener("click",async()=>{
   const houseId=selectedWholesaleHouseId;
   const category=el("wholesale-category").value;
   const title=el("wholesale-shop-title").value.trim();
-  const previous=(state.myShops??[]).find(x=>x.houseId===houseId);
+  const previous=[...(state.myShops??[]),...(state.spouseShopHomes??[]).filter(h=>h.category)].find(x=>x.houseId===houseId);
   const changed=previous&&previous.category!==category&&previous.inventory.length>0;
   const confirmClear=Boolean(changed)&&window.confirm(
     "原版切換商店類別會永久清空現有的 "+previous.inventory.length+
@@ -3595,10 +3625,12 @@ el("town-return").addEventListener("click",async()=>{
 });
 function render() {
   if (!state) return;
+  familyUI.sync();townNewsUI.sync();couponMailUI.sync();
   const solo = state.mode === "solo";
   syncedGameMs=state.gameTimeMs??Date.now();
   syncedAtRealMs=Date.now();
   updateTownTheme();
+  physicalCouponSaleUI.sync();
   text("mode", solo ? "單機模式" : "多人模式");
   syncPrivateMailScope();
   const lobby=solo && Boolean(state.character) && soloAtHome;
@@ -3716,6 +3748,7 @@ function render() {
   renderRoadTravel();
   renderTownMap();
   renderHouses();
+  enterpriseUI.renderVisit();
   if (activeRoom && !state.townHouses.some(house => house.id === activeRoom.houseId))
     closeRoom();
   renderTraining();
@@ -3783,7 +3816,7 @@ async function action(path, data, message) {
         "\n目前現金："+money(result.money)+"\n普通銀行存款："+money(result.bank)+"。",
         false,{title:result.action==="deposit"?"存款完成":"提款完成"});
     } else if (message) notify(message,false,{inline:path==="job/payment"});
-    if (path === "login" || path === "register"){closeRoom();resumePrivateMail();}
+    if (path === "login" || path === "register"){closeRoom();familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();resumePrivateMail();}
     render();
   } catch (error) { notify(error.message, true); }
 }
@@ -3954,17 +3987,17 @@ el("logout").addEventListener("click", async () => {
     notify("已返回單機首頁，角色及遊戲進度均已保留。");
     return;
   }
-  suspendPrivateMail();
+  familyUI.suspend();townNewsUI.suspend();couponMailUI.suspend();physicalCouponSaleUI.suspend();suspendPrivateMail();
   try {
     await api("logout",{});
     pendingTransfer=null;
     closeRoom();
     state=await api("state");
-    resumePrivateMail();render();
+    familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();resumePrivateMail();render();
     notify("已登出多人模式帳號");
   }catch(error){
-    // The active account is unknown until the authoritative state is fetched.
-    try{state=await api("state");resumePrivateMail();render();}catch{}
+    // Only resume after the actual account is known; never apply a stale family response.
+    try{state=await api("state");familyUI.resume();townNewsUI.resume();couponMailUI.resume();physicalCouponSaleUI.resume();resumePrivateMail();render();}catch{}
     notify(error.message,true);
   }
 });
@@ -4031,6 +4064,7 @@ el("solo-time-panel").addEventListener("click",async event=>{
 setInterval(()=>{
   updateTownTheme(); // 跨越原版時段分界時，即使沒操作也會更新背景。
   if(state?.onsen?.active){if(!soloAtHome)updateOnsenCountdown();return;}
+  physicalCouponSaleUI.tick();
   updateInventoryCooldowns(); // 使用伺服器遊戲時間倒數，不依賴瀏覽器本地時鐘。
   if(state?.mode==="solo"&&state?.character&&!soloAtHome)
     renderSoloTime(); // 同步顯示遊戲時鐘，限時事件結束後也恢復快轉按鈕
@@ -4042,7 +4076,7 @@ setInterval(()=>{
 el("room-close").addEventListener("click", closeRoom);
 el("room-config-form").addEventListener("submit", event => {
   event.preventDefault();
-  if (!activeRoom?.owner) return;
+  if (!activeRoom?.owner&&!activeRoom?.spouse) return;
   const slots = [...el("room-slot-inputs").querySelectorAll(".room-slot-editor")]
     .map(block => ({
       type: block.querySelector(".room-slot-type").value,
@@ -4105,7 +4139,8 @@ el("mail-compose").addEventListener("submit",event=>{
   event.preventDefault();
   syncPrivateMailScope();
   if(pendingMailAction)return submitPrivateMail(pendingMailAction.recipientName,pendingMailAction.message,pendingMailAction.kpointAmount,
-    privateMailGiftKey(pendingMailAction)?{sourceLine:pendingMailAction.sourceLine,quantity:pendingMailAction.quantity}:{});
+    privateMailGiftKey(pendingMailAction)?(pendingMailAction.giftCoupon?{giftCoupon:true,quantity:pendingMailAction.quantity}:
+      {sourceLine:pendingMailAction.sourceLine,quantity:pendingMailAction.quantity}):{});
   const values=formValues(event.currentTarget);
   const recipientName=String(values.recipientName??"").trim();
   const message=String(values.message??"").trim();
@@ -4117,7 +4152,8 @@ el("mail-compose").addEventListener("submit",event=>{
   const count=String(values.giftQuantity??"");
   if(giftKey&&(!/^[0-9]+$/.test(count)||!Number.isSafeInteger(Number(count))||Number(count)<1))
     return notify("禮品份數必須為正整數。",true);
-  const gift=giftKey?{sourceLine:Number(giftKey),quantity:Number(count)}:{};
+  const gift=giftKey==="coupon"?{giftCoupon:true,quantity:Number(count)}:
+    giftKey?{sourceLine:Number(giftKey),quantity:Number(count)}:{};
   submitPrivateMail(recipientName,message,Number(raw),gift);
 });
 el("facility-shortcuts").addEventListener("click",event=>{

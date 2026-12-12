@@ -1011,6 +1011,22 @@ test("白名單只承認原版日制寵物與信用卡的效果欄、間隔及�
   }finally{db.close();}
 });
 
+test("resale source price provenance supports exact random item but rejects counterfeit effects and archive price",()=>{
+ const db=createDb();try{
+  const raw=originalItem("薬","ランダム品");raw[17]="12345";raw[30]=String(Math.floor(NOW/1000)-100);
+  addItem(db,1,raw);
+  assert.equal(supportsLegacyItemUse(raw),false);
+  assert.equal(listLegacyItemActions(db,1,{...read(db),bodyEnergy:25,brainEnergy:35,lastMealAt:0},NOW).length,0);
+  db.prepare("UPDATE legacy_inventory_items SET original_id='__web_resale__',resale_source_price=2000000 WHERE user_id=1 AND source_line=1").run();
+  assert.equal(supportsLegacyItemUse(raw,{originalId:"__web_resale__",resaleSourcePrice:2000000}),true);
+  const bad=[...raw];bad[2]="500";
+  assert.equal(supportsLegacyItemUse(bad,{originalId:"__web_resale__",resaleSourcePrice:2000000}),false);
+  const res=useLegacyItem(db,1,1,"resale_random_01",NOW,()=>3);
+  assert.equal(res.changes.stats.kokugo,3);
+  assert.equal(JSON.parse(db.prepare("SELECT raw_fields_json FROM legacy_inventory_items WHERE user_id=1 AND source_line=1").get().raw_fields_json)[17],"12345");
+ }finally{db.close();}
+});
+
 test("item_do 成功使用原子清掃本人零券帳；拒絕、重送、他人及交易失敗不清掃",()=>{
   const db=createDb();
   try{

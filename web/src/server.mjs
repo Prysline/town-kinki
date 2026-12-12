@@ -34,6 +34,14 @@ import { createSoloStarterTown } from "./solo-starter-town.mjs";
 import {createMapMutationRoutes} from "./routes/map-mutation.mjs";
 import { trainDestinations } from "./transport.mjs";
 import {createStationRoutes} from "./routes/station.mjs";
+import { parseResaleRules } from "./enterprise-resale-source.mjs";
+import { parseEnterpriseRules, EXTRA_KINDS } from "./enterprise-source.mjs";
+import { initEnterpriseTables, extraBuildingKind, settleEnterpriseAccessInTransaction } from "./enterprise-store.mjs";
+import { enterpriseRead, enterpriseWrite } from "./routes/enterprise.mjs";
+import {initFamilyTables,settleFamilyAccessInTransaction,parseProfileOptions} from "./social-family-store.mjs";
+import {parseFamilyRules} from "./social-family-source.mjs";
+import {familyRead,familyWrite} from "./routes/family.mjs";
+import {readTownNews} from "./town-news.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
 import { initRoomsTables, ROOM_TYPES, setRoomSlots, viewRoom, addRoomPost, deleteRoomPost } from "./rooms.mjs";
 import { parseLegacyMeals, deriveCondition, hungerStatus, physiqueStatus, MEAL_COOLDOWN_MS } from "./dining.mjs";
@@ -80,14 +88,14 @@ import {parseArenaDrops,initArenaTables,arenaOverview,playArena,ARENA_SYMBOL} fr
 import {parseLegacyEquipmentCatalog,initEquipmentTables,listEquipmentItems,listEquipmentTransactions,EQUIPMENT_SYMBOL} from "./equipment.mjs";
 import {createEquipmentRoutes} from "./routes/equipment.mjs";
 import {projectSnapshotEquipment} from "./snapshot-equipment-projection.mjs";
-import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift} from "./gift-shop.mjs";
-import {initPrivateMailTables,listMailbox} from "./private-mail.mjs";
+import {initGiftTables,GIFT_SHOP_SYMBOL,listGiftSources,listGiftEvents,listGiftMail,convertToGift,sendGift,parseFamilyCouponTemplate,listPhysicalCouponSaleOptions,sellReceivedCoupon} from "./gift-shop.mjs";
+import {initPrivateMailTables,initFamilyMailTables,listMailbox} from "./private-mail.mjs";
 import {createMailboxRoutes} from "./routes/mailbox.mjs";
 import {initRecycleTables,RECYCLE_SYMBOL,listRecycleListings,listRecycleSellable,listRecycleHistory} from "./recycle.mjs";
 import {createRecycleRoutes} from "./routes/recycle.mjs";
 import {parseWholesaleCatalog,initWholesaleTables,ensureWholesaleDay,listWholesaleGoods,
   WHOLESALE_SYMBOL,SHOP_CATEGORIES,configurePlayerShop,listMyShops,
-  listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory}
+  listShopInventory,buyWholesale,returnWholesale,listWholesaleHistory,listSpouseShopHomes}
   from "./wholesale.mjs";
 import {initPlayerStoreTables,viewPlayerStore,setPlayerStorePrice,
   buyPlayerStore,listPlayerShopSales} from "./player-store.mjs";
@@ -95,7 +103,7 @@ import { listValidClassroomCreditCards } from "./legacy-credit.mjs";
 import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
-import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
+import { initBankTables, setBankActorDailyHook, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
 import { createGameClock, advanceSoloClock } from "./solo-clock.mjs";
 import {createSoloTimeRoute} from "./routes/solo-time.mjs";
@@ -155,6 +163,8 @@ for (const [column, definition] of [
 
 initTownMapTable(db);
 initHousingTables(db);
+initEnterpriseTables(db);
+initFamilyTables(db);
 initRoomsTables(db);
 initBankTables(db);
 initCLeagueTables(db);
@@ -185,6 +195,7 @@ initArenaTables(db);
 initOsakaTables(db);
 initGiftTables(db);
 initPrivateMailTables(db);
+initFamilyMailTables(db);
 initRecycleTables(db);
 initWholesaleTables(db);
 initPlayerStoreTables(db);
@@ -197,12 +208,21 @@ const houseCatalog = parseHouseCatalog(
   decodeLegacyText(readFileSync(resolve(REPO_ROOT, "town_ini.cgi"))),
   decodeLegacyText(readFileSync(resolve(REPO_ROOT, "command.pl")))
 );
+const enterpriseRules=parseEnterpriseRules(...["command.pl","unei_2.pl","kaishiya.pl","original_house.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
+const resaleRules=parseResaleRules(...["basic.cgi","mothimonohanbai.cgi","town_ini.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name)))));
+const familySources=["town_ini.cgi","kekkon.cgi","dat_dir/love.cgi"].map(name=>decodeLegacyText(readFileSync(resolve(REPO_ROOT,name))));
+const familyRules=parseFamilyRules(...familySources),familyOptions=parseProfileOptions(...familySources);
+const familyCouponTemplate=parseFamilyCouponTemplate(decodeLegacyText(readFileSync(resolve(REPO_ROOT,"dat_dir/prezento.cgi"))));
 const importedTownIds = bootstrapLegacyTownMaps(db, REPO_ROOT);
 
 const jobPath = resolve(REPO_ROOT, "dat_dir", "job.cgi");
 if (!existsSync(jobPath)) throw new Error("找不到原始職業檔案：" + jobPath);
 const jobs = parseLegacyJobs(decodeLegacyText(readFileSync(jobPath)));
 if (!jobs.length) throw new Error("無法讀取舊版職業資料，請檢查 dat_dir/job.cgi");
+setBankActorDailyHook(db,(userId,today,now)=>{
+  settleFamilyAccessInTransaction(db,jobs,userId,today,now);
+  settleEnterpriseAccessInTransaction(db,jobs,userId,today,now);
+});
 const jobsByKey = new Map(jobs.map(job => [job.key, job]));
 const trainingLessons = [
   ...parseLegacySchool(decodeLegacyText(readFileSync(resolve(REPO_ROOT, "dat_dir", "school.cgi")))),
@@ -290,9 +310,9 @@ function snapshot(user) {
   const currentJob = updated?.jobId ? jobsByKey.get(updated.jobId) : null;
   const classroomCreditCards=updated?listValidClassroomCreditCards(db,user.id,now):[];
   const ownedHouses = updated ? listHouses(db, user.id).map(h => ({
-    ...h, saleRefund: getHouseSaleQuote(houseCatalog, h.townId).refund
+    ...h, kind:extraBuildingKind(db,h.id)??"home", saleRefund: getHouseSaleQuote(houseCatalog, h.townId).refund
   })) : [];
-  const townHouses = updated ? listHouses(db).filter(h => h.townId === updated.townId) : [];
+  const townHouses = updated ? listHouses(db).filter(h => h.townId === updated.townId).map(h=>({...h,kind:extraBuildingKind(db,h.id)??"home"})) : [];
   const map = updated ? publicTownMap(db, updated.townId, MODE === "solo") : null;
   if (map) for (const house of townHouses) {
     const cell = map.cells[house.row * 16 + house.column];
@@ -301,6 +321,7 @@ function snapshot(user) {
       cell.image = house.image;
       cell.category = "house";
       cell.houseId = house.id;
+      cell.houseKind = house.kind;
     }
   }
   // 最後才保存本次主畫面結束後的資產基準，讓下個徵稅日使用前次存檔值。
@@ -346,7 +367,8 @@ function snapshot(user) {
     bLeague:updated?arenaOverview(db,user.id,now,retailMap?.configured&&retailMap.cells.some(cell=>cell.key===ARENA_SYMBOL)):null,
     ...projectSnapshotEquipment({db,listEquipmentItems,listEquipmentTransactions},user,updated,equipmentAvailable,equipmentCatalog),
     giftShopAvailable,
-    giftSources:updated?listGiftSources(db,user.id,now):[],
+    giftSources:updated?listGiftSources(db,user.id,now,familyCouponTemplate):[],
+    physicalCouponSaleOptions:updated?listPhysicalCouponSaleOptions(db,user.id,now,familyCouponTemplate):[],
     giftEvents:updated?listGiftEvents(db,user.id):[],
     giftMail:updated?listGiftMail(db,user.id):[],
     mailbox:updated?listMailbox(db,user.id):[],
@@ -360,6 +382,7 @@ function snapshot(user) {
     myShops:myShops.map(s=>({
       ...s,inventory:listShopInventory(db,user.id,s.houseId)
     })),
+    spouseShopHomes:updated&&MODE==="multi"?listSpouseShopHomes(db,user.id):[],
     wholesaleHistory:updated?listWholesaleHistory(db,user.id):[],
     playerShopSales:updated?listPlayerShopSales(db,user.id):[],
     legacyItemActions: updated ? listLegacyItemActions(db,user.id,updated,now) : [],
@@ -377,6 +400,7 @@ function snapshot(user) {
     houseRemodelEvents: updated ? listHouseRemodelEvents(db, user.id) : [],
     townHouses,
     enterpriseReceiptScope:updated?createHash("sha256").update(JSON.stringify([MODE,user.id,user.created_at,user.password_salt])).digest("hex"):null,
+    enterpriseCatalog:updated?{kinds:EXTRA_KINDS,appearanceMultiplier:enterpriseRules.appearanceMultiplier,extraWan:enterpriseRules.extraWan,maxBuildings:enterpriseRules.maxBuildings}:null,
     roomTypes: updated ? ROOM_TYPES : [],
     houseCatalog: updated ? publicHouseCatalog(houseCatalog, updated.townId, ownedHouses.length) : null,
     residents,
@@ -423,6 +447,28 @@ async function handle(req, res) {
     if (req.method === "GET" && path.startsWith("/legacy-assets/")) return safeFile(res, IMG_ROOT, path, "/legacy-assets/");
     if (req.method === "GET" && path === "/api/state") return sendJson(res, 200, snapshot(getUser(req)));
     if (req.method === "GET" && path === "/api/town/preview") return handleTownPreview(url,res);
+    if(req.method==="GET"&&path==="/api/town/news"){
+      const visitor=getUser(req);
+      if(!visitor)throw new HttpError(401,"請先登入");
+      if(!db.prepare("SELECT 1 FROM characters WHERE user_id=?").get(visitor.id))throw new HttpError(400,"請先建立角色");
+      if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      return sendJson(res,200,{news:readTownNews(db)});
+    }
+    if(req.method==="GET"&&path==="/api/family/overview"){
+      const visitor=getUser(req);
+      if(!visitor)throw new HttpError(401,"請先登入");
+      if(MODE!=="multi")throw new HttpError(403,"單機沒有其他玩家可建立家庭");
+      if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      try{return sendJson(res,200,familyRead({db,rules:familyRules,options:familyOptions,userId:visitor.id,params:url.searchParams,now:gameNow()}));}
+      catch(error){throw new HttpError(400,error.message);}
+    }
+    if(req.method==="GET"&&["/api/enterprise/quote","/api/enterprise/overview","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
+      const visitor=getUser(req);
+      if(!visitor)throw new HttpError(401,"請先登入");
+      if(activeOnsenVisit(db,visitor.id))throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+      try{return sendJson(res,200,enterpriseRead({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:visitor.id,path,params:url.searchParams,resaleRules,now:gameNow(),today:calendarDay(gameNow(),GAME_TIMEZONE)}));}
+      catch(error){throw new HttpError(400,error.message);}
+    }
     if (req.method === "GET" && path === "/api/house/visit") {
       const visitor = getUser(req);
       if (!visitor) throw new HttpError(401, "請先登入");
@@ -430,6 +476,7 @@ async function handle(req, res) {
       const houseId = Number(url.searchParams.get("houseId"));
       const slotParam = url.searchParams.get("slot");
       const slot = slotParam === null ? null : Number(slotParam);
+      if(["operation","corporation","resale"].includes(extraBuildingKind(db,houseId)))throw new HttpError(400,"請由企業專用入口訪問");
       try { return sendJson(res, 200, viewRoom(db, visitor.id, houseId, slot)); }
       catch (error) { throw new HttpError(400, error.message); }
     }
@@ -496,6 +543,13 @@ async function handle(req, res) {
         result=useLegacyItem(db,user.id,data.sourceLine,data.requestId,gameNow());
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),itemUseResult:result});
+    }
+
+    if (path === "/api/inventory/coupon/sell") {
+      let result;
+      try {result=sellReceivedCoupon(db,user.id,{sourceLine:data.sourceLine,itemId:data.itemId,requestId:data.requestId,now:gameNow(),couponTemplate:familyCouponTemplate});}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,{...snapshot(user),physicalCouponSaleResult:result});
     }
 
     if (path === "/api/inventory/insurance/buy") return handleInsuranceBuy(res,user,data);
@@ -648,19 +702,17 @@ async function handle(req, res) {
         if(path==="/api/gift/convert")
           result=convertToGift(db,user.id,{
             sourceLine:data.sourceLine,quantity:data.quantity??0,
-            requestId:data.requestId,now,
+            requestId:data.requestId,now,couponTemplate:familyCouponTemplate,
             hasBuilding:(symbol,townId)=>{
               const map=publicTownMap(db,townId,false);
               return map.configured&&map.cells.some(cell=>cell.key===symbol);
             }
           });
-        else {
-          if(data.giftCoupon!==undefined&&data.giftCoupon!==false)throw Error("優惠券附件尚未支援");
-          result=sendGift(db,user.id,{
-            sourceLine:data.sourceLine,quantity:data.quantity,
-            recipientName:data.recipientName,message:data.message,requestId:data.requestId,now,kpointAmount:data.kpointAmount
-          });
-        }
+        else result=sendGift(db,user.id,{
+          sourceLine:data.sourceLine,quantity:data.quantity,
+          recipientName:data.recipientName,message:data.message,requestId:data.requestId,now,
+          giftCoupon:data.giftCoupon===undefined?false:data.giftCoupon,couponTemplate:familyCouponTemplate,kpointAmount:data.kpointAmount
+        });
       }catch(error){throw new HttpError(400,error.message);}
       return sendJson(res,200,{...snapshot(user),giftResult:result});
     }
@@ -686,6 +738,22 @@ async function handle(req, res) {
       return bankRoutes.handleLoan(path,res,user,data);
     }
 
+    if(path==="/api/family/action"){
+      if(MODE!=="multi")throw new HttpError(403,"單機沒有其他玩家可建立家庭");
+      const now=gameNow();let result;
+      try{result=familyWrite({db,rules:familyRules,options:familyOptions,jobs,userId:user.id,data,now,today:calendarDay(now,GAME_TIMEZONE),couponTemplate:familyCouponTemplate});}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,{...snapshot(user),familyResult:result});
+    }
+    if(["/api/enterprise/build","/api/enterprise/remodel","/api/enterprise/action","/api/enterprise/resale","/api/enterprise/manufacture"].includes(path)){
+      const now=gameNow();let result;
+      try{result=enterpriseWrite({db,rules:enterpriseRules,catalog:houseCatalog,jobs,userId:user.id,path,data,now,today:calendarDay(now,GAME_TIMEZONE),resaleRules});}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,{...snapshot(user),enterpriseResult:result});
+    }
+    if(["/api/house/room/config","/api/house/room/post","/api/house/room/delete"].includes(path)&&
+       ["operation","corporation","resale"].includes(extraBuildingKind(db,data.houseId)))
+      throw new HttpError(400,"請由企業專用入口操作");
     if (path === "/api/house/room/config") {
       let result;
       try { result = setRoomSlots(db, user.id, data.houseId, data.slots, gameNow()); }
@@ -720,6 +788,7 @@ async function handle(req, res) {
     }
 
     if (path === "/api/house/remodel") {
+      if(extraBuildingKind(db,data.houseId))throw new HttpError(400,"追加建物請使用企業改裝入口");
       let result;
       try {
         result = remodelHouse(db, houseCatalog, user.id, data.houseId,

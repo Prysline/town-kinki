@@ -1,7 +1,7 @@
 import { displayRetailItemName } from "../retail-item-translations.js";
 
 // Mailbox presentation only; ownership, send/delete, and API remain in app/server.
-export function createMailboxView({getState,el,text,deleteMailboxMessage}){
+export function createMailboxView({getState,el,text,deleteMailboxMessage,mailActions=()=>{}}){
   function renderMailbox(){
     const state=getState();
     if(!state?.character)return;
@@ -19,7 +19,7 @@ export function createMailboxView({getState,el,text,deleteMailboxMessage}){
         const body=document.createElement("p");body.className="small";
         body.textContent=mail.message;
         item.append(heading,body);
-        if(mail.type==="gift"&&mail.giftName){
+        if(mail.giftName){
           const gift=document.createElement("p");gift.className="small";
           gift.textContent="禮品：「"+displayRetailItemName(mail.giftName)+"」×"+mail.quantity+" 回（日）";
           item.append(gift);
@@ -29,6 +29,7 @@ export function createMailboxView({getState,el,text,deleteMailboxMessage}){
           points.textContent="K 點附件："+mail.kpointAmount+" 點";item.append(points);
         }
         const remove=document.createElement("button");
+        mailActions(item,mail);
         remove.type="button";remove.textContent="刪除這封信";
         remove.addEventListener("click",()=>deleteMailboxMessage(mail.id));
         item.append(remove);

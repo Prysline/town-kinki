@@ -3,7 +3,7 @@
 import {recordBankEntry} from "./banking.mjs";
 import {requireClassroomCreditCard} from "./legacy-credit.mjs";
 import {insuranceCoverage,DAY_MS} from "./inventory.mjs";
-import {getRoomSlots,roomCapacity} from "./rooms.mjs";
+import {getRoomSlots,roomCapacity,spouseHomeAccess} from "./rooms.mjs";
 import {defaultStorePrice,storePriceRange} from "./wholesale.mjs";
 import {activeCouponGiftSlots} from "./inventory-life.mjs";
 
@@ -12,8 +12,9 @@ export const PLAYER_STORE_MAX_QUANTITY=5;
 const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
 const MAX=Number.MAX_SAFE_INTEGER;
 function priceFor(row,category){
-  const minMax=storePriceRange(row.unit_price,category);
-  const price=row.sale_price??defaultStorePrice(row.unit_price,category);
+  const zero=row.manufactured&&row.unit_price===0;
+  const minMax=zero?{min:0,max:0}:storePriceRange(row.unit_price,category);
+  const price=row.sale_price??(zero?0:defaultStorePrice(row.unit_price,category));
   if(!Number.isSafeInteger(price)||price<minMax.min||price>minMax.max)
     throw new Error("玩家商店販售價格超出原版上下限");
   return {price,...minMax};
@@ -97,8 +98,8 @@ export function viewPlayerStore(db,buyerId,houseId){
   // 屋主先啟用住宅 type 1 並設定分類；此函式不暴露完整店鋪 raw_fields_json。
   const store=requireStore(db,buyerId,houseId);
   const rows=db.prepare([
-    "SELECT sku,category,name,unit_price,quantity,sale_price",
-    "FROM player_shop_stock WHERE house_id=? ORDER BY category,name LIMIT 100"
+    "SELECT sku,category,name,unit_price,quantity,sale_price,manufactured",
+    "FROM player_shop_all_stock WHERE house_id=? ORDER BY category,name"
   ].join(" ")).all(houseId);
   return {
     houseId,owner:buyerId===store.owner_user_id,ownerName:store.owner_name,
@@ -106,7 +107,7 @@ export function viewPlayerStore(db,buyerId,houseId){
     items:rows.map(item=>({
       sku:item.sku,name:item.name,category:item.category,stock:item.quantity,
       basePrice:item.unit_price,...priceFor(item,store.category),
-      customPrice:item.sale_price!==null
+      customPrice:item.sale_price!==null,manufactured:Boolean(item.manufactured)
     }))
   };
 }
@@ -114,21 +115,21 @@ export function setPlayerStorePrice(db,userId,{
   houseId,sku,price
 }={}){
   if(typeof sku!=="string"||!sku||sku.length>100||
-    !Number.isSafeInteger(price)||price<=0)
+    !Number.isSafeInteger(price)||price<0)
     throw new Error("請輸入有效的原版商品售價");
   db.exec("BEGIN IMMEDIATE");
   try{
     const store=requireStore(db,userId,houseId);
-    if(store.owner_user_id!==userId)throw new Error("只有店主可設定商品售價");
+    if(store.owner_user_id!==userId&&!spouseHomeAccess(db,userId,{id:store.house_id,owner_user_id:store.owner_user_id}))throw new Error("只有店主或配偶可設定商品售價");
     const item=db.prepare([
-      "SELECT unit_price,quantity FROM player_shop_stock",
+      "SELECT unit_price,quantity,manufactured FROM player_shop_all_stock",
       "WHERE house_id=? AND sku=?"
     ].join(" ")).get(houseId,sku);
     if(!item)throw new Error("商店倉庫沒有這件可定價的商品");
-    const {min,max}=storePriceRange(item.unit_price,store.category);
+    const {min,max}=item.manufactured&&item.unit_price===0?{min:0,max:0}:storePriceRange(item.unit_price,store.category);
     if(price<min||price>max)
       throw new Error("原版售價需在進貨原價的十分之一至三倍之間");
-    db.prepare("UPDATE player_shop_stock SET sale_price=? WHERE house_id=? AND sku=?")
+    db.prepare("UPDATE "+(item.manufactured?"player_manufactured_stock":"player_shop_stock")+" SET sale_price=? WHERE house_id=? AND sku=?")
       .run(price,houseId,sku);
     db.exec("COMMIT");
     return {houseId,sku,price,min,max};
@@ -175,11 +176,11 @@ export function buyPlayerStore(db,userId,{
         payment,cashback:prev.cashback,sourceLine:prev.source_line,replayed:true};
     }
     const store=requireStore(db,userId,houseId);
-    const stock=db.prepare("SELECT * FROM player_shop_stock WHERE house_id=? AND sku=?")
+    const stock=db.prepare("SELECT * FROM player_shop_all_stock WHERE house_id=? AND sku=?")
       .get(houseId,sku);
     if(!stock||stock.quantity<quantity)
       throw new Error("店鋪沒有上架這項商品或庫存不足");
-    const fields=assertRaw(stock);
+    const fields=assertRaw(stock),table=stock.manufactured?"player_manufactured_stock":"player_shop_stock";
     const unitPrice=priceFor(stock,store.category).price;
     const total=BigInt(unitPrice)*BigInt(quantity);
     const perUnit=Number(fields[21]);
@@ -237,10 +238,10 @@ export function buyPlayerStore(db,userId,{
     }
     // 原表 quantity CHECK > 0；售罄要直接刪除，而非先更新成 0。
     const changed=quantity===stock.quantity?
-      db.prepare("DELETE FROM player_shop_stock WHERE house_id=? AND sku=? AND quantity=?")
+      db.prepare("DELETE FROM "+table+" WHERE house_id=? AND sku=? AND quantity=?")
         .run(houseId,sku,quantity).changes:
       db.prepare([
-        "UPDATE player_shop_stock SET quantity=quantity-?,raw_fields_json=?",
+        "UPDATE "+table+" SET quantity=quantity-?,raw_fields_json=?",
         "WHERE house_id=? AND sku=? AND quantity>=?"
       ].join(" ")).run(quantity,JSON.stringify(
         fields.map((value,index)=>index===24?String(stock.quantity-quantity):value)

@@ -1,5 +1,3 @@
-import {initCharacterEvents} from "../src/events.mjs";
-import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -7,6 +5,8 @@ import {DatabaseSync} from "node:sqlite";
 import {decodeLegacyText} from "../src/engine.mjs";
 import {initLegacyItemUseTables,listLegacyItemActions} from "../src/legacy-item-use.mjs";
 import {initBankTables} from "../src/banking.mjs";
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import {parseLegacyInsurance,inventoryOverview,hasActiveHealthInsurance,buyHealthInsurance,DAY_MS} from "../src/inventory.mjs";
 import {parseLegacyRetailCatalog,retailItemDetails,initRetailTables,ensureRetailDay,listRetailStock,buyRetailItem,listRetailPurchases} from "../src/retail.mjs";
 const original=decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url)));

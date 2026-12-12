@@ -57,7 +57,7 @@ export function renderRoadTravelView({state,el,displayRetailItemName,roadTravelB
         " → "+(state.towns.find(x=>x.id===trip.toTownId)?.name??trip.toTownId)+
         "｜"+(trip.byBus?"巴士":displayRetailItemName(trip.vehicleName))+
         " "+trip.seconds+"秒"+(trip.byBus?"｜車資"+trip.farePaid+"元":"")+
-        (trip.accident?"｜事故耐久−1":"")+
+        (trip.accident?(trip.durabilityAfter===null?"｜事故未扣耐久":"｜事故耐久−1"):"")+
         (trip.rerouted?"｜事故加迷路，四城重新抽選"+
           (trip.toTownId===trip.requestedToTownId?"（剛好原地）":"（實際改道）"):
           trip.lost?"｜觸發迷路但未改道":"");

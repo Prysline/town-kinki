@@ -305,7 +305,8 @@ async function assertTownOverview(cdp){
     return {town:heading.textContent,expected:s.towns.find(t=>t.id===s.character.townId).name,clock:clock.textContent,
       formatted:format.format(new Date(instant)),drift:Math.abs(s.gameTimeMs-instant),
       width:innerWidth,columns:getComputedStyle(nav).gridTemplateColumns.split(' ').length,
-      controls:buttons.map(e=>({height:e.getBoundingClientRect().height,inside:e.getBoundingClientRect().left>=r.left-1&&e.getBoundingClientRect().right<=r.right+1,facility:e.dataset.facility})),
+      familyExpected:Boolean(s.mode==="multi"&&s.character&&s.enterpriseReceiptScope),
+      controls:buttons.map(e=>({height:e.getBoundingClientRect().height,inside:e.getBoundingClientRect().left>=r.left-1&&e.getBoundingClientRect().right<=r.right+1,facility:e.dataset.facility,visible:e.checkVisibility()})),
       axes:map.querySelectorAll('.map-axis').length,cells:map.querySelectorAll('button.map-cell').length,
       cellWidth:map.querySelector('button.map-cell').getBoundingClientRect().width,
       hint:getComputedStyle(document.querySelector('#town-map-scroll-hint')).display};
@@ -314,8 +315,15 @@ async function assertTownOverview(cdp){
   assert.equal(a.clock,a.formatted,"heading uses server timezone, not browser timezone");
   assert.ok(a.drift<10000,"heading clock must match server snapshot: "+JSON.stringify(a));
   assert.equal(a.columns,a.width<=800?3:a.width<=1100?4:6);
-  assert.equal(a.controls.length,11);
-  assert.ok(a.controls.every(c=>c.height>=44&&c.inside&&c.facility),JSON.stringify(a.controls));
+  const originalControls=a.controls.filter(c=>c.facility!=="family-panel");
+  assert.equal(originalControls.length,11);
+  assert.deepEqual(originalControls.map(c=>c.facility),["jobs-panel","inventory-panel","bank-panel","mail-panel","hospital-panel","dining-panel","housing-panel","school-panel","gym-panel","street-fight-panel","c-league-panel"]);
+  assert.ok(originalControls.every(c=>c.visible&&c.height>=44&&c.inside&&c.facility),JSON.stringify(a.controls));
+  const familyControls=a.controls.filter(c=>c.facility==="family-panel");
+  assert.equal(familyControls.length,1);
+  assert.equal(familyControls[0].visible,a.familyExpected,"家庭入口符合實際多人及角色權限範圍");
+  if(a.familyExpected)assert.ok(familyControls[0].height>=44&&familyControls[0].inside,JSON.stringify(familyControls));
+  assert.equal(a.controls.filter(c=>c.visible).length,11+Number(a.familyExpected));
   assert.equal(a.axes,29);assert.equal(a.cells,192);assert.equal(a.cellWidth,34);
   assert.equal(a.hint==="none",a.width>800);
 }
@@ -550,7 +558,8 @@ async function housingOffice(cdp,mode,manifest){
         if(available<total)expected.push(['付款狀態','餘額不足']);
       }
       const controls=[...panel.querySelectorAll('button,select,input,summary')].filter(x=>x.checkVisibility());
-      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.length+' / '+c.maxNormalHouses,
+      return {count:e('house-count').textContent,expectedCount:'一般住宅：'+s.houses.filter(h=>h.kind==='home').length+' / 1；全部建物：'+s.houses.length+' / 5',
+        normalLimit:c.maxNormalHouses,totalLimit:s.enterpriseCatalog.maxBuildings,canBuild:c.canBuild,expectedCanBuild:s.houses.length===0,
         designs:[...e('house-design').options].map(x=>({id:x.value,disabled:x.disabled})),
         expectedDesigns:c.designs.map(x=>({id:x.id,disabled:!x.supported})),
         ranks:[...e('house-interior').options].map(x=>x.value),expectedRanks:c.interiorOptions.map(x=>String(x.rank)),
@@ -564,7 +573,9 @@ async function housingOffice(cdp,mode,manifest){
         remodel:e('house-remodel-events').querySelectorAll('li').length,expectedRemodel:(s.houseRemodelEvents||[]).length,
         overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+8};
     })()`);
-    assert.equal(a.count,a.expectedCount);assert.deepEqual(a.designs,a.expectedDesigns);
+    assert.equal(a.count,a.expectedCount);
+    assert.equal(a.normalLimit,1);assert.equal(a.totalLimit,5);assert.equal(a.canBuild,a.expectedCanBuild);
+    assert.deepEqual(a.designs,a.expectedDesigns);
     assert.deepEqual(a.ranks,a.expectedRanks);assert.deepEqual(a.rows,a.expected);
     assert.equal(a.disabled,a.expectedDisabled);assert.equal(a.owned,a.expectedOwned);
     assert.equal(a.history,a.expectedHistory);assert.equal(a.remodel,a.expectedRemodel);

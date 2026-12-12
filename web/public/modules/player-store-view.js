@@ -10,7 +10,7 @@ export function renderPlayerStoreView({body,view,getState,money,openWholesale,bu
     "｜目前 "+shop.items.length+" 種上架商品；普通存款／現金結帳。":
     "屋主尚未完成這間玩家商店的分類與店名設定。";
   body.append(note);
-  if(view.owner){
+  if(view.owner||view.spouse){
     const go=document.createElement("button");
     go.type="button";go.textContent="前往問屋／管理商店庫存";
     go.addEventListener("click",()=>openWholesale(view.houseId));
@@ -71,9 +71,9 @@ export function renderPlayerStoreView({body,view,getState,money,openWholesale,bu
     });
     update();
     tile.append(title,hint,qtyLabel,payLabel,quote,button);
-    if(view.owner){
+    if(view.owner||view.spouse){
       const priceLabel=document.createElement("label");
-      priceLabel.textContent="店主調整單價（"+money(item.min)+"～"+money(item.max)+"）";
+      priceLabel.textContent="店主／配偶調整單價（"+money(item.min)+"～"+money(item.max)+"）";
       const price=document.createElement("input");
       price.type="number";price.min=String(item.min);price.max=String(item.max);
       price.step="1";price.value=String(item.price);

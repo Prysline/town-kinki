@@ -2,7 +2,7 @@
 export function renderCouponShopView({state,el,text,displayRetailItemName,getPendingCoupon,couponOwner,couponRedemptionBusy,submitCouponRedemption}){
   const available=state.couponShopAvailable===true;
   text("coupon-shop-status",available?
-    "目前城鎮有原版優惠券兌換所；使用 Web 事件取得的點數兌換獎品。":
+    "目前城鎮有原版優惠券兌換所；使用本人有效優惠券點數兌換獎品。":
     "目前城鎮沒有「優惠券兌換所」。可在單機地圖編輯器放置該原版建築，或前往已有兌換所的城鎮。");
   const target=el("coupon-rewards");
   target.replaceChildren();

@@ -1,3 +1,4 @@
+import {carryInventorySourcePrice} from "./inventory-price-source.mjs";
 import { heldInventoryRows,inventoryLife } from "./inventory-life.mjs";
 // recycle.cgi：全玩家共用二手貨架與真實資產交易，僅修改 Web 來源的 33 欄。
 export const RECYCLE_SYMBOL="リサイ";
@@ -6,7 +7,7 @@ export const RECYCLE_LIFETIME_MS=7*86400000;
 export const RECYCLE_SELL_MAX=200000;
 export const RECYCLE_WAIT_MS=30*60000;
 const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
-const OWNED=new Set(["__web_retail__","__web_gift__","__web_recycle__","__web_store__"]);
+const OWNED=new Set(["__web_retail__","__web_gift__","__web_recycle__","__web_store__","__web_resale__"]);
 function check(userId,requestId,now,hasBuilding){
   if(!Number.isSafeInteger(userId)||userId<1||typeof requestId!=="string"||
      !REQUEST.test(requestId)||!Number.isSafeInteger(now)||now<=0||
@@ -30,6 +31,10 @@ export function initRecycleTables(db){
     "source_line INTEGER NOT NULL,name TEXT NOT NULL,amount INTEGER NOT NULL,",
     "created_at INTEGER NOT NULL,UNIQUE(user_id,request_id));"
   ].join(" "));
+  // Keep the original price evidence when a previously repriced item changes owner.
+  // Old listings have no proof; never infer the source price from the resale price.
+  if(!db.prepare("PRAGMA table_info(recycle_listings)").all().some(c=>c.name==="resale_source_price"))
+    db.exec("ALTER TABLE recycle_listings ADD COLUMN resale_source_price INTEGER");
 }
 function validateRaw(row){
   if(!row||!OWNED.has(row.original_id))
@@ -142,12 +147,15 @@ export function sellToRecycle(db,userId,{sourceLine,requestId,now,hasBuilding}={
     if(db.prepare("UPDATE characters SET money=money+? WHERE user_id=? AND money<=?")
       .run(payout,userId,Number.MAX_SAFE_INTEGER-payout).changes!==1)
       throw new Error("出售收入會讓現金超出安全範圍");
+    const sourcePrice=carryInventorySourcePrice(row,f);
+    if(sourcePrice!==null&&(!Number.isSafeInteger(sourcePrice)||sourcePrice<0))
+      throw Error("回收物品原始價格來源不正確");
     const l=db.prepare([
       "INSERT INTO recycle_listings(seller_user_id,source_line,category,name,",
-      "quantity,unit,unit_price,sale_price,raw_fields_json,created_at,status)",
-      "VALUES(?,?,?,?,?,?,?,?,?,?,'active')"
+      "quantity,unit,unit_price,sale_price,raw_fields_json,created_at,status,resale_source_price)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,'active',?)"
     ].join(" ")).run(userId,sourceLine,prepared[0],prepared[1],
-      qty,prepared[22],unitPrice,salePrice,JSON.stringify(prepared),now);
+      qty,prepared[22],unitPrice,salePrice,JSON.stringify(prepared),now,sourcePrice);
     prune(db,now);
     return {name:row.original_name,sourceLine,amount:payout,
       newListingId:Number(l.lastInsertRowid)};
@@ -174,12 +182,14 @@ export function buyFromRecycle(db,userId,{listingId,requestId,now,hasBuilding}={
     if(db.prepare("UPDATE recycle_listings SET status='sold' WHERE id=? AND status='active'")
       .run(listingId).changes!==1)
       throw new Error("回收商品已被其他玩家購入");
-    const line=nextLine(db,userId);
+    const line=nextLine(db,userId),sourcePrice=item.resale_source_price??null;
+    if(sourcePrice!==null&&(!Number.isSafeInteger(sourcePrice)||sourcePrice<0))
+      throw Error("回收物品原始價格來源不正確");
     db.prepare([
       "INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,",
-      "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
-      "VALUES(?,'__web_recycle__',?,?,?,?,?,?,?,?,?)"
-    ].join(" ")).run(userId,line,f[0],f[1],f[9],Number(f[21]),f[22],Math.floor(now/1000),0,JSON.stringify(f));
+      "effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json,resale_source_price)",
+      "VALUES(?,'__web_recycle__',?,?,?,?,?,?,?,?,?,?)"
+    ].join(" ")).run(userId,line,f[0],f[1],f[9],Number(f[21]),f[22],Math.floor(now/1000),0,JSON.stringify(f),sourcePrice);
     return {name:item.name,sourceLine:line,amount:-item.sale_price};
   });
 }

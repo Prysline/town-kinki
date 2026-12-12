@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
 import { townTimePhase } from "../public/time-theme.js";
 
 const css=readFileSync(new URL("../public/style.css",import.meta.url),"utf8");
@@ -86,4 +87,57 @@ test("日夜外圍文字、面板文字、頁首與按鈕對比至少 4.5:1",()=
   assert.match(css,/\.card,\.game-shell \.facility-shell\{\s*background:var\(--town-panel-bg\);color:var\(--town-panel-ink\)/);
   assert.match(css,/input,select,textarea\{background-color:#fff;color:#23352d\}/);
   assert.match(css,/\.map-axis\{background:var\(--town-map-axis-bg\);color:var\(--town-map-axis-ink\)\}/);
+});
+
+test("實際 render 時鐘接線先更新色系，再同步實體券倒數，跨時段 tick 沿用同一時鐘",()=>{
+  // Execute the actual app clock declarations, theme function, render prefix and
+  // interval prefix; isolate unrelated UI and use a deterministic real clock.
+  const slice=(from,to)=>{
+    const start=app.indexOf(from),end=app.indexOf(to,start+from.length);
+    assert.ok(start>=0&&end>start,`缺少實際接線 ${from}`);
+    return app.slice(start,end);
+  };
+  const clock=slice("let syncedGameMs=Date.now();","const physicalCouponSaleUI=");
+  const theme=slice("function updateTownTheme() {","\n}");
+  const renderPrefix=slice("function render() {",'  text("mode",');
+  const timerPrefix=slice("setInterval(()=>{\n  updateTownTheme();","  updateInventoryCooldowns();");
+  const sandbox={townTimePhase,realMs:1000000,state:null,
+    document:{documentElement:{dataset:{}}},
+    familyUI:{sync(){}},townNewsUI:{sync(){}},couponMailUI:{sync(){}},
+    samples:[],throwSale:false,soloAtHome:false};
+  const ctx=createContext(sandbox);
+  runInContext(`const Date={now:()=>realMs};
+    ${clock}
+    ${theme}
+    }
+    const physicalCouponSaleUI={
+      sync(){samples.push(["sync",browserGameNow(),document.documentElement.dataset.townTime]);
+        if(throwSale)throw Error("sale DOM failure");},
+      tick(){samples.push(["tick",browserGameNow(),document.documentElement.dataset.townTime]);}
+    };
+    ${renderPrefix}
+    }
+    const setInterval=callback=>{globalThis.clockTick=callback;};
+    ${timerPrefix}
+    },1000);`,ctx);
+  const snapshot=(mode,hour,minute=0)=>{
+    sandbox.state={mode,gameTimeMs:taipei(hour,minute),gameTimeZone:"Asia/Taipei"};
+    runInContext("render()",ctx);
+    assert.equal(sandbox.samples.at(-1)[1],sandbox.state.gameTimeMs);
+  };
+  snapshot("solo",6,59);
+  assert.equal(sandbox.samples.at(-1)[2],"night");
+  snapshot("solo",7);
+  assert.equal(sandbox.samples.at(-1)[2],"morning");
+  snapshot("multi",15,59);
+  assert.equal(sandbox.samples.at(-1)[2],"day");
+  sandbox.realMs+=60000;
+  runInContext("clockTick()",ctx);
+  assert.equal(sandbox.samples.at(-1)[0],"tick");
+  assert.equal(sandbox.samples.at(-1)[1],taipei(16));
+  assert.equal(sandbox.samples.at(-1)[2],"sunset");
+  sandbox.throwSale=true;
+  sandbox.state={mode:"multi",gameTimeMs:taipei(18),gameTimeZone:"Asia/Taipei"};
+  assert.throws(()=>runInContext("render()",ctx),/sale DOM failure/);
+  assert.equal(sandbox.document.documentElement.dataset.townTime,"evening");
 });

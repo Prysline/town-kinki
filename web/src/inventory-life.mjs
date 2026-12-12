@@ -52,7 +52,14 @@ export function heldInventoryRows(db,userId,now=Date.now()){
   ].join(" ")).all(userId):db.prepare(
     "SELECT * FROM legacy_inventory_items WHERE user_id=? ORDER BY source_line"
   ).all(userId);
-  return rows.filter(row=>inventoryLife(row,now).visible);
+  return withoutFamilyExhausted(db,rows).filter(row=>inventoryLife(row,now).visible);
+}
+
+// Feeding has immediate removal semantics, independent of the ordinary item-use timer.
+export function withoutFamilyExhausted(db,rows){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_food_exhausted'").get())return rows;
+  const retired=db.prepare("SELECT 1 FROM family_food_exhausted WHERE item_id=?");
+  return rows.filter(row=>!retired.get(row.id));
 }
 
 // Active coupon balance lives in the sole ledger, not a fabricated inventory row.

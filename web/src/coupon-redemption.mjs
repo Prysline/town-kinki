@@ -1,5 +1,5 @@
 // 原版 coupon.cgi::coupon_do：依獎品行序＋名稱核對、扣「クーポン」點數、
-// 完整 33 欄獎品入庫。Web 此階段只扣 character_coupons 的「事件所得」點數；
+// 完整 33 欄獎品入庫。Web 只扣 character_coupons 的可兌換點數（事件及合法移轉）；
 // 原始 mono.cgi 匯入券仍為唯讀封存，不合併或隱性扣除。
 import {initLegacyInventoryTables} from "./legacy-inventory.mjs";
 import {getCouponBalance} from "./events.mjs";
@@ -101,7 +101,7 @@ export function redeemEventCoupon(db,userId,catalog,{
       throw new Error("Web 事件優惠券點數不足；原版匯入券仍為唯讀封存");
     if(activeOrdinarySlots(db,userId,now)>=COUPON_INVENTORY_LIMIT)
       throw new Error("一般持有物已達 25 格限制");
-    // 僅角色持有的 Web 事件券可花費；舊版匯入 mono.cgi 不讀寫、不累計。
+    // 僅角色主動券帳可花費；未轉換的實體收到券及舊版匯入 mono.cgi 不扣除。
     const changed=db.prepare([
       "UPDATE character_coupons SET quantity=quantity-?",
       "WHERE user_id=? AND quantity>=?"
