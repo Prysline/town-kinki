@@ -4,6 +4,7 @@
 import {readLegacyMonoOrder,planLegacyMonoItemWriteback,persistLegacyMonoItemViewWriteback} from "./legacy-mono-order.mjs";
 import {resolvePurchasedDirectSaleCandidate,resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate} from "./inventory-direct-sale-retail.mjs";
 import {MEAL_COOLDOWN_MS} from "./dining.mjs";
+import {clearExhaustedCouponOnInventoryOpen} from "./inventory-life.mjs";
 import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
 
 const REQUEST=/^[A-Za-z0-9_-]{8,80}$/;
@@ -145,6 +146,26 @@ export function prepareOrdinaryInventorySaleForms(db,userId,now){
     return {writeback,items,confirmedTargets};
   }catch(error){
     db.exec("ROLLBACK TO ordinary_sale_item_view; RELEASE ordinary_sale_item_view");
+    throw error;
+  }
+}
+
+// Compose the already formal inventory/open contract with the reviewed
+// ordinary item-page writeback, without adding a second route or sale.
+// A null writeback is an unproven ordinary inventory, not a failure of
+// the independently supported coupon ledger. A real write fault rolls
+// back both writes. Sale projections remain separate read-only GETs.
+export function openInventoryWithOrdinaryWriteback(db,userId,now){
+  if(!positive(userId)||!positive(now)||now<1000||db.prepare("PRAGMA foreign_keys").get().foreign_keys!==1)
+    throw Error("無效本人持有物開啟請求");
+  db.exec("SAVEPOINT inventory_open_with_ordinary");
+  try{
+    const result=clearExhaustedCouponOnInventoryOpen(db,userId,now);
+    persistLegacyMonoItemViewWriteback(db,userId,now);
+    db.exec("RELEASE inventory_open_with_ordinary");
+    return result;
+  }catch(error){
+    db.exec("ROLLBACK TO inventory_open_with_ordinary; RELEASE inventory_open_with_ordinary");
     throw error;
   }
 }

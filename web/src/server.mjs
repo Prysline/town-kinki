@@ -69,7 +69,7 @@ import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
-import { inventorySlotUsage,clearExhaustedCouponOnInventoryOpen } from "./inventory-life.mjs";
+import { inventorySlotUsage } from "./inventory-life.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL} from "./vending.mjs";
 import {createRetailRoutes} from "./routes/retail.mjs";
@@ -94,7 +94,7 @@ import {createTrainingRoutes} from "./routes/training.mjs";
 import { legacyPlayerIcon } from "./appearance.mjs";
 import { initLegacyItemUseTables, listLegacyItemActions, listLegacyItemUseHistory, useLegacyItem } from "./legacy-item-use.mjs";
 import {reserveLegacyInventoryReceiptHistory} from "./legacy-inventory-identity.mjs";
-import {initInventoryDirectSaleTables} from "./inventory-direct-sale-transaction.mjs";
+import {initInventoryDirectSaleTables,openInventoryWithOrdinaryWriteback} from "./inventory-direct-sale-transaction.mjs";
 import {handleInventoryDirectSalePost,handleInventoryDirectSaleGet} from "./routes/inventory-direct-sale.mjs";
 import { initBankTables, settleBankInterest, bankOverview, bankLedger, recordBankEntry, BANK_TRANSFER_LIMIT, NEW_MEMBER_DAYS, NEW_MEMBER_TRANSFER_LIMIT, bankLoanOverview, bankTaxOverview, refreshBankTaxSnapshot } from "./banking.mjs";
 import {createBankRoutes} from "./routes/bank.mjs";
@@ -509,7 +509,10 @@ async function handle(req, res) {
     if (path === "/api/inventory/open") {
       if(Object.keys(data).length)throw new HttpError(400,"開啟持有物不接受外部條件");
       if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
-      return sendJson(res,200,clearExhaustedCouponOnInventoryOpen(db,user.id,gameNow()));
+      let result;
+      try{result=openInventoryWithOrdinaryWriteback(db,user.id,gameNow());}
+      catch(error){throw new HttpError(400,error.message);}
+      return sendJson(res,200,result);
     }
 
     // Ordinary direct sale: authenticated POST, Origin and bath guards already ran.
