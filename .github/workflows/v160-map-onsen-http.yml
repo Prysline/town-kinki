@@ -1,0 +1,85 @@
+name: V160 M87 M88 actual HTTP and A guard (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v160-map-onsen-http-20261212']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            target: 6c5982d268ca66d609196680f321cdd3990bd722
+            tree: 71d20c8631e2e2ac99954974e66cfd11262f475c
+            server: 142ea7512fff92194a0296c49fd67782b89022b2
+          - label: middle
+            target: aee375fc9f8f9069eff7720c30d57bd2e5377a70
+            tree: 77dca412735fc37a6e016eeddf3f40fa458e21ee
+            server: 02a234ad8a4e355fd351e32e7b0bb80ee046f426
+          - label: after
+            target: 8a98d45005336e5cdb1214e499701b60e4cce856
+            tree: 8f6ad80519fce9ff1a79f59d79cd4f6fb7f72ca4
+            server: a8e556149b855d84532eaf734b8c9e54f1e3f14b
+          - label: m89
+            target: 035725e07e02cd3a398b4c5ae23a7fe436efd6d3
+            tree: 764765b843dbec25bb62fc008ad036c45ae6e700
+            server: f76dc2dbc6e9a214923b674fdbf559bfd65d9491
+          - label: coupon
+            target: c175513a7652ae85be07a1ebec857be4895cbf70
+            tree: 5d624b50e58638742b359c0c4f03f88f6e9c796f
+            server: 73880de1d5a59076d6eab054739dc08d65d179c8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact target and actual HTTP
+        env:
+          LABEL: ${{ matrix.label }}
+          TARGET: ${{ matrix.target }}
+          TREE: ${{ matrix.tree }}
+          SERVER: ${{ matrix.server }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v160-map-onsen"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V160_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin web/src/server.mjs "$SERVER"
+          pin town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd
+          pin web/src/onsen-source.mjs eeba9d53d55783d7b828fcde113f3b8f007672cc
+          pin web/src/onsen.mjs e595662494ea36596b6fc21c70377ddaa4a82b28
+          pin web/src/solo-starter-town.mjs a030db69a35e1c90472ab166db96662f4b020b65
+          pin web/src/town-map.mjs 4dbb821bf8319fe3181f767cce9f528f8b44f4b6
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          if [ "$LABEL" != before ]; then
+            pin web/src/routes/map-mutation.mjs cd2d716ae55e715e5e94c67050cb8e95c3bb0b7e
+          fi
+          if [ "$LABEL" = after ] || [ "$LABEL" = m89 ] || [ "$LABEL" = coupon ]; then
+            pin web/src/onsen-boundary.mjs 38da5a930d0423503e383e79939e0b6b9f23cc14
+          fi
+          if [ "$LABEL" = m89 ] || [ "$LABEL" = coupon ]; then
+            pin web/src/routes/solo-delete.mjs 9257503eef01f6f48b835bc9bce76fb5d6e387e1
+          fi
+          if [ "$LABEL" = coupon ]; then
+            pin web/src/inventory-life.mjs 8a0bb03e7753cb3d75f22eb6c276cea79fe9e178
+            pin web/src/legacy-item-use.mjs a49bef82ade5163c17da93414b3a68bf8636c5e5
+          fi
+          echo V160_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v160-map-onsen-http.mjs"
+          code=0
+          V160_LANE="$LABEL" TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v160-map-onsen-http.mjs" || code=$?
+          echo V160_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
