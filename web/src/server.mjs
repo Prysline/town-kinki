@@ -536,6 +536,7 @@ async function handle(req, res) {
     if (path === "/api/hospital/treat") return handleHospitalTreat(res,user);
 
     if (path === "/api/inventory/open") {
+      if(Object.keys(data).length)throw new HttpError(400,"開啟持有物不接受外部條件");
       if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
       return sendJson(res,200,clearExhaustedCouponOnInventoryOpen(db,user.id,gameNow()));
     }

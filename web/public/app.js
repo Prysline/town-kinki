@@ -204,8 +204,7 @@ let activeProfileView="status";
 function openInventoryCouponLedger(){
   const scope=state?.enterpriseReceiptScope;
   if(!scope||!state.character)return;
-  // This explicit user gesture mirrors basic.cgi::item; render() is passive.
-  // No snapshot response is applied, so a delayed reply cannot overwrite a new account.
+  // Explicit original item-page gesture, never a passive render or stale state reply.
   api("inventory/open",{}).catch(error=>{
     if(state?.enterpriseReceiptScope===scope)notify(error.message,true);
   });
@@ -285,7 +284,8 @@ function goToFacility(panelId) {
   if(!target||!state?.character)return;
   const pane=target.closest(".facility-pane");
   if(pane)selectFacilityTab(pane.id.slice("facility-pane-".length));
-  if(target.closest("#inventory-panel")){selectProfileView("inventory");openInventoryCouponLedger();}
+  if(target.closest("#inventory-panel"))selectProfileView("inventory");
+  if(target.closest("#inventory-panel"))openInventoryCouponLedger();
   target.scrollIntoView({behavior:"smooth",block:"start"});
   target.classList.add("facility-focused");
   target.setAttribute("tabindex","-1");
