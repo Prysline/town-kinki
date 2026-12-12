@@ -8676,7 +8676,7 @@ test("A13.99 actual HTTP shared inventory open: strict second, ordinary writebac
     const opened=await api(srv.url,"inventory/open",{},login.cookie);assert.equal(opened.status,200);assert.deepEqual(opened.result,{removed:true});
     assert.deepEqual(items(),expired.items.filter(x=>x.id!==hidden.id));
     assert.deepEqual(usage(),expired.usage.filter(x=>x.user_id!==hidden.user_id||x.source_line!==hidden.source_line));
-    assert.deepEqual(order().filter(x=>x.item_id===visible.id),[{item_id:visible.id,position:1}]);
+    assert.deepEqual(order().filter(x=>x.item_id===visible.id).map(x=>({...x})),[{item_id:visible.id,position:1}]);
     assert.deepEqual(ledger(),expired.ledger.filter(x=>x.user_id!==hidden.user_id));
     assert.deepEqual(refs(),before.refs);
     const after=await api(srv.url,"inventory/direct-sale",undefined,login.cookie);assert.equal(after.status,200,JSON.stringify(after.result));
