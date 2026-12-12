@@ -1,0 +1,69 @@
+name: V158 independent M85 M86 actual HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v158-m85-m86-http-20261212']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            target: 2f6f9ba4c43a3d506e9c99a1a421b690b1bf1d80
+            tree: d8e311d11eae46820a5f926c706737fa129cc868
+            server: cf9411cce7d7a4d4a8a29cdea29106d179fb5b0a
+          - label: middle
+            target: 57e9b1ff699365d36d74160e5ed8edd463cdf6f7
+            tree: 694e9a43d61cb7483175028a8417daf6394ce8b6
+            server: 631ce19c3cdb4f0711a18ef2b6202658317e1a72
+          - label: after
+            target: 6c5982d268ca66d609196680f321cdd3990bd722
+            tree: 71d20c8631e2e2ac99954974e66cfd11262f475c
+            server: 142ea7512fff92194a0296c49fd67782b89022b2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed target and actual HTTP
+        env:
+          TZ: UTC
+          LABEL: ${{ matrix.label }}
+          TARGET: ${{ matrix.target }}
+          TREE: ${{ matrix.tree }}
+          SERVER: ${{ matrix.server }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v158-m85-m86"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V158_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin web/src/server.mjs "$SERVER"
+          pin web/src/http-json.mjs 9e8cff9b43d258cfc0ef7008561712cf2116b378
+          pin web/src/session-identity.mjs f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915
+          pin web/src/town-storage.mjs b9f4e27d90159e0287cc8d15a3fb8adf05fde103
+          pin web/src/town-map.mjs 4dbb821bf8319fe3181f767cce9f528f8b44f4b6
+          if [ "$LABEL" != before ]; then
+            pin web/src/routes/town-preview.mjs acbe245a6d191daea644f0abbd15980e97bfbd24
+          fi
+          if [ "$LABEL" = after ]; then
+            pin web/src/routes/account.mjs 75f9fd9b925439d9dab418409ae3a72231be566c
+          fi
+          echo V158_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v158-m85-m86-http.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v158-m85-m86-http.mjs" || code=$?
+          echo V158_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
