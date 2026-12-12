@@ -10,13 +10,15 @@ import {createSessionIdentity} from "./session-identity.mjs";
 import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
 import {createCharacterMutator} from "./character-mutation.mjs";
 import {createCharacterRoute} from "./routes/character.mjs";
+import {createAccountRoutes} from "./routes/account.mjs";
+import {createTownPreviewRoute} from "./routes/town-preview.mjs";
 import {listOtherTownResidents,projectResidentJob} from "./resident-projection.mjs";
 import {createCharacterStore} from "./character-store.mjs";
 import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   TOWNS, WORK_COOLDOWN_MS, decodeLegacyText, parseLegacyJobs,
@@ -400,10 +402,10 @@ const {handleCraftingMake}=createCraftingRoutes({db,craftingCatalog,gameNow,snap
 
 const {handleRoadStart,handleRoadArrive}=createRoadRoutes({db,roadSource,gameNow,snapshot,sendJson,HttpError});
 
-const safeUsername = str => typeof str === "string" && /^[\p{L}\p{N}_]{2,24}$/u.test(str) && !str.startsWith("__");
 const handleCharacter=createCharacterRoute({getCharacter,addCharacter,createCharacterData,gameNow,snapshot,sendJson,HttpError});
 const handleSoloTime=createSoloTimeRoute({db,MODE,getCharacter,gameNow,getCockroachChallenge,advanceSoloClock,snapshot,sendJson,HttpError});
-const safePassword = str => typeof str === "string" && str.length >= 8 && str.length <= 128;
+const handleTownPreview=createTownPreviewRoute({db,TOWNS,publicTownMap,sendJson,HttpError});
+const {handleRegister,handleLogin,handleLogout}=createAccountRoutes({db,MODE,passwordHash,newSession,clearSession,snapshot,sendJson,HttpError});
 
 const safeFile=createStaticFileSender(STATIC_ROOT);
 
@@ -421,24 +423,7 @@ async function handle(req, res) {
     if (req.method === "GET" && path.startsWith("/static/")) return safeFile(res, STATIC_ROOT, path, "/static/");
     if (req.method === "GET" && path.startsWith("/legacy-assets/")) return safeFile(res, IMG_ROOT, path, "/legacy-assets/");
     if (req.method === "GET" && path === "/api/state") return sendJson(res, 200, snapshot(getUser(req)));
-    if (req.method === "GET" && path === "/api/town/preview") {
-      const param=url.searchParams.get("townId");
-      if(param!==null&&!/^[0-3]$/.test(param))
-        throw new HttpError(400,"不存在的城鎮");
-      const townId=param===null?0:Number(param);
-      const map=publicTownMap(db,townId,false);
-      // 未登入只取得允許的顯示欄位：不含 raw、調色盤、私人角色資料。
-      return sendJson(res,200,{
-        towns:TOWNS.map(({id,name})=>({id,name})),
-        map:{
-          townId,configured:map.configured,background:map.background,
-          cells:map.cells.map(({index,row,column,label,image,category})=>({
-            index,row,column,label:category==="unknown"?"未識別的街區符號":label,
-            image,category
-          }))
-        }
-      });
-    }
+    if (req.method === "GET" && path === "/api/town/preview") return handleTownPreview(url,res);
     if (req.method === "GET" && path === "/api/house/visit") {
       const visitor = getUser(req);
       if (!visitor) throw new HttpError(401, "請先登入");
@@ -466,41 +451,9 @@ async function handle(req, res) {
     }
     const data = await readBody(req);
 
-    if (path === "/api/register") {
-      if (MODE !== "multi") throw new HttpError(404, "單機模式無需註冊");
-      if (!safeUsername(data.username) || !safePassword(data.password)) {
-        throw new HttpError(400, "帳號須為 2 至 24 個字元；密碼須為 8 至 128 個字元");
-      }
-      if (db.prepare("SELECT id FROM users WHERE username=?").get(data.username)) {
-        throw new HttpError(409, "帳號已被使用");
-      }
-      const salt = randomBytes(16).toString("hex");
-      const created = db.prepare("INSERT INTO users(username,password_salt,password_hash,created_at) VALUES(?,?,?,?)")
-        .run(data.username, salt, passwordHash(data.password, salt), Date.now());
-      const user = db.prepare("SELECT * FROM users WHERE id=?").get(Number(created.lastInsertRowid));
-      newSession(res, user.id);
-      return sendJson(res, 200, snapshot(user));
-    }
-
-    if (path === "/api/login") {
-      if (MODE !== "multi") throw new HttpError(404, "單機模式無需登入");
-      const user = typeof data.username === "string"
-        ? db.prepare("SELECT * FROM users WHERE username=?").get(data.username) : null;
-      if (!user || !safePassword(data.password)) throw new HttpError(401, "帳號或密碼錯誤");
-      const actual = Buffer.from(passwordHash(data.password, user.password_salt), "hex");
-      const expected = Buffer.from(user.password_hash, "hex");
-      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-        throw new HttpError(401, "帳號或密碼錯誤");
-      }
-      newSession(res, user.id);
-      return sendJson(res, 200, snapshot(user));
-    }
-
-    if (path === "/api/logout") {
-      if (MODE === "multi") clearSession(req, res);
-      return sendJson(res, 200, { ok: true });
-    }
-
+    if (path === "/api/register") return handleRegister(res,data);
+    if (path === "/api/login") return handleLogin(res,data);
+    if (path === "/api/logout") return handleLogout(req,res);
     const user = getUser(req);
     if (!user) throw new HttpError(401, "請先登入");
 
