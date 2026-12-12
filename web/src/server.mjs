@@ -2,6 +2,7 @@ import {createStaticFileSender} from "./http-static.mjs";
 import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
 import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
+import {createHousingLifecycleRoutes} from "./routes/housing-lifecycle.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -707,18 +708,7 @@ async function handle(req, res) {
       return sendJson(res, 200, { ...snapshot(user), roomResult: result });
     }
 
-    if (path === "/api/house/build") {
-      let result;
-      try {
-        result = buildHouse(db, houseCatalog, user.id,
-          { row: data.row, column: data.column },
-          { image: data.image, interiorRank: data.interiorRank, payment: data.payment },gameNow());
-      } catch (error) {
-        throw new HttpError(400, error.message);
-      }
-      return sendJson(res, 200, { ...snapshot(user), houseResult: result });
-    }
-
+    if (path === "/api/house/build") return handleHouseBuild(res,user,data);
     if (path === "/api/house/remodel") {
       let result;
       try {
@@ -728,19 +718,8 @@ async function handle(req, res) {
       return sendJson(res, 200, { ...snapshot(user), houseRemodelResult: result });
     }
 
-    if (path === "/api/house/sell") {
-      let result;
-      try { result = sellHouse(db, houseCatalog, user.id, data.houseId,gameNow()); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, { ...snapshot(user), houseSaleResult: result });
-    }
-
-    if (path === "/api/house/rename") {
-      try { renameHouse(db, user.id, data.houseId, data.name); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, snapshot(user));
-    }
-
+    if (path === "/api/house/sell") return handleHouseSell(res,user,data);
+    if (path === "/api/house/rename") return handleHouseRename(res,user,data);
     if (path === "/api/solo/map/starter") return handleMapStarter(res,user);    if (path === "/api/map/tile") return handleMapTile(res,user,data);
     if (path === "/api/move") return handleStationMove(res,user,data);
     throw new HttpError(404, "找不到指定的功能");
@@ -756,6 +735,7 @@ const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sen
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
+const {handleHouseBuild,handleHouseSell,handleHouseRename}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
