@@ -1,3 +1,5 @@
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -871,4 +873,21 @@ test("原版合成冰淇淋普通出售：真百貨材料、明確零價、食�
     assert.deepEqual(sellOrdinaryInventoryFormCandidate(db,1,args),{...result,replayed:true});
     assert.deepEqual(snapshot(),committed);assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("原版購買禮品容量含有效券帳一格，零點不佔格",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const gift=catalog.find(x=>x.category==="ギフト"&&x.basePrice<10000);assert.ok(gift);
+  ensureRetailDay(db,[gift],day,randomIndex);
+  db.prepare("UPDATE retail_stock SET remaining=100 WHERE shop='depart1'").run();
+  db.prepare("INSERT INTO character_coupons VALUES(1,3)").run();
+  for(let i=0;i<9;i++)buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_retail_"+i));
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+  assert.throws(()=>buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_full")),/10 格/);
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=1").run();
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,9);
+  buyRetailItem(db,1,[gift],options("depart1",gift.sku,"coupon_slot_full"));
+  assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+ }finally{db.close();}
 });

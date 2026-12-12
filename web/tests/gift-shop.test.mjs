@@ -1,3 +1,5 @@
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -629,4 +631,22 @@ test("普通持有物跨來源身份：真拆禮與寄送保留各自已刪列�
     assert.deepEqual(snapshot(),committed);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("A13.95 禮品轉換容量：有效券帳一格，拒絕不扣費，零券不佔格",()=>{
+  const db=fixture();try{
+    initCharacterEvents(db);
+    db.exec("INSERT INTO character_coupons VALUES(1,3),(2,4)");
+    for(let i=0;i<9;i++)seed(db,{sourceLine:2000000+i,category:"ギフト",durability:1});
+    seed(db);
+    assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+    assert.throws(()=>convertToGift(db,1,{sourceLine:1000001,...opt("coupon_slot_convert")}),/10 格/);
+    assert.equal(db.prepare("SELECT money FROM characters WHERE user_id=1").get().money,250000);
+    assert.equal(owned(db).category,sample.category);
+    db.exec("UPDATE character_coupons SET quantity=0 WHERE user_id=1");
+    assert.equal(convertToGift(db,1,{sourceLine:1000001,...opt("coupon_slot_convert")}).fee,50000);
+    assert.equal(inventorySlotUsage(db,1,now).purchasedGift.used,10);
+    assert.deepEqual(db.prepare("SELECT user_id,quantity FROM character_coupons ORDER BY user_id").all().map(x=>[x.user_id,x.quantity]),[[1,0],[2,4]]);
+  }finally{db.close();}
 });

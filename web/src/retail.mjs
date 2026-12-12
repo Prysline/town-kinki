@@ -7,6 +7,7 @@ import { recordBankEntry } from "./banking.mjs";
 import { initInventoryTables,insuranceCoverage,DAY_MS } from "./inventory.mjs";
 import { VENDING_SHOP,VENDING_SYMBOL,ensureVendingRotation } from "./vending.mjs";
 import { supportsLegacyItemUse } from "./legacy-item-use.mjs";
+import {activeCouponGiftSlots} from "./inventory-life.mjs";
 import { ordinaryReplenishedDurability, ordinaryReplenishmentAllowed } from "./purchase-replenishment.mjs";
 import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
@@ -299,7 +300,7 @@ export function buyRetailItem(db,userId,catalog,{
       }
     }
     if(gift){
-      if(active.filter(x=>x.category==="ギフト").length>=RETAIL_GIFT_LIMIT)
+      if(active.filter(x=>x.category==="ギフト").length+activeCouponGiftSlots(db,userId)>=RETAIL_GIFT_LIMIT)
         throw new Error("購入禮品已達 10 格限制");
     }else if(!existing&&active.filter(x=>x.category!=="ギフト"&&x.category!=="ギフト商品").length>=RETAIL_SLOT_LIMIT){
       throw new Error("一般持有物已達 25 格限制");

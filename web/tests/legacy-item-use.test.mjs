@@ -1010,3 +1010,31 @@ test("白名單只承認原版日制寵物與信用卡的效果欄、間隔及�
     assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_use_history").get().n,0);
   }finally{db.close();}
 });
+
+test("item_do 成功使用原子清掃本人零券帳；拒絕、重送、他人及交易失敗不清掃",()=>{
+  const db=createDb();
+  try{
+    db.exec("CREATE TABLE character_coupons(user_id INTEGER PRIMARY KEY REFERENCES users(id),quantity INTEGER NOT NULL CHECK(quantity>=0)); INSERT INTO character_coupons VALUES(1,0),(2,0)");
+    const ledger=()=>db.prepare("SELECT user_id,quantity FROM character_coupons ORDER BY user_id").all().map(x=>[x.user_id,x.quantity]);
+    addItem(db,1,archived({interval:0,durability:3}));
+    assert.throws(()=>use(db,99,"cleanup_missing"),/找不到/);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    const before=read(db);
+    db.exec("CREATE TRIGGER refuse_coupon_cleanup BEFORE DELETE ON character_coupons BEGIN SELECT RAISE(ABORT,'controlled cleanup failure'); END");
+    assert.throws(()=>use(db,1,"cleanup_atomic"),/controlled cleanup failure/);
+    assert.deepEqual(read(db),before);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM legacy_item_usage").get().n,0);
+    assert.equal(listLegacyItemUseHistory(db,1).length,0);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    db.exec("DROP TRIGGER refuse_coupon_cleanup");
+    assert.equal(use(db,1,"cleanup_atomic").replayed,false);
+    assert.deepEqual(ledger(),[[2,0]]);
+    db.exec("INSERT INTO character_coupons VALUES(1,0)");
+    assert.equal(use(db,1,"cleanup_atomic",NOW+1000).replayed,true);
+    assert.deepEqual(ledger(),[[1,0],[2,0]]);
+    db.exec("UPDATE character_coupons SET quantity=2 WHERE user_id=1");
+    assert.equal(use(db,1,"cleanup_positive",NOW+1000).replayed,false);
+    assert.deepEqual(ledger(),[[1,2],[2,0]]);
+    assert.equal(listLegacyItemUseHistory(db,1).length,2);
+  }finally{db.close();}
+});

@@ -69,7 +69,7 @@ import {createCouponRoutes} from "./routes/coupon.mjs";
 import { getCockroachChallenge,claimCockroachForEvent } from "./event-cockroach.mjs";
 import { parseLegacyInsurance, initInventoryTables, inventoryOverview, hasActiveHealthInsurance, listInsurancePurchases } from "./inventory.mjs";
 import { listLegacyInventoryItems } from "./legacy-inventory.mjs";
-import { inventorySlotUsage } from "./inventory-life.mjs";
+import { inventorySlotUsage,clearExhaustedCouponOnInventoryOpen } from "./inventory-life.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,listRetailStock,listRetailPurchases,retailItemDetails,RETAIL_SHOPS} from "./retail.mjs";
 import {parseLegacyVendingCatalog,initVendingTables,ensureVendingRotation,listVendingStock,vendingPeriodKey,VENDING_SYMBOL} from "./vending.mjs";
 import {createRetailRoutes} from "./routes/retail.mjs";
@@ -505,6 +505,12 @@ async function handle(req, res) {
     if (path === "/api/work") return handleWork(res,user,data);
 
     if (path === "/api/hospital/treat") return handleHospitalTreat(res,user);
+
+    if (path === "/api/inventory/open") {
+      if(Object.keys(data).length)throw new HttpError(400,"開啟持有物不接受外部條件");
+      if (!getCharacter(user.id)) throw new HttpError(409,"請先建立角色");
+      return sendJson(res,200,clearExhaustedCouponOnInventoryOpen(db,user.id,gameNow()));
+    }
 
     // Ordinary direct sale: authenticated POST, Origin and bath guards already ran.
     const inventorySaleResponse=handleInventoryDirectSalePost(path,data,{db,user,gameNow,
