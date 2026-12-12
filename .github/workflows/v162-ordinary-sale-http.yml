@@ -1,0 +1,46 @@
+name: V162 ordinary sale true HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v162-ordinary-sale-http-20261212']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed A candidate and actual HTTP
+        env:
+          TARGET: 544d7730e3076c049bf79e0178630760192c4af9
+          TREE: 27c8676f47c4b4c91aae300b5a5ee5dbf2cd60a1
+          PINS: 'web/src/server.mjs=418d0a86f4444cb8df413b62a92fc7960b5a6568 web/src/routes/inventory-direct-sale.mjs=01b433cf1c1c7c3f82bf18371eb2c4ba0cd44b05 web/src/inventory-direct-sale-transaction.mjs=f8fa538821135f5e5a1cb8867e091bb67adbcd58 web/src/inventory-direct-sale-retail.mjs=14f6bfb731b0a6b86e116e3546a3929339269c58 web/src/legacy-mono-order.mjs=11f684f66df99811706af5fe077b2cfff0f98034 web/src/retail.mjs=71bd184d0cda66f47e82631047e12990867256db web/src/inventory-life.mjs=8a0bb03e7753cb3d75f22eb6c276cea79fe9e178 dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95'
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v162-sale"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V162_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V162_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v162-ordinary-sale-http.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v162-ordinary-sale-http.mjs" || code=$?
+          echo V162_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
