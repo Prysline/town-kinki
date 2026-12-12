@@ -1,7 +1,7 @@
 // Candidate ordinary item_do transaction, not recycle/player-shop resale.
 // Internal service only. HTTP actor, original form reachability, and remaining
 // lifecycle/origin contracts must be established before any public action.
-import {readLegacyMonoOrder,planLegacyMonoItemWriteback} from "./legacy-mono-order.mjs";
+import {readLegacyMonoOrder,planLegacyMonoItemWriteback,persistLegacyMonoItemViewWriteback} from "./legacy-mono-order.mjs";
 import {resolvePurchasedDirectSaleCandidate,resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate} from "./inventory-direct-sale-retail.mjs";
 import {MEAL_COOLDOWN_MS} from "./dining.mjs";
 import {settleActorBankInterestInTransaction,refreshBankTaxSnapshot} from "./banking.mjs";
@@ -124,6 +124,29 @@ export function listOrdinaryInventoryConfirmedTargets(db,userId,now){
        selection.quote?.remaining!==0||selection.quote?.price!==0)return [];
     return [{itemId,sourceLine,name,category,targetItemId:selection.selected.itemId,targetSourceLine:selection.selected.sourceLine,amount:0}];
   });
+}
+
+// Explicit item-view preparation, not a GET/read-side repair or a sale.
+// Keep original item-page writeback and both sale projections in one savepoint.
+// Unknown lifecycle/origin stays closed; a failed projection must not leave
+// partial deletion, classification or order updates behind. The future shared
+// inventory/open HTTP action must supply the authenticated actor and clock.
+export function prepareOrdinaryInventorySaleForms(db,userId,now){
+  if(!positive(userId)||!positive(now)||db.prepare("PRAGMA foreign_keys").get().foreign_keys!==1)
+    throw Error("無效本人持有物開啟請求");
+  db.exec("SAVEPOINT ordinary_sale_item_view");
+  try{
+    ordinaryMealDeadline(db,userId,now);
+    const writeback=persistLegacyMonoItemViewWriteback(db,userId,now);
+    if(writeback===null)throw Error("原版物品頁寫回尚未完整核證");
+    const items=listOrdinaryInventorySaleForms(db,userId,now);
+    const confirmedTargets=listOrdinaryInventoryConfirmedTargets(db,userId,now);
+    db.exec("RELEASE ordinary_sale_item_view");
+    return {writeback,items,confirmedTargets};
+  }catch(error){
+    db.exec("ROLLBACK TO ordinary_sale_item_view; RELEASE ordinary_sale_item_view");
+    throw error;
+  }
 }
 
 // userId/day/now must come from the trusted actor and game clock, never an

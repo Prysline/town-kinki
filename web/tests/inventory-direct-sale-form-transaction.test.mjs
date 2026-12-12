@@ -9,7 +9,7 @@ import {initBankTables} from "../src/banking.mjs";
 import {initLegacyItemUseTables} from "../src/legacy-item-use.mjs";
 import {parseLegacyRetailCatalog,initRetailTables,ensureRetailDay,buyRetailItem} from "../src/retail.mjs";
 import {resolvePurchasedDirectSaleFormCandidate,inspectPurchasedDirectSaleFormTargetCandidate,projectPurchasedDirectSale} from "../src/inventory-direct-sale-retail.mjs";
-import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate,sellOrdinaryInventoryConfirmedTargetCandidate,listOrdinaryInventorySaleForms,listOrdinaryInventoryConfirmedTargets} from "../src/inventory-direct-sale-transaction.mjs";
+import {initInventoryDirectSaleTables,sellOrdinaryInventoryFormCandidate,sellOrdinaryInventoryConfirmedTargetCandidate,listOrdinaryInventorySaleForms,listOrdinaryInventoryConfirmedTargets,prepareOrdinaryInventorySaleForms} from "../src/inventory-direct-sale-transaction.mjs";
 import {handleInventoryDirectSaleGet,handleInventoryDirectSalePost} from "../src/routes/inventory-direct-sale.mjs";
 
 const now=Date.parse("2026-12-10T02:00:00Z"), day="2026-12-10";
@@ -205,5 +205,62 @@ test("V113 explicitly confirmed source target sale: two identities, exact bounda
     db.exec("DELETE FROM users WHERE id=1");
     assert.equal(db.prepare("SELECT count(*) n FROM inventory_direct_sale_forms").get().n,0);
     assert.deepEqual(db.prepare("SELECT * FROM inventory_direct_sales").get(),oldReceipt);
+  }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("A13.98 explicit original item-view writeback precedes sale projection, exact-second zero target, rollback and restart",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"town-sale-prepare-")),file=join(dir,"prepare.sqlite");
+  let db;
+  try{
+    db=new DatabaseSync(file);
+    db.exec("PRAGMA foreign_keys=ON; CREATE TABLE users(id INTEGER PRIMARY KEY); CREATE TABLE characters(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,money INTEGER NOT NULL,bank INTEGER NOT NULL,town_id INTEGER NOT NULL,last_meal_at INTEGER NOT NULL DEFAULT 0); INSERT INTO users VALUES(1),(2); INSERT INTO characters(user_id,money,bank,town_id) VALUES(1,9999999,9999999,0),(2,9999999,9999999,0);");
+    initBankTables(db);initLegacyItemUseTables(db);initRetailTables(db);initInventoryDirectSaleTables(db);
+    const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+    const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+    ensureRetailDay(db,[paper],day,()=>0);
+    const buy=(id)=>buyRetailItem(db,id,[paper],{shop:"depart1",sku:paper.sku,requestId:"prepare_buy_"+id,now,day,hasBuilding:()=>true});
+    const bought=buy(1);buy(2);
+    const hidden=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(bought.sourceLine);
+    const raw=JSON.parse(hidden.raw_fields_json);assert.equal(hidden.durability_unit,"回");
+    // Controlled original duplicate row; normal repeated purchase is not claimed to append.
+    const line=hidden.source_line+100;
+    db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+      .run(1,hidden.original_id,line,hidden.category,hidden.original_name,hidden.effect,hidden.durability,hidden.durability_unit,hidden.purchased_at,hidden.last_used_at,hidden.raw_fields_json);
+    const visible=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1 AND source_line=?").get(line);
+    const used=now+120000,at=used+Number(raw[23])*60000;
+    db.prepare("INSERT INTO legacy_item_usage(user_id,source_line,remaining,last_used_at_ms) VALUES(?,?,0,?)").run(1,hidden.source_line,used);
+    const tables=["characters","legacy_inventory_items","legacy_item_usage","legacy_mono_order","legacy_inventory_identity","retail_purchases","retail_stock","bank_accounts","bank_tax_state","bank_tax_assessments","bank_ledger","inventory_direct_sales","inventory_direct_sale_forms","sqlite_sequence"];
+    const snapshot=()=>Object.fromEntries(tables.map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+    const before=snapshot();
+    const exact=prepareOrdinaryInventorySaleForms(db,1,at);
+    assert.deepEqual(exact.writeback,{kept:[hidden.id,visible.id],removed:[]});
+    assert.deepEqual(exact.items,[]);
+    assert.deepEqual(exact.confirmedTargets,[{itemId:visible.id,sourceLine:line,name:visible.original_name,category:visible.category,targetItemId:hidden.id,targetSourceLine:hidden.source_line,amount:0}]);
+    assert.deepEqual(snapshot(),before);
+    assert.throws(()=>listOrdinaryInventorySaleForms(db,1,at+1000),/寫回/);
+    assert.deepEqual(snapshot(),before,"passive read cannot clean the expired source row");
+    db.exec("CREATE TRIGGER reject_prepare_order BEFORE UPDATE ON legacy_mono_order BEGIN SELECT RAISE(ABORT,'prepare order fault'); END");
+    assert.throws(()=>prepareOrdinaryInventorySaleForms(db,1,at+1000),/prepare order fault/);
+    assert.deepEqual(snapshot(),before,"deletion and order must roll back together");
+    db.exec("DROP TRIGGER reject_prepare_order");
+    const amount=Number(raw[31])*visible.durability;
+    const prepared=prepareOrdinaryInventorySaleForms(db,1,at+1000);
+    assert.deepEqual(prepared,{writeback:{kept:[visible.id],removed:[hidden.id]},items:[{itemId:visible.id,sourceLine:line,name:visible.original_name,category:visible.category,amount}],confirmedTargets:[]});
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE id=?").get(visible.id),visible);
+    assert.equal(db.prepare("SELECT * FROM legacy_item_usage WHERE user_id=1 AND source_line=?").get(hidden.source_line),undefined);
+    assert.equal(db.prepare("SELECT * FROM legacy_mono_order WHERE item_id=?").get(hidden.id),undefined);
+    assert.equal(db.prepare("SELECT position FROM legacy_mono_order WHERE item_id=?").get(visible.id).position,1);
+    assert.deepEqual(snapshot().characters,before.characters);
+    assert.deepEqual(snapshot().retail_purchases,before.retail_purchases);
+    assert.deepEqual(snapshot().legacy_inventory_identity,before.legacy_inventory_identity);
+    assert.deepEqual(snapshot().legacy_inventory_items.filter(x=>x.user_id===2),before.legacy_inventory_items.filter(x=>x.user_id===2));
+    assert.deepEqual(snapshot().inventory_direct_sales,[]);
+    const saved=snapshot();
+    db.close();db=undefined;db=new DatabaseSync(file);db.exec("PRAGMA foreign_keys=ON");initInventoryDirectSaleTables(db);
+    assert.deepEqual(prepareOrdinaryInventorySaleForms(db,1,at+1000),{...prepared,writeback:{kept:[visible.id],removed:[]}});
+    assert.deepEqual(snapshot(),saved);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+    console.log("A1398_ITEM_VIEW_PREPARE "+JSON.stringify({exactSecond:true,explicitCleanup:true,rollback:true,restart:true,otherOwnerPreserved:true,controlled:true,human:false}));
   }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });
