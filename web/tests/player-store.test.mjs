@@ -1,3 +1,5 @@
+import {initCharacterEvents} from "../src/events.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -218,4 +220,22 @@ test("店鋪未公開／類別移除後無法繞過路由出售，買家原版�
     assert.throws(()=>viewPlayerStore(db,2,1),/未公開/);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM player_shop_sales").get().n,0);
   }finally{db.close();}
+});
+
+test("住宅商店購買禮品同樣受本人有效券帳一格限制",()=>{
+ const db=fixture();try{
+  initCharacterEvents(db);
+  const gift=catalog.find(x=>x.category==="ギフト"&&x.basePrice>0&&x.basePrice<10000);assert.ok(gift);
+  seedStock(db,gift,12);
+  db.prepare("UPDATE characters SET money=10000000 WHERE user_id=2").run();
+  db.prepare("INSERT INTO character_coupons VALUES(2,3)").run();
+  for(let i=0;i<9;i++)buyPlayerStore(db,2,params("coupon_slot_player_"+i,{sku:gift.sku}));
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,10);
+  const last=params("coupon_slot_player_full",{sku:gift.sku});
+  assert.throws(()=>buyPlayerStore(db,2,last),/10 格/);
+  db.prepare("UPDATE character_coupons SET quantity=0 WHERE user_id=2").run();
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,9);
+  buyPlayerStore(db,2,last);
+  assert.equal(inventorySlotUsage(db,2,now).purchasedGift.used,10);
+ }finally{db.close();}
 });

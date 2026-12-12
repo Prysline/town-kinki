@@ -8275,3 +8275,36 @@ test("A13.89 普通禮品與 K 點真 HTTP：三帳號、舊 schema 升級、重
     try{assert.deepEqual(check.prepare("PRAGMA foreign_key_check").all(),[]);}finally{check.close();}
   }finally{await srv.stop();}
 });
+
+
+test("A13.95 真多人 HTTP 明確開啟持有物才清零券帳：本人、重啟、拒絕與正券保留",async()=>{
+  let srv=await start("multi");const directory=srv.directory;
+  const creds=[{username:"coupon_open_a",password:"coupon-open-pass-a"},{username:"coupon_open_b",password:"coupon-open-pass-b"}];
+  const names=["券帳開啟甲","券帳開啟乙"];
+  const withDb=fn=>{const db=new DatabaseSync(join(directory,"multi.sqlite"));try{return fn(db);}finally{db.close();}};
+  const ledger=()=>withDb(db=>db.prepare("SELECT c.name,q.quantity FROM character_coupons q JOIN characters c ON c.user_id=q.user_id ORDER BY c.name").all().map(x=>[x.name,x.quantity]));
+  try{
+    let accounts=[];
+    for(let i=0;i<2;i++){
+      const a=await api(srv.url,"register",creds[i]);assert.equal(a.status,200);
+      assert.equal((await api(srv.url,"character",{name:names[i],gender:"other",stats:defaultStats()},a.cookie)).status,200);accounts.push(a);
+    }
+    withDb(db=>{db.exec("DELETE FROM character_coupons");for(const n of names)db.prepare("INSERT INTO character_coupons(user_id,quantity) SELECT user_id,0 FROM characters WHERE name=?").run(n);});
+    const before=ledger();assert.equal(before.length,2);
+    for(const a of accounts)assert.equal((await api(srv.url,"state",undefined,a.cookie)).status,200);
+    assert.deepEqual(ledger(),before);
+    await srv.stop({preserveData:true});srv=await start("multi",null,directory);
+    accounts=await Promise.all(creds.map(c=>api(srv.url,"login",c)));for(const a of accounts)assert.equal(a.status,200);
+    assert.deepEqual(ledger(),before);
+    assert.equal((await api(srv.url,"inventory/open",{})).status,401);
+    assert.equal((await api(srv.url,"inventory/open",{userId:2},accounts[0].cookie)).status,400);
+    const foreign=await fetch(srv.url+"/api/inventory/open",{method:"POST",headers:{"Content-Type":"application/json",Cookie:accounts[0].cookie,Origin:"https://example.invalid"},body:"{}"});assert.equal(foreign.status,403);
+    assert.deepEqual(ledger(),before);
+    const opened=await api(srv.url,"inventory/open",{},accounts[0].cookie);assert.equal(opened.status,200);assert.deepEqual(opened.result,{removed:true});
+    assert.deepEqual(ledger(),[[names[1],0]]);
+    assert.deepEqual((await api(srv.url,"inventory/open",{},accounts[0].cookie)).result,{removed:false});
+    withDb(db=>db.prepare("UPDATE character_coupons SET quantity=3").run());
+    assert.deepEqual((await api(srv.url,"inventory/open",{},accounts[1].cookie)).result,{removed:false});
+    assert.deepEqual(ledger(),[[names[1],3]]);
+  }finally{await srv.stop();}
+});
