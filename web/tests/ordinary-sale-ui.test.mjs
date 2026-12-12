@@ -28,7 +28,7 @@ test("A13.100 ordinary sale controller uses explicit original open and server of
   f.allow(true);const p=f.controller.submit(f.view.offers[1]);const first=f.calls.at(-1);
   assert.match(f.prompts.at(-1),/20.*10.*0 元/);
   assert.equal(first.path,"inventory/direct-sale/confirmed-target");
-  assert.deepEqual(first.body,{itemId:2,sourceLine:20,name:regular.name,category:"A",requestId:"sale_request_1",targetItemId:1,targetSourceLine:10,confirm:true});
+  assert.deepEqual(first.body,{itemId:2,sourceLine:20,name:regular.name,category:"A",requestId:"sale_request_2",targetItemId:1,targetSourceLine:10,confirm:true});
   first.reject(Error("lost"));await p;assert.ok(f.view.pending);
   const retry=f.controller.submit();const second=f.calls.at(-1);assert.deepEqual(second.body,first.body);
   const result={...state("a"),inventoryDirectSaleResult:{itemId:1,sourceLine:10,name:regular.name,category:"A",amount:0,replayed:true,form:{itemId:2,sourceLine:20}}};
