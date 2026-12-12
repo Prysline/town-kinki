@@ -61,7 +61,7 @@ test("M92 一般住宅 HTTP：原銀行付款與地圖所有權提交先於快�
     assert.deepEqual(Object.keys(renamed),["witness"]);
     assert.equal(renamed.witness.houses[0].name,"小小住宅");
     assert.equal(f.clockCalls(),1);assert.equal(f.snapshots.length,2);
-    assert.deepEqual(f.balances(2),{money:100000000,bank:100000000});
+    assert.deepEqual({...f.balances(2)},{money:100000000,bank:100000000});
   }finally{f.db.close();}
 });
 test("M92 一般住宅 HTTP：原售屋僅退地價、精確還原空地及舊識別碼拒絕",()=>{
