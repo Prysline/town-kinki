@@ -29,6 +29,7 @@ import {createJobsRoutes} from "./routes/jobs.mjs";
 import { parseLegacySchool, parseLegacyGym, parseLegacyClassroom, calendarDay, trainingAvailability } from "./training.mjs";
 import { initTownMapTable, bootstrapLegacyTownMaps, publicTownMap, editTownTile } from "./town-storage.mjs";
 import { createSoloStarterTown } from "./solo-starter-town.mjs";
+import {createMapMutationRoutes} from "./routes/map-mutation.mjs";
 import { trainDestinations } from "./transport.mjs";
 import {createStationRoutes} from "./routes/station.mjs";
 import { parseHouseCatalog, initHousingTables, listHouses, publicHouseCatalog, buildHouse, renameHouse, sellHouse, getHouseSaleQuote, listHouseEvents, remodelHouse, listHouseRemodelEvents } from "./housing.mjs";
@@ -786,24 +787,7 @@ async function handle(req, res) {
       return sendJson(res, 200, snapshot(user));
     }
 
-    if (path === "/api/solo/map/starter") {
-      if (MODE !== "solo") throw new HttpError(403, "只有單機模式可以建立試玩街區");
-      const character = getCharacter(user.id);
-      if (!character) throw new HttpError(409, "請先建立角色");
-      let result;
-      try { result = createSoloStarterTown(db, character.townId); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, {...snapshot(user),mapStarterResult:result});
-    }
-    if (path === "/api/map/tile") {
-      if (MODE !== "solo") throw new HttpError(403, "多人模式只能由伺服器管理員匯入街區地圖");
-      const character = getCharacter(user.id);
-      if (!character) throw new HttpError(409, "請先建立角色");
-      try { editTownTile(db, character.townId, data.row, data.column, data.symbol); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, snapshot(user));
-    }
-
+    if (path === "/api/solo/map/starter") return handleMapStarter(res,user);    if (path === "/api/map/tile") return handleMapTile(res,user,data);
     if (path === "/api/move") return handleStationMove(res,user,data);
     throw new HttpError(404, "找不到指定的功能");
   } catch (error) {
@@ -827,6 +811,7 @@ const {handleEquipment}=createEquipmentRoutes({db,equipmentCatalog,publicTownMap
 const {handleHospitalTreat,handleInsuranceBuy}=createHealthcareRoutes({db,insuranceItem,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sendJson,HttpError});
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
+const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
