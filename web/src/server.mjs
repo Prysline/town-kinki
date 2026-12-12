@@ -68,6 +68,7 @@ import {parseStockSource} from "./stock-source.mjs";
 import {initStockTables,stockOverview} from "./stock-market.mjs";
 import {handleStockPost} from "./routes/stock.mjs";
 import {initOnsenTables,activeOnsenVisit,onsenOverview,enterOnsen,leaveOnsen} from "./onsen.mjs";
+import {createOnsenBoundary} from "./onsen-boundary.mjs";
 import {parseHorseRaceSource} from "./horse-race-source.mjs";
 import {initHorseRaceTables,horseRaceOverview} from "./horse-race.mjs";
 import {handleHorseRacePost} from "./routes/horse-race.mjs";
@@ -291,22 +292,15 @@ const equipmentCatalog=parseLegacyEquipmentCatalog(decodeLegacyText(readFileSync
 const {passwordHash,getSoloUser,getUser,newSession,clearSession} = createSessionIdentity({db,MODE,COOKIE,COOKIE_SECURE});
 
 const {getCharacter,saveCharacter,addCharacter} = createCharacterStore(db);
+const {projectActiveOnsenSnapshot,handleOnsenEnter,handleOnsenLeave,assertBathResidentAction}=createOnsenBoundary({db,MODE,GAME_TIMEZONE,TOWNS,gameNow,gameTimeOffset,calendarDay,getCharacter,activeOnsenVisit,onsenOverview,onsenConfig,enterOnsen,leaveOnsen,snapshot,sendJson,HttpError});
 
 function snapshot(user) {
   const now = gameNow();
   const today = calendarDay(now, GAME_TIMEZONE);
   // The original bathing screen does not execute the resident/status settlement.
   // While bathing, only expose a read-only preview; explicit exit settles recovery once.
-  if(user&&activeOnsenVisit(db,user.id)){
-    const character=getCharacter(user.id);
-    if(!character)throw Error("入浴角色資料不存在");
-    const onsen=onsenOverview(db,user.id,onsenConfig,now);
-    return {mode:MODE,gameTimeMs:now,gameTimeZone:GAME_TIMEZONE,
-      gameTimeOffsetMs:gameTimeOffset(),
-      user:{username:MODE==="solo"?"單機玩家":user.username},
-      character,onsen,maxBodyEnergy:onsen.active.entry.maxima.body,
-      maxBrainEnergy:onsen.active.entry.maxima.brain,towns:TOWNS};
-  }
+  const bathing=projectActiveOnsenSnapshot(user,now);
+  if(bathing!==null)return bathing;
   const updated = settleSnapshotResident({db,getCharacter,saveCharacter,settleBankInterest,recoverEnergy,settleDailyHealth,maxBodyEnergy,maxBrainEnergy,settleDailyIllnessEvent,MODE},user,today,now);
   const {dailyMeals,retailMap,retailAvailable,retailGoods,vendingAvailable,vendingGoods,equipmentAvailable,couponShopAvailable,giftShopAvailable,recycleAvailable,wholesaleAvailable,wholesaleGoods}=settleSnapshotMarkets({db,meals,ensureDiningRotation,listedDiningMeals,publicTownMap,RETAIL_SHOPS,retailCatalog,ensureRetailDay,listRetailStock,VENDING_SYMBOL,vendingCatalog,ensureVendingRotation,GAME_TIMEZONE,listVendingStock,retailItemDetails,fishingCatalog,ensureFishingStock,EQUIPMENT_SYMBOL,COUPON_SHOP_SYMBOL,GIFT_SHOP_SYMBOL,RECYCLE_SYMBOL,WHOLESALE_SYMBOL,wholesaleCatalog,ensureWholesaleDay,listWholesaleGoods},updated,today,now);
   const myShops=updated?listMyShops(db,user.id):[];
@@ -505,23 +499,10 @@ async function handle(req, res) {
     const user = getUser(req);
     if (!user) throw new HttpError(401, "請先登入");
 
-    if(path==="/api/onsen/enter"){
-      const now=gameNow();
-      let result;
-      try{result=enterOnsen(db,user.id,onsenConfig,{bathKey:data.bathKey,requestId:data.requestId,
-        now,today:calendarDay(now,GAME_TIMEZONE)});}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),onsenResult:result});
-    }
-    if(path==="/api/onsen/leave"){
-      let result;
-      try{result=leaveOnsen(db,user.id,onsenConfig,{visitId:data.visitId,now:gameNow()});}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),onsenResult:result});
-    }
+    if(path==="/api/onsen/enter")return handleOnsenEnter(res,user,data);
+    if(path==="/api/onsen/leave")return handleOnsenLeave(res,user,data);
     // Permit the existing solo clock/delete operations and logout, but no resident actions during a visit.
-    if(activeOnsenVisit(db,user.id)&&!["/api/solo/time/advance","/api/solo/character/delete"].includes(path))
-      throw new HttpError(409,"目前正在泡溫泉，請先離開浴池");
+    assertBathResidentAction(user,path);
     // GM-02: independent route; authenticated POST and existing bath guard already ran.
     const horseResponse=handleHorseRacePost(path,data,{db,user,source:horseRaceSource,gameNow,
       todayFor:now=>calendarDay(now,GAME_TIMEZONE),snapshot,HttpError});
