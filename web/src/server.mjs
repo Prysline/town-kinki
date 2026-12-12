@@ -3,6 +3,7 @@ import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
 import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
 import {createHousingLifecycleRoutes} from "./routes/housing-lifecycle.mjs";
+import {createArcadeCardRoutes} from "./routes/arcade-card.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -543,25 +544,9 @@ async function handle(req, res) {
       return handleArcadeDice(res,user,data);
     }
 
-    if(path==="/api/arcade/highlow/play"){
-      let arcadeHighLowResult;
-      try{
-        arcadeHighLowResult=playArcadeHighLow(db,user.id,arcadeHighLowSource,{
-          guess:data.guess,requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),arcadeHighLowResult});
-    }
+    if(path==="/api/arcade/highlow/play")return handleArcadeHighLow(res,user,data);
 
-    if(path==="/api/arcade/donuts/draw"){
-      let arcadeDonutResult;
-      try{
-        arcadeDonutResult=playArcadeDonut(db,user.id,arcadeDonutsSource,{
-          mode:data.mode,requestId:data.requestId,now:gameNow()
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),arcadeDonutResult});
-    }
+    if(path==="/api/arcade/donuts/draw")return handleArcadeDonut(res,user,data);
 
     if(path==="/api/arcade/loto/play"){
       let instantLotoResult;
@@ -736,6 +721,7 @@ const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNo
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
 const {handleHouseBuild,handleHouseSell,handleHouseRename}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError});
+const {handleArcadeHighLow,handleArcadeDonut}=createArcadeCardRoutes({db,arcadeHighLowSource,arcadeDonutsSource,playArcadeHighLow,playArcadeDonut,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
