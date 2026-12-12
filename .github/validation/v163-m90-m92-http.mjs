@@ -74,15 +74,22 @@ test("V163 M91 M92 actual dual-account commerce and ordinary housing lifecycle",
  const dir=mkdtempSync(join(tmpdir(),"town-v163-commerce-"));let s;
  try{
   s=await start("multi",dir);const a=await account(s,1),b=await account(s,2);
-  const [owner,buyer]=table(dir,"characters");const u=owner.user_id,v=buyer.user_id,town=owner.town_id;
+  const [owner,buyer]=table(dir,"characters");const u=owner.user_id,v=buyer.user_id;assert.equal(owner.town_id,0);assert.equal(buyer.town_id,0);
+  const town=3; // Fixed original town with 5,000,000 land price; no random world selection.
   const tiles=Array(192).fill("");tiles[0]="空地2";tiles[1]="空地3";tiles[2]="問屋";tiles[3]="銀行";
-  const setMap=t=>dbRun(dir,db=>storeTownMap(db,town,{tiles:t},"web-edited"));
+  const setMap=(t,where=town)=>dbRun(dir,db=>storeTownMap(db,where,{tiles:t},"web-edited"));
   // Controlled location, funds and map, ordinary HTTP actions from this point.
-  dbRun(dir,db=>{db.prepare("UPDATE characters SET money=20000000,town_id=?").run(town);});setMap(tiles);
+  dbRun(dir,db=>{db.prepare("UPDATE characters SET money=20000000").run();});setMap(tiles,0);
   const bal=id=>{const c=table(dir,"characters").find(x=>x.user_id===id);return {money:c.money,bank:c.bank};};
   const map=()=>JSON.parse(table(dir,"town_maps").find(x=>x.town_id===town).tiles_json);
-  await ok(s,"bank",{action:"deposit",amount:10000000},a);
-  const before=bal(u),otherBefore=bal(v);
+  const deposit=await ok(s,"bank",{action:"deposit",amount:10000000},a);
+  assert.equal(deposit.bankResult.bank,10000000);assert.equal(bal(u).bank,10000000);
+  // Preserve the old red as an explicit negative: town 0 costs 51,500,000.
+  const tooDear=bal(u),priorMap=table(dir,"town_maps"),priorEvents=table(dir,"house_events");
+  await err(s,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"bank"},a,400,/銀行存款不足以支付建造費/);
+  assert.deepEqual(bal(u),tooDear);assert.deepEqual(table(dir,"town_maps"),priorMap);assert.deepEqual(table(dir,"house_events"),priorEvents);assert.equal(table(dir,"houses").length,0);
+  dbRun(dir,db=>db.prepare("UPDATE characters SET town_id=?").run(town));setMap(tiles);
+  const before=bal(u),otherBefore=bal(v);assert.equal(before.bank,10000000);
   const built=await ok(s,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"bank",userId:v,price:1},a);
   const id=built.houseResult.houseId;assert.equal(built.houseResult.quote.total,6500000);assert.equal(bal(u).bank,before.bank-6500000);assert.deepEqual(bal(v),otherBefore);assert.equal(map()[0],"webhouse_"+id+"=空地2");
   await err(s,"house/build",{row:0,column:0,image:"house/kamakura.gif",interiorRank:3,payment:"cash"},b,400,/不是可建造/);
@@ -124,6 +131,6 @@ test("V163 M91 M92 actual dual-account commerce and ordinary housing lifecycle",
   const disposed=await ok(s,"house/sell",{houseId:id,refund:999999999},a);assert.equal(disposed.houseSaleResult.refund,5000000);assert.equal(map()[0],"空地2");assert.equal(bal(u).money,preSell.money+5000000);assert.equal(table(dir,"houses").length,0);
   await err(s,"house/sell",{houseId:id},a,400,/可能已出售|找不到你擁有/);
   assert.deepEqual(dbRun(dir,db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
-  console.log("V163_COMMERCE "+JSON.stringify({accounts:2,build:6500000,refund:5000000,paid:result.paid,cashback:result.cashback,stockNotReplenished:true,ownerIsolation:true,missingMapNoWrite:true,strictClear:true,replayAfterRestart:true,corruptMapRollback:true,plotRestored:true,controlledMap:true,controlledFunds:true,controlledStock:true,actualHTTP:true,human:false}));
+  console.log("V163_COMMERCE "+JSON.stringify({accounts:2,town0InsufficientNoWrite:true,controlledTown:3,build:6500000,refund:5000000,paid:result.paid,cashback:result.cashback,stockNotReplenished:true,ownerIsolation:true,missingMapNoWrite:true,strictClear:true,replayAfterRestart:true,corruptMapRollback:true,plotRestored:true,controlledMap:true,controlledFunds:true,controlledStock:true,actualHTTP:true,human:false}));
  }finally{await stop(s);rmSync(dir,{recursive:true,force:true});}
 });
