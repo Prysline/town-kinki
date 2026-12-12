@@ -52,3 +52,12 @@ test("A13.100 original inventory panel wires sale controls without passive fetch
   assert.match(app,/ordinarySaleUI\.suspend\(\);\s*suspendPrivateMail\(\)/);
   assert.doesNotMatch(app,/ordinarySaleUI\.refresh\(/);
 });
+
+test("A13.100 explicit abandon is not cancellation, does not issue a new sale",async()=>{
+  const f=fixture();f.controller.sync();await offers(f);
+  const p=f.controller.submit(f.view.offers[0]);f.calls.at(-1).reject(Error("unconfirmed"));await p;
+  assert.ok(f.view.pending);f.allow(false);f.controller.abandon();assert.ok(f.view.pending);
+  f.allow(true);f.controller.abandon();assert.equal(f.view.pending,null);assert.deepEqual(f.view.offers,[]);
+  assert.equal(f.calls.length,4);assert.match(f.prompts.at(-1),/不會取消已完成/);
+  await offers(f);assert.equal(f.calls.length,7);
+});

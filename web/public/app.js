@@ -193,7 +193,7 @@ const FACILITY_TAB_NAMES = Object.freeze(["house","dining","shops","games","trai
 const PROFILE_VIEWS = Object.freeze(["status","inventory","attributes"]);
 let activeProfileView="status";
 const ordinarySaleUI=createOrdinarySaleUI({document,el,getState:()=>state,
-  getScope:()=>state?.character&&!soloAtHome&&!state.onsen?.active&&!state.horseRace?.active?state.enterpriseReceiptScope??null:null,
+  getScope:()=>state?.character&&(state.mode!=="solo"||!soloAtHome)&&!state.onsen?.active&&!state.horseRace?.active?state.enterpriseReceiptScope??null:null,
   api,confirm:message=>window.confirm(message),random:()=>crypto.randomUUID(),
   accept:next=>{state=next;render();},notice:message=>notify(message),displayName:displayRetailItemName,money});
 function openInventoryCouponLedger(){

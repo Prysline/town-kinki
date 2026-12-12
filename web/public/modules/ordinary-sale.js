@@ -74,7 +74,7 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
          !Number.isSafeInteger(result.amount)||result.amount<0||
          (dual&&(result.amount!==0||result.form?.itemId!==p.body.itemId||result.form?.sourceLine!==p.body.sourceLine)))
         throw Error("出售回執身份尚未確認");
-      pending.delete(s);
+      if(pending.get(s)===p)pending.delete(s);
       if(!alive(s,v))return;
       message="出售已確認，請重新取得出售選項。";
       if(getState()===initial)accept(next);
@@ -84,7 +84,12 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
       if(alive(s,v))message=error.message+"；如結果未確認，可沿用原請求重送。";
     }finally{if(alive(s,v)){busy=false;paint();}}
   }
-  return {sync,suspend,resume,refresh,submit};
+  function abandon(){
+    sync();if(!scope||busy||!pending.has(scope))return;
+    if(!confirm("放棄本頁未確認請求的重送紀錄？這不會取消已完成的交易。請重新取得本人出售選項核對。"))return;
+    pending.delete(scope);offers=[];message="已停止重送；請重新取得出售選項確認目前持有物。";paint();
+  }
+  return {sync,suspend,resume,refresh,submit,abandon};
 }
 export function createOrdinarySaleUI({document,el,getState,getScope,api,confirm,random,accept,notice,displayName,money}){
   let controller;
@@ -97,7 +102,10 @@ export function createOrdinarySaleUI({document,el,getState,getScope,api,confirm,
     if(pending){
       const button=document.createElement("button");button.type="button";button.className="secondary";
       button.textContent="重新確認上次出售";button.disabled=busy;
-      button.addEventListener("click",()=>controller.submit());root.append(button);return;
+      button.addEventListener("click",()=>controller.submit());
+      const abandon=document.createElement("button");abandon.type="button";abandon.className="secondary";
+      abandon.textContent="停止重送並重新核對";abandon.disabled=busy;
+      abandon.addEventListener("click",()=>controller.abandon());root.append(button,abandon);return;
     }
     for(const entry of offers){
       const {offer,dual}=entry,row=document.createElement("div"),label=document.createElement("p"),button=document.createElement("button");
