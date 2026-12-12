@@ -1,5 +1,6 @@
 import {createStaticFileSender} from "./http-static.mjs";
 import {HttpError,sendJson,readBody} from "./http-json.mjs";
+import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -457,13 +458,7 @@ async function handle(req, res) {
       try{return sendJson(res,200,viewPlayerStore(db,visitor.id,houseId));}
       catch(error){throw new HttpError(400,error.message);}
     }
-    if (req.method !== "POST") throw new HttpError(404, "找不到指定的功能");
-    const origin = req.headers.origin;
-    if (origin) {
-      let sameHost = false;
-      try { sameHost = new URL(origin).host === req.headers.host; } catch {}
-      if (!sameHost) throw new HttpError(403, "不允許跨來源操作");
-    }
+    assertPostRequest(req);
     const data = await readBody(req);
 
     if (path === "/api/register") return handleRegister(res,data);
@@ -814,18 +809,7 @@ async function handle(req, res) {
     if (path === "/api/move") return handleStationMove(res,user,data);
     throw new HttpError(404, "找不到指定的功能");
   } catch (error) {
-    if (error?.code?.startsWith("ERR_SQLITE") || /UNIQUE constraint failed/.test(error?.message || "")) {
-      return sendJson(res, 409, { error: "資料已存在，請更換名稱" });
-    }
-    if (error instanceof HttpError) return sendJson(res, error.status, { error: error.message });
-    if (["請先選擇職業", "身體或頭腦能量不足"].includes(error.message) ||
-        error.message?.startsWith("還需要等待") ||
-        error.message?.includes("不足") || error.message?.includes("限制") ||
-        error.message?.includes("精通")) {
-      return sendJson(res, 400, { error: error.message });
-    }
-    console.error(error);
-    return sendJson(res, 500, { error: "伺服器發生錯誤" });
+    return sendDispatchError(res,error);
   }
 }
 
