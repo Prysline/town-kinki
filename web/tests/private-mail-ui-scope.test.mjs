@@ -10,7 +10,7 @@ test("A13.34 真前端郵件提交函式：跨帳號延遲回應、未確認附�
   const mailboxView=readFileSync(new URL("../public/modules/mailbox-view.js",import.meta.url),"utf8");
   assert.match(mailboxView,/points\.textContent="K 點附件："/);
   assert.match(app,/suspendPrivateMail\(\);\s*try\s*\{\s*await api\("logout"/);
-  assert.match(app,/state=await api\("state"\);\s*resumePrivateMail\(\);render\(\)/);
+  assert.match(app,/state=await api\("state"\);\s*ordinarySaleUI\.resume\(\);\s*resumePrivateMail\(\);render\(\)/);
   const fields=Object.fromEntries(["mail-recipient","mail-message","mail-kpoint","mail-submit"].map(id=>[id,{value:"",disabled:false}]));
   fields["mail-compose"]={reset(){fields["mail-recipient"].value="";fields["mail-message"].value="";fields["mail-kpoint"].value="0";}};
   const storage=new Map(),calls=[],notices=[];
