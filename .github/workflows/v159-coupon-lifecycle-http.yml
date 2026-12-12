@@ -1,0 +1,63 @@
+name: V159 coupon lifecycle independent HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v159-coupon-lifecycle-http-20261212']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [independent, a-original]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact candidate and separately classified tests
+        env:
+          TZ: UTC
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v159-coupon"
+          git worktree add --detach "$D" 33c1f1a3a53c31d3cf15fef7bdbfa0a0fc46eadd
+          test "$(git -C "$D" rev-parse HEAD)" = 33c1f1a3a53c31d3cf15fef7bdbfa0a0fc46eadd
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = 4b5cc659a0a00b4930ff65ebfe7b84250de8a0fd
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          pin() { local actual; actual="$(git -C "$D" rev-parse "HEAD:$1")"; echo "V159_PIN $1 expected=$2 actual=$actual"; test "$actual" = "$2"; }
+          pin basic.cgi 557446ddf45cbd903811ac2211961e27ee1a47b8
+          pin command.pl 56ab47085701368c2812f8a676a7fe3910406570
+          pin coupon.cgi e8f0a1d21f8b75a52843039fbd21e64275ad997e
+          pin dat_dir/prezento.cgi 1e8ab29764c72b5c3eea0cca08f94c2df387591b
+          pin gifutoya.cgi 1c56c3a54b563d81028b5c6376acc2b60786ba1e
+          pin web/src/gift-shop.mjs 4c9f9fa5ba94c5f2ec31ffaecdc39f7799c60f28
+          pin web/src/inventory-life.mjs 8a0bb03e7753cb3d75f22eb6c276cea79fe9e178
+          pin web/src/legacy-inventory.mjs 0a58961d6ff7018c51aecd4362955c6bdd155214
+          pin web/src/legacy-item-use.mjs a49bef82ade5163c17da93414b3a68bf8636c5e5
+          pin web/src/player-store.mjs f70caca1d4c4d4935614932d275effc610605283
+          pin web/src/retail.mjs e7fe01e1752d74ebf3d9856b884a9830e0e32024
+          pin web/src/server.mjs d595b7787a762f362704807dfeca0ac891aa8dd5
+          pin web/tests/gift-shop.test.mjs d72a250ba78ad384dc7898af136f6e0a8f3c7fca
+          pin web/tests/legacy-item-use.test.mjs 4dd249af0eb84642e13eaaae1937763fd84dbcbf
+          pin web/tests/retail.test.mjs c1f36e05b91f1ed238c37a663dd39d1172ccb699
+          pin web/tests/server.test.mjs 196d1990f0220ac02c9d7a3fad47ae489090fea9
+          echo V159_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          code=0
+          if [ "$LANE" = independent ]; then
+            node --check "$GITHUB_WORKSPACE/.github/validation/v159-coupon-lifecycle-http.mjs"
+            TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v159-coupon-lifecycle-http.mjs" || code=$?
+          else
+            (cd "$D/web" && node --test tests/gift-shop.test.mjs tests/legacy-item-use.test.mjs tests/retail.test.mjs) || code=$?
+          fi
+          echo V159_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
