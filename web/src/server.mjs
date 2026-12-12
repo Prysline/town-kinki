@@ -3,6 +3,7 @@ import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
 import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
 import {createHousingLifecycleRoutes} from "./routes/housing-lifecycle.mjs";
+import {createLoto6Routes} from "./routes/loto6.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -574,27 +575,9 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),instantLotoResult});
     }
 
-    if(path==="/api/arcade/loto6/buy"){
-      let loto6TicketResult;
-      try{
-        loto6TicketResult=buyLoto6Ticket(db,user.id,loto6Source,{
-          numbers:data.numbers,random:data.random??false,requestId:data.requestId,
-          now:gameNow(),timeZone:GAME_TIMEZONE
-        });
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),loto6TicketResult});
-    }
+    if(path==="/api/arcade/loto6/buy")return handleLoto6Buy(res,user,data);
 
-    if(path==="/api/arcade/loto6/check"){
-      let loto6DrawResult;
-      try{
-        const now=gameNow();
-        if(!loto6Overview(db,user.id,loto6Source,now,GAME_TIMEZONE).available)
-          throw new Error("目前城鎮沒有原版遊樂中心");
-        loto6DrawResult=settleLoto6Draw(db,loto6Source,{now,timeZone:GAME_TIMEZONE});
-      }catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),loto6DrawResult});
-    }
+    if(path==="/api/arcade/loto6/check")return handleLoto6Check(res,user);
 
     if(path==="/api/arcade/cardw/draw"){
       let multiCardResult;
@@ -736,6 +719,7 @@ const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNo
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
 const {handleHouseBuild,handleHouseSell,handleHouseRename}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError});
+const {handleLoto6Buy,handleLoto6Check}=createLoto6Routes({db,loto6Source,buyLoto6Ticket,loto6Overview,settleLoto6Draw,gameNow,GAME_TIMEZONE,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
