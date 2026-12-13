@@ -696,12 +696,8 @@ async function handle(req, res) {
 
     if (path === "/api/house/build") return handleHouseBuild(res,user,data);
     if (path === "/api/house/remodel") {
-      let result;
-      try {
-        result = remodelHouse(db, houseCatalog, user.id, data.houseId,
-          { image: data.image, interiorRank: data.interiorRank },gameNow());
-      } catch(error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, { ...snapshot(user), houseRemodelResult: result });
+      // Enterprise-specific rejection belongs here, before the ordinary housing adapter.
+      return handleHouseRemodel(res,user,data);
     }
 
     if (path === "/api/house/sell") return handleHouseSell(res,user,data);
@@ -721,7 +717,7 @@ const {handleRecycle}=createRecycleRoutes({db,publicTownMap,gameNow,snapshot,sen
 const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNow,mutateCharacter,snapshot,sendJson,HttpError});
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
-const {handleHouseBuild,handleHouseSell,handleHouseRename}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError});
+const {handleHouseBuild,handleHouseSell,handleHouseRename,handleHouseRemodel}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,remodelHouse,gameNow,snapshot,sendJson,HttpError});
 const {handleRoomConfig,handleRoomPost,handleRoomDelete}=createRoomMutationRoutes({db,setRoomSlots,addRoomPost,deleteRoomPost,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
