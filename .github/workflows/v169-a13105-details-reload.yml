@@ -1,0 +1,46 @@
+name: V169 A13.105 details and mobile reload (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v169-a13105-details-reload-20261214']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed A candidate and actual HTTP
+        env:
+          TARGET: 00cea7fce92c51fc37705e676d76da4062c88762
+          TREE: f1c0b8f54a7405bd92d9a488b4d6aaaeddbd1f1a
+          PINS: 'web/src/server.mjs=dd8096a6da17b98b0a62c3990d082945df6deeb9 web/src/routes/inventory-direct-sale.mjs=01b433cf1c1c7c3f82bf18371eb2c4ba0cd44b05 web/src/inventory-direct-sale-transaction.mjs=f8fa538821135f5e5a1cb8867e091bb67adbcd58 web/src/inventory-direct-sale-retail.mjs=14f6bfb731b0a6b86e116e3546a3929339269c58 web/src/legacy-mono-order.mjs=11f684f66df99811706af5fe077b2cfff0f98034 web/src/retail.mjs=71bd184d0cda66f47e82631047e12990867256db web/src/inventory-life.mjs=8a0bb03e7753cb3d75f22eb6c276cea79fe9e178 dat_dir/syouhin.cgi=0e31ee558db6b450bb11d5029585e84e05484b95 web/public/app.js=47897c555637fc42290471abfb48f4b686d2d9f7 web/public/index.html=827fb1ef0438152cefef3d4ce3f74e896bcf808d web/public/modules/ordinary-sale.js=c418d544a8649030ce94c4c02f5be4a81ccb9d6d web/public/modules/api-client.js=7a6d0f095d1b10d490d11a39c27f89850244390f web/tests/ordinary-sale-ui.test.mjs=cb28402f650f3b174ef1a4925a6e9a2af1dffd62 web/tests/u1-time-theme-browser.test.mjs=28cfcb90d06a70943136c5cbab8a41eeba8700e4 web/src/inventory-direct-sale-source.mjs=549c69ba15cc06bd741364c79330917e2ea2ae86 web/src/session-identity.mjs=f6a1b2cb887c8fcf0c9e8d4b5e1f9c1936cb7915 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/tests/browser-viewport-smoke.test.mjs=58a17d45f179f8992ca737a7ce5eb0631ed8deda web/public/style.css=2228795a335f4ea591e03090c0c7c5e2837389b2'
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v167-reload"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V167_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V167_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v169-a13105-details-reload.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v169-a13105-details-reload.mjs" || code=$?
+          echo V167_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
