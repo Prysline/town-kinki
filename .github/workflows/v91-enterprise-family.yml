@@ -1,0 +1,128 @@
+name: V91 enterprise family A and M cumulative (validation only)
+on:
+  push:
+    branches: [validation/v91-a1340-enterprise-family-cumulative-20261203]
+permissions:
+  contents: read
+jobs:
+  strict:
+    name: ${{ matrix.target.label }} ${{ matrix.scenario.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: A13.40
+            sha: 284d090e4b72bdd75d7fec28a5ec58832e01dd5a
+            tree: 23475b984839af7f264adf4bff46a0946d1d2cc0
+          - label: M-A13.40
+            sha: 3686d8f7294b0ccab5fefee9229ec4238a09a2b9
+            tree: c7152f717d54de2cae2c5579effd0f162b8083bc
+        scenario:
+          - label: V11
+            ref: 537e07d282ace9c69ebdb86b9d1a86073b1005cf
+            path: tests/v11-enterprise-tax.test.mjs
+            blob: ae5b998e8e8be60b795ae789f4f81d7c13a3b96d
+          - label: V15
+            ref: fe2663627520d91756b9876aaf1b3f973dfa6d85
+            path: tests/v15-enterprise-http-tax.test.mjs
+            blob: 5ad6f40e8fd4b5a0c682f8be2469f8d50bbd0fbe
+          - label: V16
+            ref: 3dae974924d04fbaa8d1cdaf77c3c18c36b60d18
+            path: tests/v16-enterprise-actor-daily-http.test.mjs
+            blob: 261d588bbf34f88084da47e0e9dd1475114506b3
+          - label: V21
+            ref: b4a3aef3bf8f313c814ff67d1b5a8ff785a463d8
+            path: scripts/v21-board-chrome.mjs
+            blob: 6a7ff9ac5052274262de7be6f1853bc24d2a0255
+          - label: V41
+            ref: 856e1e531183f5a098c0281cb531ab6bc44618ac
+            path: scripts/v41-spouse-room-http.mjs
+            blob: e7462a7491ddb7c8486b4b1231b13e0c8c370eaa
+          - label: V44
+            ref: b1db39f253739f577bfb2af94c919112a450a56c
+            path: scripts/v44-family-daily-ranking.mjs
+            blob: c6d0561239b3ed909503ac5043de51b428f13bef
+          - label: V45
+            ref: a5cfa71ec1ed82ecc87750a1b3818acf0f911411
+            path: scripts/v45-family-account-race.mjs
+            blob: 2b244127818d7333c5033710f9a635bd5775ea5b
+          - label: V46
+            ref: 15da3499ceb05ea6de8f4ba34eb518939c1ee500
+            path: scripts/v46-spouse-shop-browser.mjs
+            blob: 74acd5701a58ddd4a05eda4a374b9e7c1f7997a5
+          - label: V23
+            ref: bd630e125aca288d2d50fab0994b56fba70989a9
+            path: tests/v23-officer-daily-order.test.mjs
+            blob: a55f08183a7dfd6bf5cf0aa67ffbed1592a3eba6
+          - label: V03
+            ref: 3f8db52c0b29c44573337e684c21ab05a788e1e0
+            path: tests/v03-monday-training-tax.test.mjs
+            blob: e2b88b808db23362a654a9867037e73f26bbb6c7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          git fetch origin ${{ matrix.target.sha }}
+          test "$(git rev-parse ${{ matrix.target.sha }}^{tree})" = ${{ matrix.target.tree }}
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in town_ini.cgi town_maker.cgi command.pl basic.cgi kekkon.cgi original_house.cgi dat_dir/job.cgi dat_dir/syouhin.cgi; do
+            test "$(git rev-parse "${{ matrix.target.sha }}:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V91_SOURCE $p $(git rev-parse "${{ matrix.target.sha }}:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v91" ${{ matrix.target.sha }}
+          git -C "$RUNNER_TEMP/v91" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v91" status --porcelain)"
+          p="web/${{ matrix.scenario.path }}"
+          git show ${{ matrix.scenario.ref }}:"$p" > "$RUNNER_TEMP/v91-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v91-original.mjs")" = "${{ matrix.scenario.blob }}"
+          if test -f "$RUNNER_TEMP/v91/$p"; then
+            test "$(git hash-object "$RUNNER_TEMP/v91/$p")" = "${{ matrix.scenario.blob }}"
+          else
+            cp "$RUNNER_TEMP/v91-original.mjs" "$RUNNER_TEMP/v91/$p"
+          fi
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v91"
+          node --test "$p"
+  current-enterprise:
+    name: ${{ matrix.target.label }} current enterprise suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - label: A13.40
+            sha: 284d090e4b72bdd75d7fec28a5ec58832e01dd5a
+            tree: 23475b984839af7f264adf4bff46a0946d1d2cc0
+          - label: M-A13.40
+            sha: 3686d8f7294b0ccab5fefee9229ec4238a09a2b9
+            tree: c7152f717d54de2cae2c5579effd0f162b8083bc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin ${{ matrix.target.sha }}
+          git worktree add --detach "$RUNNER_TEMP/v91" ${{ matrix.target.sha }}
+          test "$(git -C "$RUNNER_TEMP/v91" rev-parse HEAD^{tree})" = "${{ matrix.target.tree }}"
+          git -C "$RUNNER_TEMP/v91" rev-parse HEAD HEAD^{tree}
+          node --version
+          perl -v
+          cd "$RUNNER_TEMP/v91"
+          node --test web/tests/enterprise-http.test.mjs web/tests/enterprise-store.test.mjs web/tests/enterprise-manufacture-resale-source.test.mjs web/tests/enterprise-ui.test.mjs
