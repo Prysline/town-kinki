@@ -3,6 +3,7 @@ import {HttpError,sendJson,readBody} from "./http-json.mjs";
 import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs";
 import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
 import {createHousingLifecycleRoutes} from "./routes/housing-lifecycle.mjs";
+import {createRoomMutationRoutes} from "./routes/room-mutation.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -687,26 +688,11 @@ async function handle(req, res) {
       return bankRoutes.handleLoan(path,res,user,data);
     }
 
-    if (path === "/api/house/room/config") {
-      let result;
-      try { result = setRoomSlots(db, user.id, data.houseId, data.slots, gameNow()); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, { ...snapshot(user), roomResult: result });
-    }
+    if (path === "/api/house/room/config") return handleRoomConfig(res,user,data);
 
-    if (path === "/api/house/room/post") {
-      let result;
-      try { result = addRoomPost(db, user.id, data.houseId, data.slotIndex, data.body, gameNow()); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, { ...snapshot(user), roomResult: result });
-    }
+    if (path === "/api/house/room/post") return handleRoomPost(res,user,data);
 
-    if (path === "/api/house/room/delete") {
-      let result;
-      try { result = deleteRoomPost(db, user.id, data.houseId, data.postId); }
-      catch (error) { throw new HttpError(400, error.message); }
-      return sendJson(res, 200, { ...snapshot(user), roomResult: result });
-    }
+    if (path === "/api/house/room/delete") return handleRoomDelete(res,user,data);
 
     if (path === "/api/house/build") return handleHouseBuild(res,user,data);
     if (path === "/api/house/remodel") {
@@ -736,6 +722,7 @@ const {handleStationMove}=createStationRoutes({db,roadSource,roadOverview,gameNo
 const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getCharacter,createSoloStarterTown,editTownTile,snapshot,sendJson,HttpError});
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
 const {handleHouseBuild,handleHouseSell,handleHouseRename}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError});
+const {handleRoomConfig,handleRoomPost,handleRoomDelete}=createRoomMutationRoutes({db,setRoomSlots,addRoomPost,deleteRoomPost,gameNow,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
