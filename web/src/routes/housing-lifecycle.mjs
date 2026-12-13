@@ -1,6 +1,6 @@
 // Existing ordinary housing lifecycle; dispatcher retains authentication and bath guard.
-// Remodel stays in the dispatcher while the enterprise-specific guard is developed separately.
-export function createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,gameNow,snapshot,sendJson,HttpError}){
+// Enterprise-specific remodel rejection stays in the dispatcher, before the ordinary handler.
+export function createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,remodelHouse,gameNow,snapshot,sendJson,HttpError}){
   function handleHouseBuild(res,user,data){
     let result;
     try {
@@ -23,5 +23,13 @@ export function createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHou
     catch (error) { throw new HttpError(400, error.message); }
     return sendJson(res, 200, snapshot(user));
   }
-  return {handleHouseBuild,handleHouseSell,handleHouseRename};
+  function handleHouseRemodel(res,user,data){
+    let result;
+    try {
+      result = remodelHouse(db, houseCatalog, user.id, data.houseId,
+        { image: data.image, interiorRank: data.interiorRank },gameNow());
+    } catch(error) { throw new HttpError(400, error.message); }
+    return sendJson(res, 200, { ...snapshot(user), houseRemodelResult: result });
+  }
+  return {handleHouseBuild,handleHouseSell,handleHouseRename,handleHouseRemodel};
 }
