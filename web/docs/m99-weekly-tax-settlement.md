@@ -1,0 +1,2 @@
+# M99 每週稅務結算邊界（M4/M5）
+基線 705d5c03099661328bf5040721e753fdfadecf33。原 town_maker.cgi blob e2e01d76005de936b31ce35cd7230fa9793b08a8 L195–259：先利息/房貸再前次 k_sousisan 稅基、當前K點、週期及帳簿；L332 事後保存資產。接續 M69 單一稅基保存，將 settleWeeklyTax 原全文搬入 factory，原 BANK_TAX_DAY、calculateWeeklyTax、recordBankEntry 注入，不更改原公開銀行契約、applyInterest順序、SQL、交易、actor hook、passive recipient、同日唯一或安全差異（不足整筆保留欠稅）。保留 Web 原本安全差異，非新增規則，非宣稱整體稅基所有呼叫已核清。原 banking.test、bank-tax-snapshot.test、HTTP/Chrome不改。新增三項真SQLite受控：原前次稅基與K點/日期/唯一性、欠稅及外層回滾、被動/本人與晚期故障/原hook順序。無本機測試，雙必要CI待核。
