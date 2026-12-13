@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { settleDailyIllnessEvent } from "../src/events.mjs";
 import { decodeLegacyText } from "../src/engine.mjs";
-import { parseLegacyRetailCatalog } from "../src/retail.mjs";
+import { parseLegacyRetailCatalog, ensureRetailDay, buyRetailItem } from "../src/retail.mjs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
@@ -2465,5 +2465,75 @@ test("Chrome AP-05：四城已保存地圖的 C8 與其他溫泉格、C 聯賽�
       assert.equal(after.cLeague.started,state.cLeague.started,"導航不自行啟動賽季");
     }
     console.log("AP05_CONFIGURED_MAP_ENTRY "+JSON.stringify({controlled:true,human:false,realClick:true,onsen:observed,cLeagueTowns:[0,1,2,3]}));
+  }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
+});
+
+test("A13.105 Chrome ordinary sale: real buttons, lost receipt, reload and other account isolation",{timeout:180000},async()=>{
+  const workspace=mkdtempSync(join(tmpdir(),"town-chrome-ordinary-sale-")),directory=join(workspace,"sqlite");
+  let web=null,chrome=null;
+  try{
+    web=await startWeb(directory,"multi");chrome=await openChrome(join(workspace,"chrome"));
+    await chrome.send("Page.enable");await chrome.send("Runtime.enable");await viewport(chrome,1440,900);
+    await chrome.send("Page.navigate",{url:web.url});await until(chrome,"Boolean(document.querySelector('#auth'))","多人登入");
+    const post=(path,data)=>evaluate(chrome,"(async()=>{const r=await fetch('/api/'+"+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json'},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");
+    const get=()=>evaluate(chrome,"(async()=>await(await fetch('/api/state')).json())()");
+    const stats=Object.fromEntries(["kokugo","suugaku","rika","syakai","eigo","ongaku","bijutu","looks","tairyoku","kenkou","speed","power","wanryoku","kyakuryoku","love","unique","etti"].map(k=>[k,20]));
+    const password="ordinary-chrome-test-pass";
+    for(const [username,name] of [["sale_chrome_b","出售瀏覽器乙"],["sale_chrome_a","出售瀏覽器甲"]]){
+      assert.equal((await post("register",{username,password})).status,200);
+      assert.equal((await post("character",{name,gender:"other",stats})).status,200);
+    }
+    // Controlled prior purchase uses real retail service, same source fixture as A13.93.
+    const withDb=fn=>{const db=new DatabaseSync(join(directory,"multi.sqlite"));try{db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000");return fn(db);}finally{db.close();}};
+    const held=withDb(db=>{
+      const actor=db.prepare("SELECT user_id,last_event_day FROM characters WHERE name=?").get("出售瀏覽器甲");
+      const catalog=parseLegacyRetailCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/syouhin.cgi",import.meta.url))));
+      const paper=catalog.find(x=>x.name==="油取り紙");assert.ok(paper);
+      db.prepare("UPDATE characters SET money=1000000 WHERE user_id=?").run(actor.user_id);
+      ensureRetailDay(db,catalog,actor.last_event_day,()=>0);
+      const slot=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' AND sku=?").get(paper.sku);
+      if(slot)db.prepare("UPDATE retail_stock SET remaining=10 WHERE shop='depart1' AND sku=?").run(paper.sku);
+      else{
+        const first=db.prepare("SELECT position FROM retail_stock WHERE shop='depart1' ORDER BY position LIMIT 1").get();assert.ok(first);
+        db.prepare("UPDATE retail_stock SET sku=?,remaining=10 WHERE shop='depart1' AND position=?").run(paper.sku,first.position);
+      }
+      const bought=buyRetailItem(db,actor.user_id,catalog,{shop:"depart1",sku:paper.sku,requestId:"chrome_sale_buy_01",now:Date.now()-120000,day:actor.last_event_day,hasBuilding:()=>true});
+      return db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,bought.sourceLine);
+    });
+    const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;assert.ok(amount>0);
+    const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),items:db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),sales:db.prepare("SELECT * FROM inventory_direct_sales ORDER BY id").all()}));
+    const openInventory=async()=>{
+      await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#ordinary-sale-refresh'))","已載入遊戲");
+      await click(chrome,"#profile-tab-inventory");await until(chrome,"!document.querySelector('#inventory-panel').hidden","實際背包分頁");
+    };
+    await openInventory();
+    await click(chrome,"#ordinary-sale-refresh");
+    await until(chrome,"Array.from(document.querySelectorAll('#ordinary-sale-options button')).some(b=>b.textContent==='出售')","原版出售報價");
+    const selector="#ordinary-sale-options .inventory-gift-row button";
+    assert.equal(await evaluate(chrome,"document.querySelectorAll("+JSON.stringify(selector)+").length"),1);
+    const before=saved();await evaluate(chrome,"window.confirm=()=>false");await click(chrome,selector);
+    assert.deepEqual(saved(),before,"取消不可出售");
+    await evaluate(chrome,"window.confirm=()=>true");await loseBattleResponse(chrome,"inventory/direct-sale");await click(chrome,selector);
+    await until(chrome,"document.querySelector('#ordinary-sale-options button')?.textContent==='重新確認上次出售'&&!document.querySelector('#ordinary-sale-options button').disabled","真交易已送出但回應遺失");
+    const first=await evaluate(chrome,"window.hRetry");assert.equal(first.lost,true);assert.equal(first.requests.length,1);
+    assert.deepEqual(first.requests[0],{itemId:held.id,sourceLine:held.source_line,name:held.original_name,category:held.category,requestId:first.requests[0].requestId});
+    assert.ok(first.requests[0].requestId);
+    const after=saved();assert.equal(after.sales.length,1);assert.equal(after.items.some(x=>x.id===held.id),false);
+    assert.deepEqual(after.money,before.money.map(x=>x.user_id===held.user_id?{...x,money:x.money+amount}:x));
+    assert.equal((await post("login",{username:"sale_chrome_b",password})).status,200);await openInventory();
+    assert.equal((await get()).character.name,"出售瀏覽器乙");
+    assert.equal(await evaluate(chrome,"document.querySelector('#ordinary-sale-options button')===null"),true);
+    assert.deepEqual(saved(),after);
+    assert.equal((await post("login",{username:"sale_chrome_a",password})).status,200);await openInventory();
+    await viewport(chrome,375,812);
+    await until(chrome,"document.querySelector('#ordinary-sale-options button')?.textContent==='重新確認上次出售'","重載恢復本人待確認回執");
+    assert.deepEqual(saved(),after,"reload must not resubmit");
+    await evaluate(chrome,`(()=>{window.confirm=()=>true;const real=window.fetch.bind(window);window.saleReplay=[];window.fetch=async(input,init)=>{if(String(input)==="/api/inventory/direct-sale"&&init?.method==="POST")window.saleReplay.push(JSON.parse(init.body));return real(input,init);};return true;})()`);
+    await click(chrome,"#ordinary-sale-options button");
+    await until(chrome,"document.querySelector('#ordinary-sale-status').textContent.includes('出售已確認')","真 Chrome 重送回執");
+    assert.deepEqual(await evaluate(chrome,"window.saleReplay"),first.requests);
+    assert.deepEqual(saved(),after,"replay must not double-credit or delete");
+    await openInventory();assert.equal(await evaluate(chrome,"document.querySelector('#ordinary-sale-options button')===null"),true);
+    console.log("A13105_ORDINARY_SALE_CHROME "+JSON.stringify({actualChrome:true,controlledPriorPurchase:true,cancelled:true,lostResponse:true,reload:true,otherAccount:true,replayed:true,widths:[1440,375],human:false}));
   }finally{await chrome?.stop();await web?.stop();rmSync(workspace,{force:true,recursive:true,maxRetries:50,retryDelay:200});}
 });
