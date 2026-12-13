@@ -15,9 +15,30 @@ function payload(offer,dual,requestId){
   }
   return body;
 }
-export function createOrdinarySaleController({getState,getScope,api,view,confirm,random,accept,notice}){
+const storageKey=s=>"town-ordinary-sale-pending:"+s;
+function validPending(p){
+  if(!p||!p.body||![ordinary,confirmed].includes(p.route))return false;
+  const b=p.body,dual=p.route===confirmed;
+  if(typeof b.requestId!=="string"||!/^[A-Za-z0-9_-]{8,80}$/.test(b.requestId))return false;
+  const expected=payload({...b,amount:0},dual,b.requestId);
+  return Boolean(expected)&&Object.keys(b).length===Object.keys(expected).length&&
+    Object.keys(expected).every(k=>b[k]===expected[k]);
+}
+export function createOrdinarySaleController({getState,getScope,api,view,confirm,random,accept,notice,storage=null}){
   let scope=null,version=0,snapshot=null,busy=false,suspended=false,offers=[],message="";
   const pending=new Map();
+  function remember(s,p){
+    if(p)pending.set(s,p);else pending.delete(s);
+    try{if(p)storage?.setItem(storageKey(s),JSON.stringify(p));else storage?.removeItem(storageKey(s));}catch{}
+  }
+  function restore(s){
+    if(!s||pending.has(s))return;
+    try{
+      const p=JSON.parse(storage?.getItem(storageKey(s))??"null");
+      if(validPending(p))pending.set(s,p);
+      else storage?.removeItem(storageKey(s));
+    }catch{}
+  }
   const alive=(s,v)=>!suspended&&scope===s&&version===v&&getScope()===s;
   function paint(){
     view({enabled:Boolean(scope),busy,offers:offers.slice(),pending:pending.get(scope)??null,message});
@@ -26,7 +47,7 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
     const next=suspended?null:getScope();
     const current=getState();
     if(next!==scope){
-      scope=next;version++;busy=false;offers=[];message="";
+      scope=next;version++;busy=false;offers=[];message="";restore(scope);
     }else if(current!==snapshot&&!busy){
       offers=[];message="";
     }
@@ -60,7 +81,7 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
         "原版實際出售目標不同：表單記錄 "+body.sourceLine+"，實際移除記錄 "+body.targetSourceLine+"，收入 0 元。確定只移除實際目標？":
         "確定出售「"+entry.offer.name+"」？預估收入 "+entry.offer.amount+" 元。";
       if(!confirm(prompt))return;
-      p={route:entry.dual?confirmed:ordinary,body};pending.set(s,p);
+      p={route:entry.dual?confirmed:ordinary,body};remember(s,p);
     }else if(!confirm("重新確認上次出售結果？將沿用原身份與請求編號，不會重複出售。"))return;
     busy=true;offers=[];message="出售結果確認中…";paint();
     try{
@@ -74,7 +95,7 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
          !Number.isSafeInteger(result.amount)||result.amount<0||
          (dual&&(result.amount!==0||result.form?.itemId!==p.body.itemId||result.form?.sourceLine!==p.body.sourceLine)))
         throw Error("出售回執身份尚未確認");
-      if(pending.get(s)===p)pending.delete(s);
+      if(pending.get(s)===p)remember(s,null);
       if(!alive(s,v))return;
       message="出售已確認，請重新取得出售選項。";
       if(getState()===initial)accept(next);
@@ -87,7 +108,7 @@ export function createOrdinarySaleController({getState,getScope,api,view,confirm
   function abandon(){
     sync();if(!scope||busy||!pending.has(scope))return;
     if(!confirm("放棄本頁未確認請求的重送紀錄？這不會取消已完成的交易。請重新取得本人出售選項核對。"))return;
-    pending.delete(scope);offers=[];message="已停止重送；請重新取得出售選項確認目前持有物。";paint();
+    remember(scope,null);offers=[];message="已停止重送；請重新取得出售選項確認目前持有物。";paint();
   }
   return {sync,suspend,resume,refresh,submit,abandon};
 }
@@ -116,7 +137,8 @@ export function createOrdinarySaleUI({document,el,getState,getScope,api,confirm,
       button.addEventListener("click",()=>controller.submit(entry));row.append(label,button);root.append(row);
     }
   }
-  controller=createOrdinarySaleController({getState,getScope,api,view,confirm,random,accept,notice});
+  let storage=null;try{storage=globalThis.sessionStorage;}catch{}
+  controller=createOrdinarySaleController({getState,getScope,api,view,confirm,random,accept,notice,storage});
   el("ordinary-sale-refresh").addEventListener("click",()=>controller.refresh());
   return controller;
 }
