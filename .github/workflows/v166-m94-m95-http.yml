@@ -1,0 +1,62 @@
+name: V166 M94 M95 true HTTP (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v166-m94-m95-http-20261213']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: before
+            ref: 163d25617f9fe8ff9e96003b24d1dc30a9a6fe29
+            tree: e2a365eb1dedaa6e88f1b9336a95bf3b2af894f0
+            pins: 'web/src/server.mjs=c45f382bc5e7e66ec7acb1306d5ddf0f45f842e8 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/housing-catalog.mjs=e47ba606180a71d21db7a96e515bd475362f2f99 web/src/arcade-highlow.mjs=9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36 web/src/arcade-donuts.mjs=a0a3cfaabfc9462feb331a84cd94e909a00863e4 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 gamerand.cgi=5d7a9b10e91ef956b1b1750677e0e2e89667dd72 donut.cgi=acf252689b66540704ae1668e77f3b068f945757 town_ini.cgi=253dc9314449da27161f4f8e99db8e5e698b8ffd original_house.cgi=0d53e52265d1adb44012185a532b532d44b218a1 town_lib.pl=531667374809f5b3d42c34c9b0f0c61fa1f0c9ef'
+          - lane: m94
+            ref: 7e675a6c0cb66861e97ac31060d38723da5d2763
+            tree: c6310615c8d6edb5d3c87f9a0df4d7207f43fc3b
+            pins: 'web/src/server.mjs=401ac1f832775fac9751819af0964b28a41f7a89 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/housing-catalog.mjs=e47ba606180a71d21db7a96e515bd475362f2f99 web/src/arcade-highlow.mjs=9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36 web/src/arcade-donuts.mjs=a0a3cfaabfc9462feb331a84cd94e909a00863e4 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/routes/room-mutation.mjs=6bab1bc9d1d0d2c6182849042dc6b34c214f67ee gamerand.cgi=5d7a9b10e91ef956b1b1750677e0e2e89667dd72 donut.cgi=acf252689b66540704ae1668e77f3b068f945757 town_ini.cgi=253dc9314449da27161f4f8e99db8e5e698b8ffd original_house.cgi=0d53e52265d1adb44012185a532b532d44b218a1 town_lib.pl=531667374809f5b3d42c34c9b0f0c61fa1f0c9ef'
+          - lane: m95
+            ref: 946aa36ea6158627b00ddbbb42e8cf14b7184335
+            tree: dd994b8e25a24d9c4cf7153c76aa2e565db074c5
+            pins: 'web/src/server.mjs=f8e05df6aa70b0dd074c0e9a5c7628c69101aac0 web/src/rooms.mjs=2c54b17453621ecd2c6d8e23a963658fbbf64464 web/src/housing.mjs=ae31dbe95ea4d9f36889ca4c08077c3fd8df1faa web/src/housing-catalog.mjs=e47ba606180a71d21db7a96e515bd475362f2f99 web/src/arcade-highlow.mjs=9939d7197e3823efc7f0fdd9c8317d2b0e4d6d36 web/src/arcade-donuts.mjs=a0a3cfaabfc9462feb331a84cd94e909a00863e4 web/src/town-storage.mjs=b9f4e27d90159e0287cc8d15a3fb8adf05fde103 web/src/routes/arcade-card.mjs=b0c7c47d6058c037787af4fcbe99a2436cc79122 gamerand.cgi=5d7a9b10e91ef956b1b1750677e0e2e89667dd72 donut.cgi=acf252689b66540704ae1668e77f3b068f945757 town_ini.cgi=253dc9314449da27161f4f8e99db8e5e698b8ffd original_house.cgi=0d53e52265d1adb44012185a532b532d44b218a1 town_lib.pl=531667374809f5b3d42c34c9b0f0c61fa1f0c9ef'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed target and actual HTTP
+        env:
+          TARGET: ${{ matrix.ref }}
+          TREE: ${{ matrix.tree }}
+          PINS: ${{ matrix.pins }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v166-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V166_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V166_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          node --check "$GITHUB_WORKSPACE/.github/validation/v166-m94-m95-http.mjs"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test "$GITHUB_WORKSPACE/.github/validation/v166-m94-m95-http.mjs" || code=$?
+          echo V166_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
