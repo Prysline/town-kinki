@@ -2507,6 +2507,10 @@ test("A13.105 Chrome ordinary sale: real buttons, lost receipt, reload and other
       await click(chrome,"#profile-tab-inventory");await until(chrome,"!document.querySelector('#inventory-panel').hidden","實際背包分頁");
     };
     await openInventory();
+    // The sale controls are inside a native <details>. Open its visible
+    // summary with a real pointer gesture before targeting the child button.
+    await click(chrome,"#ordinary-sale-panel > summary");
+    await until(chrome,"document.querySelector('#ordinary-sale-panel').open","普通出售展開");
     await click(chrome,"#ordinary-sale-refresh");
     await until(chrome,"Array.from(document.querySelectorAll('#ordinary-sale-options button')).some(b=>b.textContent==='出售')","原版出售報價");
     const selector="#ordinary-sale-options .inventory-gift-row button";
