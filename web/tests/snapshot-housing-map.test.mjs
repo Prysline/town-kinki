@@ -24,7 +24,14 @@ test("M100 住宅地圖快照：本人跨城持有與所在城鎮公開住宅分
     const one=buildHouse(f.db,houseCatalog,1,{row:0,column:0},options,1000).houseId;
     const two=buildHouse(f.db,houseCatalog,2,{row:0,column:1},options,1100).houseId;
     f.db.prepare("UPDATE characters SET town_id=2 WHERE user_id=1").run();
-    const distant=buildHouse(f.db,houseCatalog,1,{row:0,column:0},options,1200).houseId;
+    // The current Web product permits only one normal house per actor.
+    assert.throws(()=>buildHouse(f.db,houseCatalog,1,{row:0,column:0},options,1200),/目前僅支援建造第一筆一般住宅/);
+    // Controlled projection-only fixture: seed an additional already-held row via
+    // a third actor's legitimate build, then assign its ownership in SQLite.
+    // This is not a supported player acquisition or a legacy-save import.
+    f.db.exec("INSERT INTO users VALUES(3,'fixture-third'); INSERT INTO characters(user_id,name,town_id,money,bank) VALUES(3,'丙',2,100000000,100000000);");
+    const distant=buildHouse(f.db,houseCatalog,3,{row:0,column:0},options,1200).houseId;
+    assert.equal(f.db.prepare("UPDATE houses SET owner_user_id=1 WHERE id=? AND owner_user_id=3").run(distant).changes,1);
     const before=f.changes(),result=f.project(1,2);
     assert.deepEqual(result.ownedHouses.map(h=>[h.id,h.townId,h.saleRefund]),[[one,3,5000000],[distant,2,10000000]]);
     assert.deepEqual(result.townHouses.map(h=>h.id),[distant]);assert.equal(result.map.townId,2);
