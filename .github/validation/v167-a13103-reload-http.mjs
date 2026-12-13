@@ -142,6 +142,10 @@ async function openChrome(browserDataDir){
           const entry=salePosts.get(message.params.requestId);
           if(entry)entry.status=message.params.response.status;
         }
+        if(trackSale&&message.method==="Network.loadingFailed"){
+          const entry=salePosts.get(message.params.requestId);
+          if(entry){entry.failure=message.params.errorText;console.log("V168_NETWORK_FAILURE "+JSON.stringify({path:entry.path,error:entry.failure,canceled:message.params.canceled??false}));}
+        }
         if(!message.id)return;
         const slot=pending.get(message.id);
         if(!slot)return;
@@ -248,25 +252,42 @@ async function account(s,tag){
 // The controlled fault occurs only after the real upstream response completed.
 // The first sale response is lost, not faked, retried or prevented from committing.
 async function proxy(s){
- const receipts=[];let lost=false,proxyError=null;
+ const receipts=[];let lost=false,proxyError=null,saleRequests=0;
+ const reportError=e=>{proxyError=e;console.log("V168_PROXY_ERROR "+e.message);};
  const server=createServer((incoming,outgoing)=>{
   const url=new URL(incoming.url,s.url);
   const isSale=incoming.method==="POST"&&url.pathname==="/api/inventory/direct-sale";
-  const up=httpRequest(url,{method:incoming.method,headers:{...incoming.headers,"accept-encoding":"identity"}},r=>{
+  if(isSale){saleRequests++;console.log("V168_UPSTREAM_REQUEST "+saleRequests);}
+   const up=httpRequest(url,{method:incoming.method,headers:{...incoming.headers,"accept-encoding":"identity"}},r=>{
    if(!isSale){outgoing.writeHead(r.statusCode,r.headers);r.pipe(outgoing);return;}
    const chunks=[];r.on("data",x=>chunks.push(x));r.on("end",()=>{
     try{
      const body=Buffer.concat(chunks),json=JSON.parse(body.toString("utf8"));
      receipts.push({status:r.statusCode,result:json.inventoryDirectSaleResult,scope:json.enterpriseReceiptScope});
-     if(!lost){lost=true;outgoing.destroy();return;}
+     console.log("V168_UPSTREAM_RESPONSE "+JSON.stringify({ordinal:receipts.length,status:r.statusCode,hasReceipt:Boolean(json.inventoryDirectSaleResult),replayed:json.inventoryDirectSaleResult?.replayed??null,amount:json.inventoryDirectSaleResult?.amount??null,bytes:body.length}));
+     if(!lost){
+       lost=true;
+       // Deliver real HTTP headers then an incomplete real body. Avoid a pre-header
+       // socket close, which can be transparent to a browser transport retry.
+       // The complete 200 receipt has already arrived at the proxy; no product stub.
+       const headers={...r.headers,"content-length":String(body.length),connection:"close"};
+       delete headers["transfer-encoding"];
+       assert.ok(body.length>1);
+       outgoing.writeHead(r.statusCode,headers);
+       outgoing.flushHeaders();
+       const partial=body.subarray(0,Math.floor(body.length/2));
+       console.log("V168_CONTROLLED_TRUNCATION "+JSON.stringify({fullBytes:body.length,sentBytes:partial.length,status:r.statusCode}));
+       outgoing.end(partial);
+       return;
+     }
      outgoing.writeHead(r.statusCode,r.headers);outgoing.end(body);
-    }catch(e){proxyError=e;outgoing.destroy();}
-   });r.on("error",e=>{proxyError=e;outgoing.destroy();});
+    }catch(e){reportError(e);outgoing.destroy();}
+   });r.on("error",e=>{reportError(e);outgoing.destroy();});
   });
-  up.on("error",e=>{proxyError=e;outgoing.destroy();});incoming.pipe(up);
+  up.on("error",e=>{reportError(e);outgoing.destroy();});incoming.pipe(up);
  });
  server.listen(0,"127.0.0.1");await once(server,"listening");
- return {url:"http://127.0.0.1:"+server.address().port,receipts,error:()=>proxyError,
+ return {url:"http://127.0.0.1:"+server.address().port,receipts,error:()=>proxyError,requestCount:()=>saleRequests,
    async stop(){server.closeAllConnections();await new Promise(r=>server.close(r));}};
 }
 async function session(cdp,url,account){
@@ -341,7 +362,15 @@ test("V167 A13.103 real multi Chrome committed lost response reload cross-accoun
   assert.equal(salePosts(cdp).length,0);assert.equal(await storage(cdp,a.scope),null);
   const confirm=cdp.expectConfirm("確定出售");
   await Promise.all([click(cdp,"#ordinary-sale-options button"),confirm]);
-  await until(cdp,pendingButtons,"lost real response leaves pending retry");
+  // Independent witnesses are logged even if the UI fails to reach pending state.
+  try{await until(cdp,pendingButtons,"lost real response leaves pending retry");}
+  finally{
+    const ui=await evaluate(cdp,"({status:document.querySelector('#ordinary-sale-status')?.textContent,refreshDisabled:document.querySelector('#ordinary-sale-refresh')?.disabled,buttons:[...document.querySelectorAll('#ordinary-sale-options button')].map(b=>({text:b.textContent,disabled:b.disabled})),visible:!document.querySelector('#inventory-panel')?.hidden})").catch(e=>({error:e.message}));
+    const current=receiptWitness(dir,uid);
+    console.log("V168_FIRST_WITNESS "+JSON.stringify({upstreamRequests:p.requestCount(),upstreamResponses:p.receipts.map(r=>({status:r.status,hasReceipt:Boolean(r.result),replayed:r.result?.replayed??null,amount:r.result?.amount??null})),proxyError:p.error()?.message??null,traffic:salePosts(cdp),pending:await storage(cdp,a.scope).catch(e=>({error:e.message})),receiptCount:current.receipts.length,moneyDelta:current.cash.money-before.cash.money,ui}));
+  }
+  assert.equal(p.requestCount(),1,"no automatic upstream sale replay");
+  assert.ok(salePosts(cdp)[0]?.failure,"Chrome must witness the incomplete network body");
   assert.equal(p.error(),null);assert.equal(p.receipts.length,1);assert.equal(p.receipts[0].status,200);assert.equal(p.receipts[0].scope,a.scope);
   assert.equal(p.receipts[0].result.replayed,false);assert.equal(p.receipts[0].result.amount,amount);
   const first=salePosts(cdp);assert.equal(first.length,1);assert.equal(first[0].path,"/api/inventory/direct-sale");assert.equal(first[0].body.itemId,held.id);assert.equal(first[0].body.sourceLine,held.source_line);
@@ -361,6 +390,7 @@ test("V167 A13.103 real multi Chrome committed lost response reload cross-accoun
   const retry=cdp.expectConfirm("重新確認上次出售結果");
   await Promise.all([click(cdp,"#ordinary-sale-options button"),retry]);
   await until(cdp,"!document.querySelector('#ordinary-sale-refresh').disabled&&document.querySelectorAll('#ordinary-sale-options button').length===0","receipt confirmation clears pending");
+  assert.equal(p.requestCount(),2,"exactly two actual upstream sales including explicit retry");
   assert.equal(p.error(),null);assert.equal(p.receipts.length,2);assert.equal(p.receipts[1].status,200);assert.equal(p.receipts[1].scope,a.scope);
   assert.deepEqual(p.receipts[1].result,{...p.receipts[0].result,replayed:true});
   const posts=salePosts(cdp);assert.equal(posts.length,2);assert.equal(posts[1].status,200);assert.deepEqual(posts[1].body,posts[0].body);
@@ -368,6 +398,7 @@ test("V167 A13.103 real multi Chrome committed lost response reload cross-accoun
   assert.deepEqual(receiptWitness(dir,uid),committed);assert.deepEqual(receiptWitness(dir,bid),other);
   await reload(cdp,a.scope);await panel(cdp);await pause(400);assert.equal(salePosts(cdp).length,2);assert.equal(await storage(cdp,a.scope),null);
   assert.equal(await evaluate(cdp,"document.querySelectorAll('#ordinary-sale-options button').length"),0);
+  assert.equal(p.requestCount(),2,"no automatic upstream sale replay after final reload");
   assert.deepEqual(dbRun(dir,db=>db.prepare("PRAGMA foreign_key_check").all()),[]);
   console.log("V167_RELOAD "+JSON.stringify({actualChrome:true,actualHTTP:true,multi:true,accounts:2,actualWaitSeconds:Math.floor(Date.now()/1000)-held.purchased_at,committedLostResponse:true,scopeIsolation:true,controlledCookieSwitch:true,exactReplay:true,automaticSalePosts:0,totalSalePosts:2,receipts:1,amount,clearedStorage:true,controlledStock:true,controlledFunds:true,human:false}));
  }finally{if(cdp)await cdp.stop();if(p)await p.stop();await stop(s);rmSync(dir,{recursive:true,force:true});}
