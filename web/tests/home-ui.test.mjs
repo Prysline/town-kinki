@@ -470,8 +470,13 @@ test("高密度主畫面：地圖摘要與十二組可存取設施分頁，保�
 test("分頁導覽保留原版地圖與角色內容，鍵盤操作及 20 秒蟑螂可見性已接入",()=>{
   assert.match(script,/const FACILITY_TAB_NAMES = Object\.freeze/);
   assert.match(script,/function selectFacilityTab\(/);
-  assert.match(script,/pane\.hidden=!selected/);
-  assert.match(script,/aria-selected/);
+  const navigationTabs=readFileSync(new URL("../public/modules/navigation-tabs.js",import.meta.url),"utf8");
+  assert.match(navigationTabs,/pane\.hidden=!selected/);
+  assert.match(navigationTabs,/aria-selected/);
+  assert.match(script,/applyFacilitySelection\(\{el,FACILITY_TAB_NAMES,setActive:/);
+  assert.match(script,/applyProfileSelection\(\{el,PROFILE_VIEWS,setActive:/);
+  assert.match(script,/nextNavigationTabIndex\(FACILITY_TAB_NAMES,activeFacilityTab,event\.key\)/);
+  assert.match(script,/nextNavigationTabIndex\(PROFILE_VIEWS,activeProfileView,event\.key\)/);
   assert.match(script,/ArrowRight/);
   assert.match(script,/ArrowLeft/);
   assert.match(script,/Home/);
