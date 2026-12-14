@@ -1,0 +1,20 @@
+/* U5 mail: layout and legibility only. All actions retain original form and mailbox contracts. */
+#game #mail-panel { min-width:0; overflow-wrap:anywhere; }
+#game #mail-panel .heading { flex-wrap:wrap; align-items:baseline; }
+#game #mail-panel .explain { border:1px solid var(--town-panel-border); border-radius:8px; padding:0 .75rem; }
+#game #mail-panel .explain>summary { min-height:44px; padding:.7rem 0; color:var(--town-panel-ink); }
+#game #mail-compose { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; padding:.85rem; border:1px solid var(--town-panel-border); border-radius:10px; background:var(--town-panel-bg); }
+#game #mail-compose > :is(label[for="mail-recipient"],label[for="mail-message"],label[for="mail-gift"],#mail-attachment-status,#mail-submit) { grid-column:1/-1; }
+#game #mail-compose label { min-width:0; color:var(--town-panel-ink); }
+#game #mail-compose :is(input,textarea,select) { display:block; width:100%; min-width:0; max-width:100%; min-height:44px; margin-top:.4rem; font:inherit; border:1px solid var(--town-panel-border); border-radius:7px; padding:.6rem; color:var(--town-panel-ink); background:var(--town-panel-bg); }
+#game #mail-compose textarea { resize:vertical; }
+#game #mail-panel :is(button,summary) { min-height:44px; }
+#game #mail-panel :is(input,textarea,select,button,summary):focus-visible { outline:3px solid var(--town-action-bg); outline-offset:2px; }
+#game #mail-panel #mail-attachment-status { margin:0; color:var(--town-panel-ink); }
+#game #mail-messages > .health-event-list { display:grid; gap:.75rem; max-height:none; overflow:visible; padding:0; list-style:none; }
+#game #mail-messages > .health-event-list > li { min-width:0; padding:.8rem; border:1px solid var(--town-panel-border); border-radius:10px; background:var(--town-panel-bg); color:var(--town-panel-ink); overflow-wrap:anywhere; }
+#game #mail-messages li .small { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--town-panel-ink); }
+@media(max-width:450px) {
+  #game #mail-compose { grid-template-columns:minmax(0,1fr); padding:.65rem; }
+  #game #mail-panel #mail-messages button { width:100%; }
+}
