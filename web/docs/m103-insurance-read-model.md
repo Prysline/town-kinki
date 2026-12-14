@@ -1,0 +1,2 @@
+# M103 保險有效期與資產讀模型（M1/M4/M5）
+基線 ee29798665cf3cac24faedd89e12484e8d4fc54b，原inventory.mjs ad21ff9f335509a646658630865299b34c2d6b79，原dat_dir/syouhin.cgi 0e31ee558db6b450bb11d5029585e84e05484b95 L356 日用品健康保険 10000/30日。原retailInsuranceExpiry、insuranceCoverage、inventoryOverview、hasActiveHealthInsurance、listInsurancePurchases全文搬入同一factory，原公開export、參數/預設時鐘、驗證及交易呼叫維持，反向全文一致；原百貨歷史真本人流水/33欄/最晚期、不相加、有效期邊界、直購歷史及5份上限保留。不是重新設計保險或資產，既有Web直購/過渡來源保留。原buyHealthInsurance、retail、legacy-inventory、醫療、A165/A279資產權威不修改；新三真SQLite受控測試（舊表缺失、直購/期限、本人流水與內容驗證、最晚期/續購），不當自然玩家驗收。無本機產品測試，必要雙CI待核。
