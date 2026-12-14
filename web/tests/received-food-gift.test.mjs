@@ -9,6 +9,8 @@ import {
   useLegacyItem,listLegacyItemUseHistory,supportsLegacyItemUse
 } from "../src/legacy-item-use.mjs";
 import {initGiftTables,convertToGift,sendGift} from "../src/gift-shop.mjs";
+import {persistLegacyMonoGiftClassificationAndSort,readLegacyMonoOrder} from "../src/legacy-mono-order.mjs";
+import {inventorySlotUsage} from "../src/inventory-life.mjs";
 
 const NOW=Date.parse("2026-11-21T09:00:00Z");
 const catalog=parseLegacyRetailCatalog(decodeLegacyText(
@@ -187,4 +189,59 @@ test("食物標記只能透過原版受贈分類；普通ギフト與畸形效�
     ["ギフト商品","ウエイトアップ,-2,食料品"],["ギフト商品","無,ギフト"]
   ])assert.equal(supportsLegacyItemUse(f({category,effect})),false,
     "不應推定非法來源組合："+category+"/"+effect);
+});
+
+
+test("explicit mono item classification preserves genuine received food identity, capacity, effects and rollback",()=>{
+  const db=fixture();
+  try{
+    seed(db,"牛丼弁当",1000001);
+    seed(db,"チヂミ",1000002);
+    seed(db,"特級幻バーガー",1000003);
+    const lines=[
+      convertedAndSent(db,1000001,"writeback_bento"),
+      convertedAndSent(db,1000002,"writeback_chijimi"),
+      convertedAndSent(db,1000003,"writeback_burger")
+    ];
+    const originals=lines.map(line=>row(db,2,line));
+    const ids=originals.map(r=>r.id);
+    const senderRows=db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").all();
+    const giftHistory=db.prepare("SELECT * FROM gift_events ORDER BY id").all();
+    const initial=readLegacyMonoOrder(db,2);
+    assert.deepEqual(initial,ids);
+    assert.equal(inventorySlotUsage(db,2,NOW).receivedGift.used,3);
+    assert.equal(inventorySlotUsage(db,2,NOW).general.used,0);
+    db.exec("BEGIN IMMEDIATE");
+    assert.deepEqual(persistLegacyMonoGiftClassificationAndSort(db,2,NOW),[...ids.slice(2),...ids.slice(0,2)]);
+    db.exec("ROLLBACK");
+    assert.deepEqual(lines.map(line=>row(db,2,line)),originals);
+    assert.deepEqual(readLegacyMonoOrder(db,2),initial);
+    const sorted=persistLegacyMonoGiftClassificationAndSort(db,2,NOW);
+    assert.deepEqual(sorted,[ids[2],ids[0],ids[1]]);
+    assert.deepEqual(persistLegacyMonoGiftClassificationAndSort(db,2,NOW),sorted);
+    const categories=["食料品","食料品","ファーストフード"];
+    lines.forEach((line,i)=>{
+      const current=row(db,2,line);
+      const f=JSON.parse(originals[i].raw_fields_json);
+      f[0]=categories[i];
+      assert.deepEqual({...current},{...originals[i],category:categories[i],raw_fields_json:JSON.stringify(f)});
+      assert.equal(actions(db).find(x=>x.sourceLine===line).food,true);
+    });
+    assert.equal(inventorySlotUsage(db,2,NOW).receivedGift.used,0);
+    assert.equal(inventorySlotUsage(db,2,NOW).general.used,3);
+    assert.deepEqual(db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=1").all(),senderRows);
+    assert.deepEqual(db.prepare("SELECT * FROM gift_events ORDER BY id").all(),giftHistory);
+    const used=useLegacyItem(db,2,lines[0],"writeback_bento_use",NOW);
+    assert.equal(used.changes.food,true);
+    assert.equal(used.changes.weight,.72);
+    assert.equal(useLegacyItem(db,2,lines[0],"writeback_bento_use",NOW+1).replayed,true);
+    assert.throws(()=>useLegacyItem(db,2,lines[1],"writeback_chijimi_early",NOW+60000),/60 分鐘/);
+    const second=useLegacyItem(db,2,lines[1],"writeback_chijimi_use",NOW+60*60000);
+    assert.equal(second.changes.height,-1);
+    assert.equal(second.changes.weight,.3);
+    const third=useLegacyItem(db,2,lines[2],"writeback_burger_use",NOW+120*60000);
+    assert.equal(third.changes.food,true);
+    assert.equal(third.changes.weight,.8);
+    assert.equal(listLegacyItemUseHistory(db,2).length,3);
+  }finally{db.close();}
 });

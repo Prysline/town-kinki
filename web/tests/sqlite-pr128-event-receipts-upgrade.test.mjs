@@ -12,10 +12,10 @@ import {STAT_KEYS} from "../src/engine.mjs";
 import {getCouponBalance} from "../src/events.mjs";
 import {backUpSolo,restoreSolo,verifySoloDatabase} from "../scripts/solo-save.mjs";
 import {decodeLegacyText} from "../src/engine.mjs";
-import {parseLegacyCouponCatalog} from "../src/coupon-catalog.mjs";
+import {parseLegacyCouponCatalog,requireLegacyCouponReward} from "../src/coupon-catalog.mjs";
 import {redeemEventCoupon} from "../src/coupon-redemption.mjs";
 import {useLegacyItem} from "../src/legacy-item-use.mjs";
-import {storeTownMap} from "../src/town-storage.mjs";
+import {storeTownMap,readTownMap} from "../src/town-storage.mjs";
 import {claimCockroachForEvent} from "../src/event-cockroach.mjs";
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
@@ -411,6 +411,114 @@ function initTownMapTable(db) {
   ].join(""));
 }
 
+// Frozen pre-identity allocator from a7fa640d17ecdc3b1068f90d2173fe5cc7e5727f, blob 21ea16d49ec0ca12146fddb73fdf7a80a26b9945.
+// Build the pre-upgrade WAL without creating the new identity metadata.
+const COUPON_SHOP_SYMBOL="クーポン";
+const COUPON_ITEM_ORIGIN="__web_coupon__";
+const COUPON_INVENTORY_LIMIT=25;
+const REQUEST_ID=/^[A-Za-z0-9_-]{8,80}$/;
+const DAY_SECONDS=86400;
+const PRIZE_START_LINE=6000000;
+function activeOrdinarySlots(db,userId,now){
+  const rows=db.prepare([
+    "SELECT i.category,i.durability,i.durability_unit,i.purchased_at,",
+    "u.remaining FROM legacy_inventory_items i",
+    "LEFT JOIN legacy_item_usage u",
+    "ON u.user_id=i.user_id AND u.source_line=i.source_line",
+    "WHERE i.user_id=?"
+  ].join(" ")).all(userId);
+  const seconds=Math.floor(now/1000);
+  return rows.filter(row=>{
+    if(row.category==="ギフト"||row.category==="ギフト商品")return false;
+    if(row.durability<=0)return false;
+    if(row.durability_unit==="回")return (row.remaining??row.durability)>0;
+    if(row.durability_unit==="日"){
+      if(!Number.isSafeInteger(row.purchased_at)||row.purchased_at<=0)
+        return true; // 不將不完整舊檔默認可覆蓋的空位
+      return row.durability-Math.max(0,Math.floor((seconds-row.purchased_at)/DAY_SECONDS))>0;
+    }
+    return true; // 未識別耐久單位的舊商品保守視為佔用空間
+  }).length;
+}
+function redeemHistoricalCoupon(db,userId,catalog,{
+  sourceIndex,originalName,requestId,now
+}={}){
+  if(!Number.isSafeInteger(userId)||userId<1||
+     typeof requestId!=="string"||!REQUEST_ID.test(requestId)||
+     !Number.isSafeInteger(now)||now<=0)
+    throw new Error("優惠券兌換請求格式不正確");
+  const reward=requireLegacyCouponReward(catalog,sourceIndex,originalName);
+  db.exec("BEGIN IMMEDIATE");
+  try{
+    const previous=db.prepare([
+      "SELECT source_index,original_name,coupon_cost,source_line",
+      "FROM coupon_redemptions WHERE user_id=? AND request_id=?"
+    ].join(" ")).get(userId,requestId);
+    if(previous){
+      if(previous.source_index!==sourceIndex||previous.original_name!==originalName)
+        throw new Error("相同兌換請求編號不可使用於其他獎品");
+      db.exec("COMMIT");
+      return {sourceIndex,originalName,couponCost:previous.coupon_cost,
+        sourceLine:previous.source_line,replayed:true};
+    }
+    const character=db.prepare("SELECT town_id FROM characters WHERE user_id=?").get(userId);
+    if(!character)throw new Error("請先建立角色");
+    if(!readTownMap(db,character.town_id).tiles.includes(COUPON_SHOP_SYMBOL))
+      throw new Error("目前所在城鎮沒有優惠券兌換所");
+    if(getCouponBalance(db,userId)<reward.requiredCoupons)
+      throw new Error("Web 事件優惠券點數不足；原版匯入券仍為唯讀封存");
+    if(activeOrdinarySlots(db,userId,now)>=COUPON_INVENTORY_LIMIT)
+      throw new Error("一般持有物已達 25 格限制");
+    // 僅角色持有的 Web 事件券可花費；舊版匯入 mono.cgi 不讀寫、不累計。
+    const changed=db.prepare([
+      "UPDATE character_coupons SET quantity=quantity-?",
+      "WHERE user_id=? AND quantity>=?"
+    ].join(" ")).run(reward.requiredCoupons,userId,reward.requiredCoupons);
+    if(changed.changes!==1)throw new Error("Web 事件優惠券點數不足");
+    // A cleared award must not reuse a committed redemption's identity.
+    // These existing receipts are not inventory rows or the original mono order.
+    const max=db.prepare([
+      "SELECT COALESCE(MAX(source_line),0) AS max_line FROM (",
+      "SELECT source_line FROM legacy_inventory_items WHERE user_id=?",
+      "UNION ALL SELECT source_line FROM coupon_redemptions WHERE user_id=?",
+      "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?)"
+    ].join(" ")).get(userId,userId,userId).max_line;
+    const sourceLine=Math.max(PRIZE_START_LINE,max+1);
+    if(!Number.isSafeInteger(sourceLine)||sourceLine<=0)
+      throw new Error("獎品來源行號已超出安全範圍");
+    const seconds=Math.floor(now/1000);
+    if(!Number.isSafeInteger(seconds)||seconds<=0)
+      throw new Error("兌換時間超出支援範圍");
+    const fields=[...reward.rawFields];
+    // coupon.cgi::coupon_do 唯一主動覆寫的是獎品的購入日；原始獎品
+    // 類別、效果、耐久、單位與其他 32 個欄位保持來源原樣。
+    fields[30]=String(seconds);
+    const lastUsed=fields[26]&&/^\d+$/.test(fields[26])?Number(fields[26]):0;
+    if(!Number.isSafeInteger(lastUsed)||lastUsed<0)
+      throw new Error("原版兌換獎品最後使用時間無效");
+    db.prepare([
+      "INSERT INTO legacy_inventory_items(",
+      "user_id,original_id,source_line,category,original_name,effect,",
+      "durability,durability_unit,purchased_at,last_used_at,raw_fields_json)",
+      "VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ].join(" ")).run(userId,COUPON_ITEM_ORIGIN,sourceLine,fields[0],fields[1],
+      fields[9],reward.rewardDurability,reward.rewardDurabilityUnit,
+      seconds,lastUsed,JSON.stringify(fields));
+    db.prepare([
+      "INSERT INTO coupon_redemptions(",
+      "user_id,request_id,source_index,original_name,coupon_cost,source_line,created_at)",
+      "VALUES(?,?,?,?,?,?,?)"
+    ].join(" ")).run(userId,requestId,sourceIndex,reward.originalName,
+      reward.requiredCoupons,sourceLine,now);
+    db.exec("COMMIT");
+    return {sourceIndex,originalName:reward.originalName,
+      couponCost:reward.requiredCoupons,sourceLine,replayed:false};
+  }catch(error){
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 const catalog=parseLegacyCouponCatalog(decodeLegacyText(readFileSync(new URL("../../dat_dir/coupon.cgi",import.meta.url))));
 const receipts=["coupon_redemptions","legacy_inventory_items","legacy_item_usage","legacy_item_use_history","character_coupons","character_events","character_cockroach_challenges","bank_ledger","bank_tax_state"];
 const rows=(db,table)=>plain(db.prepare("SELECT * FROM "+table+" ORDER BY rowid").all());
@@ -457,8 +565,10 @@ test("J-4b：I 前事件、券、蟑螂與耐久收據實體 WAL 升級、HTTP �
     assert.deepEqual(claimCockroach(source,1,now-86400000+20000,()=>{throw Error("expired random");}),{status:"escaped",reward:0,kpoint:0,looks:0});
     historicalChallenge(source,4,today,now-60000);
     historicalItem(source,now-120000);
-    const redeemed=redeemEventCoupon(source,1,catalog,{...redeemBody,now:now-90000});
+    assert.equal(hasTable(source,"legacy_inventory_identity"),false);
+    const redeemed=redeemHistoricalCoupon(source,1,catalog,{...redeemBody,now:now-90000});
     assert.equal(redeemed.replayed,false);assert.equal(redeemed.sourceLine,6000000);
+    assert.equal(hasTable(source,"legacy_inventory_identity"),false);
     const used=useLegacyItem(source,1,useBody.sourceLine,useBody.requestId,now-80000);
     assert.equal(used.replayed,false);assert.equal(used.changes.healthIndex,10);
     insert(source,"bank_tax_state",{user_id:1,assessment_base:172001,snapshot_day:today});

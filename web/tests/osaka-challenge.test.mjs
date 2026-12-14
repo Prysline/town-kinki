@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
+import {legacyInventorySeenLine} from "../src/legacy-inventory-identity.mjs";
 import {readFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -138,4 +139,45 @@ test("Osaka upgrade: receipt-proven old power awards preserve first template, co
  assert.deepEqual(migrateOsakaPowerPrizes(db,rules),{migrated:0,skipped:1});
  assert.equal(useLegacyItem(db,1,10000000,"osaka-upgrade-use",now+10000).changes.stats.power,3);
  }finally{db.close();}
+});
+
+test("普通持有物跨來源身份：大阪新獎品、原位累加、回滾與重啟重送",()=>{
+ const dir=mkdtempSync(join(tmpdir(),"osaka-cross-"));const filename=join(dir,"osaka.sqlite");let db;
+ try{
+  db=new DatabaseSync(filename);setup(db);
+  const raw=[...rules.week.prizes[1].rawFields];raw[30]=String(now/1000);
+  const insert=db.prepare("INSERT INTO legacy_inventory_items(user_id,original_id,source_line,category,original_name,effect,durability,durability_unit,purchased_at,last_used_at,raw_fields_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  const remove=db.prepare("DELETE FROM legacy_inventory_items WHERE user_id=? AND source_line=?");
+  // Controlled removed rows, with no public cleanup claim.
+  for(const [id,line] of [[1,15000000],[2,18000000]]){
+   insert.run(id,"test-cross-origin",line,raw[0],raw[1],raw[9],Number(raw[21]),raw[22],now/1000,0,JSON.stringify(raw));
+   assert.equal(remove.run(id,line).changes,1);
+   assert.equal(legacyInventorySeenLine(db,id),line);
+  }
+  const snapshot=()=>Object.fromEntries(["characters","equipment_items","legacy_inventory_items","legacy_item_usage","legacy_inventory_identity","osaka_battles"].map(t=>[t,db.prepare("SELECT * FROM "+t+" ORDER BY rowid").all()]));
+  const before=snapshot();
+  db.exec("CREATE TRIGGER reject_cross_osaka BEFORE INSERT ON osaka_battles BEGIN SELECT RAISE(ABORT,'osaka identity fault'); END");
+  assert.throws(()=>play(db,1,"week","osaka-cross-first"),/osaka identity fault/);
+  assert.deepEqual(snapshot(),before);
+  db.exec("DROP TRIGGER reject_cross_osaka");
+  const first=play(db,1,"week","osaka-cross-first");
+  assert.equal(first.outcome,"win");assert.equal(first.reward.sourceLine,15000001);
+  const original=item(db,first.reward.sourceLine);assert.ok(original);
+  assert.deepEqual(JSON.parse(original.raw_fields_json),raw);
+  const second=play(db,1,"strong","osaka-cross-stack",now+5000);
+  assert.equal(second.reward.merged,true);assert.equal(second.reward.sourceLine,first.reward.sourceLine);
+  assert.equal(item(db,first.reward.sourceLine).durability,8);
+  assert.equal(remove.run(1,first.reward.sourceLine).changes,1);
+  const third=play(db,1,"week","osaka-cross-third",now+10000);
+  assert.equal(third.reward.sourceLine,15000002);
+  assert.notEqual(item(db,third.reward.sourceLine).id,original.id);
+  assert.equal(legacyInventorySeenLine(db,2),18000000);assert.equal(character(db,2).money,1000);
+  const saved=snapshot();
+  db.close();db=undefined;db=new DatabaseSync(filename);db.exec("PRAGMA foreign_keys=ON");
+  const noRng=()=>{throw Error("unexpected replay RNG");};
+  for(const [mode,id,receipt] of [["week","osaka-cross-first",first],["strong","osaka-cross-stack",second],["week","osaka-cross-third",third]])
+   assert.deepEqual(play(db,1,mode,id,now+15000,1,{rng:noRng}),{...receipt,replayed:true});
+  assert.deepEqual(snapshot(),saved);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+ }finally{if(db)db.close();rmSync(dir,{recursive:true,force:true});}
 });

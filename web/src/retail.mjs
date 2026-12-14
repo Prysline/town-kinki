@@ -8,6 +8,8 @@ import { initInventoryTables,insuranceCoverage,DAY_MS } from "./inventory.mjs";
 import { VENDING_SHOP,VENDING_SYMBOL,ensureVendingRotation } from "./vending.mjs";
 import { supportsLegacyItemUse } from "./legacy-item-use.mjs";
 import {activeCouponGiftSlots} from "./inventory-life.mjs";
+import { ordinaryReplenishedDurability, ordinaryReplenishmentAllowed } from "./purchase-replenishment.mjs";
+import {legacyInventorySeenLine} from "./legacy-inventory-identity.mjs";
 
 export const RETAIL_SHOPS=Object.freeze({depart1:"デパ",depart2:"デパ2"});
 export const RETAIL_DAILY_LIMIT=110;
@@ -189,6 +191,22 @@ function ownedCategory(item){
   if(item.effect.includes("ファ"))return "ファーストフード";
   return item.category;
 }
+// New retail/vending identity, not mono.cgi order. Keep the old purchase-ID
+// namespace as a floor, never as a derivation of the actual item reference.
+// This runs within the existing purchase transaction after receipt insertion.
+function nextRetailSourceLine(db,userId,purchaseId){
+  const seen=db.prepare([
+    "SELECT COALESCE(MAX(line),0) n FROM (",
+    "SELECT source_line AS line FROM legacy_inventory_items WHERE user_id=?",
+    "UNION ALL SELECT source_line FROM retail_purchases WHERE user_id=?",
+    "UNION ALL SELECT card_source_line FROM retail_purchases WHERE user_id=? AND payment='bank'",
+    "UNION ALL SELECT source_line FROM legacy_item_use_history WHERE user_id=?",
+    ")"
+  ].join(" ")).get(userId,userId,userId,userId).n;
+  const next=Math.max(RETAIL_SOURCE_LINE+purchaseId,seen+1,legacyInventorySeenLine(db,userId)+1);
+  if(!Number.isSafeInteger(next)||next<=0)throw new Error("購物流水號超出範圍");
+  return next;
+}
 export function buyRetailItem(db,userId,catalog,{
   shop,sku,requestId,now,day,hasBuilding,quantity=1,payment="cash",cardSourceLine,
   timeZone="Asia/Taipei"
@@ -260,6 +278,10 @@ export function buyRetailItem(db,userId,catalog,{
       if(remaining+extension>cap)
         throw new Error("健康保險有效耐久不得超過 5 份");
     }
+    const ordinaryReplenishment=!healthInsurance&&item.effect!=="クレジット";
+    const nextDurabilityFor=x=>ordinaryReplenishment
+      ?ordinaryReplenishedDurability(x.remainingNow,addedDurability,quantity,item.durabilityUnit)
+      :x.remainingNow+addedDurability;
     const inventory=currentInventory(db,userId,now);
     const active=inventory.filter(x=>x.remainingNow>0);
     let existing=null;
@@ -270,8 +292,10 @@ export function buyRetailItem(db,userId,catalog,{
         x.durability_unit===item.durabilityUnit);
       if(matches.length){
         // 兼容舊版 Web 同品多列：挑選尚可容納的一筆，不動歷史的其他列。
-        existing=matches.find(x=>Number.isSafeInteger(x.remainingNow+addedDurability)&&
-          x.remainingNow+addedDurability<=item.durability*RETAIL_MAX_QUANTITY)??null;
+        existing=matches.find(x=>Number.isSafeInteger(nextDurabilityFor(x))&&
+          (ordinaryReplenishment
+            ?ordinaryReplenishmentAllowed(x.remainingNow,addedDurability,quantity,item.durabilityUnit,RETAIL_MAX_QUANTITY)
+            :nextDurabilityFor(x)<=item.durability*RETAIL_MAX_QUANTITY))??null;
         if(!existing)throw new Error("相同商品已達 5 件持有上限");
       }
     }
@@ -304,7 +328,7 @@ export function buyRetailItem(db,userId,catalog,{
     ].join(" ")).run(userId,shop,sku,item.name,total,requestId,now,
       quantity,payment,payment==="bank"?cardSourceLine:null,existing?1:0);
     const purchaseId=Number(insert.lastInsertRowid);
-    const sourceLine=existing?.source_line??RETAIL_SOURCE_LINE+purchaseId;
+    const sourceLine=existing?.source_line??nextRetailSourceLine(db,userId,purchaseId);
     if(!Number.isSafeInteger(sourceLine))throw new Error("購物流水號超出範圍");
     if(existing){
       let fields;
@@ -313,15 +337,17 @@ export function buyRetailItem(db,userId,catalog,{
          fields[0]!==existing.category||fields[1]!==existing.original_name||
          fields[21]!==String(existing.durability))
         throw new Error("既有購買物品 33 欄資料不一致");
-      const nextDurability=existing.remainingNow+addedDurability;
+      const nextDurability=nextDurabilityFor(existing);
       fields[21]=String(nextDurability);
       // 原版「日」續購重算起始日；「回」保留已使用時點與冷卻紀錄。
       const newPurchasedAt=item.durabilityUnit==="日"?purchasedAt:existing.purchased_at;
       if(item.durabilityUnit==="日")fields[30]=String(purchasedAt);
       const oldUnit=NONNEG.test(fields[31])?BigInt(fields[31]):0n;
-      const weighted=(oldUnit*BigInt(existing.remainingNow)+BigInt(total))/BigInt(nextDurability);
-      if(weighted>BigInt(Number.MAX_SAFE_INTEGER))throw new Error("耐久單價超出安全整數");
-      fields[31]=String(weighted);
+      // Original ordinary renewal resets tanka to zero before division.
+      // Preserve the existing separate health-insurance / credit-card purchase contract.
+      const unitPrice=((ordinaryReplenishment?0n:oldUnit*BigInt(existing.remainingNow))+BigInt(total))/BigInt(nextDurability);
+      if(unitPrice>BigInt(Number.MAX_SAFE_INTEGER))throw new Error("耐久單價超出安全整數");
+      fields[31]=String(unitPrice);
       db.prepare([
         "UPDATE legacy_inventory_items SET durability=?,purchased_at=?,raw_fields_json=?",
         "WHERE user_id=? AND source_line=? AND original_id=?"

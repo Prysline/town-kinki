@@ -377,6 +377,13 @@
             <p id="inventory-summary" class="small"></p>
             <p id="inventory-insurance-inline" class="small" hidden></p>
             <div id="legacy-inventory-list" class="inventory-catalog"></div>
+            <details class="inventory-secondary" id="ordinary-sale-panel">
+              <summary>普通持有物出售</summary>
+              <p class="small">明確取得本人原版出售選項；出售前再次確認，不會自動出售或更換目標。</p>
+              <button type="button" class="secondary" id="ordinary-sale-refresh">取得出售選項</button>
+              <p class="small" id="ordinary-sale-status" aria-live="polite"></p>
+              <div id="ordinary-sale-options"></div>
+            </details>
             <details class="inventory-secondary" id="inventory-insurance-management">
               <summary>健康保險與續保</summary>
               <p id="insurance-status" class="small"></p>
