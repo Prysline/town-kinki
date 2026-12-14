@@ -1,0 +1,2 @@
+# M102 銀行每日結算共用邊界（M4/M5）
+基線 b598936374f78b927e37c2ba476f68a8490b9b88，banking.mjs blob 8ef1e6b1c63785d4547b787be2b6f2cd9d2f0986，原 town_maker.cgi e2e01d76005de936b31ce35cd7230fa9793b08a8 L180–263/332。M69稅基及M99週稅後續，原 applyInterest 全文逐字縮排搬入 factory，依賴原唯一銀行實作；不更動公用入口、交易BEGIN/COMMIT/ROLLBACK、actor hook註冊及被動／本人區別、利率/安全整數/帳簿/房貸/週稅/末次資產快照原序，無新SQL或資料權威。既有 Web 不補息及欠款安全差異不改。三真SQLite受控測試：完整同日/跨日結算與原序、被動/本人/缺角色/日期/外層回滾、末次稅基寫入故障的全交易回滾。原 banking.test、M69/M99、真HTTP及Chrome全部保留。非整體稅基所有跨域呼叫已查清；無本機產品測試，必要雙CI待核。
