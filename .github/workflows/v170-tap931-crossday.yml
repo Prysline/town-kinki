@@ -1,0 +1,52 @@
+name: V170 TAP931 crossday diagnosis (DO NOT MERGE)
+on:
+  push:
+    branches: ['validation/v170-tap931-crossday-20261215']
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [V170_NATURAL, V170_CONTROLLED]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fixed historical checkout and separate evidence lanes
+        env:
+          TARGET: 1adaaee1324417ccd3a888f0070dbbd42f59f86a
+          TREE: 44c84fcc538a651c68bb5f0784fbc4bcaefb8f54
+          PINS: 'event.pl=74863df625d2af2064f819f3f3f75bcda0d12cd4 web/src/event-cockroach.mjs=321a4ae5eb33e2c4bf4a3f83b47460d42f40ec16 web/src/event-effects.mjs=303f420707595033d14626b348a2c010fbe13b99 web/src/events.mjs=3c7e4ea023f6bb12d5085d8a16d6d08849988594 web/src/routes/solo-time.mjs=34bec07f95745d48844549c62ecb56d437e167b1 web/src/server.mjs=c6d7468deafddf5a4f2306080739788f5351a287 web/src/snapshot-resident-settlement.mjs=2cf985914e53347bae0e443dc1c1cc6e6d5c48dc web/src/solo-clock.mjs=71a2795b771872576efeca1e48629f11596c013c web/src/training.mjs=0a5ddc4d9568561754d5db1a384dd96325d60198 web/tests/server.test.mjs=196d1990f0220ac02c9d7a3fad47ae489090fea9'
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          D="$RUNNER_TEMP/v170-target"
+          git worktree add --detach "$D" "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD)" = "$TARGET"
+          test "$(git -C "$D" rev-parse HEAD^{tree})" = "$TREE"
+          git -C "$D" rev-parse HEAD HEAD^{tree}
+          for pair in $PINS; do
+            path="${pair%%=*}"
+            expected="${pair#*=}"
+            actual="$(git -C "$D" rev-parse "HEAD:$path")"
+            echo "V170_PIN $path expected=$expected actual=$actual"
+            test "$actual" = "$expected"
+          done
+          echo V170_PRE_STATUS
+          test -z "$(git -C "$D" status --porcelain)"
+          TEST="$GITHUB_WORKSPACE/.github/validation/v170-tap931-crossday.mjs"
+          node --check "$TEST"
+          code=0
+          TOWN_TARGET_WEB="$D/web" node --test --test-name-pattern="^$LANE" "$TEST" || code=$?
+          echo V170_POST_STATUS
+          git -C "$D" status --porcelain=v1 --untracked-files=all
+          test -z "$(git -C "$D" status --porcelain)"
+          exit "$code"
