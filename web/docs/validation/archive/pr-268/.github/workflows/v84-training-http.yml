@@ -1,0 +1,100 @@
+name: V84 training exact cumulative and historic tax regression
+on:
+  push:
+    branches: [validation/v84-training-http-cumulative-20261203]
+permissions:
+  contents: read
+jobs:
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Exact pins and unchanged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=85697004a3cb4d10129d6489824ee2f6852576ea
+          after=e3a79a71f1c82fedda92d810df666143ef09a352
+          frozen=f74e077780ed96f9b271f66e5afe63037c7c7403
+          test "$(git rev-parse "$before^{tree}")" = 3278d40755bc89332c534abbce968861f9ba15d5
+          test "$(git rev-parse "$after^{tree}")" = 9ad5d1fc9b070fcb70a873f0168cf8bdca9435b6
+          test "$(git rev-parse "$frozen^{tree}")" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          git rev-parse "$before" "$before^{tree}" "$after" "$after^{tree}" "$frozen" "$frozen^{tree}"
+          node --version
+          perl -v
+          google-chrome --version
+          for p in dat_dir/school.cgi dat_dir/gym.cgi dat_dir/kyushitu.cgi; do
+            test "$(git rev-parse "$before:$p")" = "$(git rev-parse "$frozen:$p")"
+            test "$(git rev-parse "$after:$p")" = "$(git rev-parse "$frozen:$p")"
+            echo "V84_SOURCE $p $(git rev-parse "$frozen:$p")"
+          done
+          git diff --exit-code "$before" "$after" -- web/src/training.mjs web/src/banking.mjs web/src/legacy-credit.mjs web/tests/server.test.mjs web/tests/browser-viewport-smoke.test.mjs web/tests/browser-readiness.test.mjs web/tests/helpers/browser-readiness.mjs
+          git diff --numstat "$before" "$after"
+      - name: Original tests, no name filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=85697004a3cb4d10129d6489824ee2f6852576ea
+          after=e3a79a71f1c82fedda92d810df666143ef09a352
+          for label in before after; do
+            ref="${!label}"
+            work="$RUNNER_TEMP/v84-$label"
+            git worktree add --detach "$work" "$ref"
+            git -C "$work" rev-parse HEAD HEAD^{tree}
+            test -z "$(git -C "$work" status --porcelain)"
+            (cd "$work/web"; node --test --test-concurrency=1 tests/training.test.mjs tests/server.test.mjs tests/browser-readiness.test.mjs tests/browser-viewport-smoke.test.mjs) | tee "$RUNNER_TEMP/v84-$label.tap"
+          done
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read=label=>readFileSync(process.env.RUNNER_TEMP+'/v84-'+label+'.tap','utf8');
+          const names=s=>[...s.matchAll(/^ok \d+ - (.+)$/gm)].map(m=>m[1]);
+          const a=names(read('before')), b=names(read('after'));
+          const added='訓練 HTTP adapter 保留課程識別、本人交易、信用卡拒絕及回應順序';
+          assert.equal(b.filter(x=>x===added).length,1);assert.ok(!a.includes(added));
+          assert.deepEqual(b.filter(x=>x!==added),a);
+          for(const label of ['before','after'])for(const k of ['fail','cancelled','skipped','todo'])assert.match(read(label),new RegExp('^# '+k+' 0$','m'));
+          console.log('V84_TAP_DISCOVERY '+JSON.stringify({before:a.length,after:b.length,retained:a.length,added,human:false}));
+          NODE
+  historical-v03:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            sha: 85697004a3cb4d10129d6489824ee2f6852576ea
+            tree: 3278d40755bc89332c534abbce968861f9ba15d5
+          - label: after
+            sha: e3a79a71f1c82fedda92d810df666143ef09a352
+            tree: 9ad5d1fc9b070fcb70a873f0168cf8bdca9435b6
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unchanged historical V03 Monday tax assertion (red remains red)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref="${{ matrix.sha }}"
+          test "$(git rev-parse "$ref^{tree}")" = "${{ matrix.tree }}"
+          test "$(git rev-parse "$ref:web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs")" = e2b88b808db23362a654a9867037e73f26bbb6c7
+          work="$RUNNER_TEMP/v84-historical"
+          git worktree add --detach "$work" "$ref"
+          git -C "$work" rev-parse HEAD HEAD^{tree}
+          git -C "$work" show "HEAD:web/docs/validation/archive/pr-154/web/tests/v03-monday-training-tax.test.mjs" > "$work/web/tests/v03-monday-training-tax.test.mjs"
+          test "$(git hash-object "$work/web/tests/v03-monday-training-tax.test.mjs")" = e2b88b808db23362a654a9867037e73f26bbb6c7
+          node --version
+          perl -v
+          cd "$work/web"
+          node --test tests/v03-monday-training-tax.test.mjs

@@ -1,0 +1,18 @@
+name: V11 enterprise cross-account tax (validation only)
+on:
+  push:
+    branches: [validation/v11-enterprise-tax-20261129]
+jobs:
+  enterprise:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 7203a7a7363f4b08df69ae1e56b4d0d02ce46512^{tree})" = "74bd89001c5fa3840dbae08bdb9adc6b19506d73"
+          node --test web/tests/v11-enterprise-tax.test.mjs

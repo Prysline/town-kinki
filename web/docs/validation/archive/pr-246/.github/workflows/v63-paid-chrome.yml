@@ -1,0 +1,30 @@
+name: V63 paid crafting Chrome three-way (validation only)
+on:
+  push:
+    branches: ['validation/v63-crafting-paid-chrome-20261203']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v63-0" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git -C "$RUNNER_TEMP/v63-0" rev-parse HEAD^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git -C "$RUNNER_TEMP/v63-0" rev-parse HEAD HEAD^{tree}
+          git worktree add --detach "$RUNNER_TEMP/v63-1" af215cfdf3dea743b5304483eb8a09708c570c06
+          test "$(git -C "$RUNNER_TEMP/v63-1" rev-parse HEAD^{tree})" = "c5cbea83ead8ceb5ef2ce55e5b1390f2df85c97e"
+          git -C "$RUNNER_TEMP/v63-1" rev-parse HEAD HEAD^{tree}
+          git worktree add --detach "$RUNNER_TEMP/v63-2" 24afcb81bbf1d8ce316e38c84e0bc43d39b55458
+          test "$(git -C "$RUNNER_TEMP/v63-2" rev-parse HEAD^{tree})" = "ad83037bf662c5df4b0861337a0bc10b423a3bc7"
+          git -C "$RUNNER_TEMP/v63-2" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v63-paid-chrome-diff.mjs "$RUNNER_TEMP/v63-0" "$RUNNER_TEMP/v63-1" "$RUNNER_TEMP/v63-2"

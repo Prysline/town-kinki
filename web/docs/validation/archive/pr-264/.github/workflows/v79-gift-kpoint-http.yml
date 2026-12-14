@@ -1,0 +1,23 @@
+name: V79 combined gift K-point actual HTTP (validation only)
+on:
+  push:
+    branches: ['validation/v79-gift-kpoint-http-20261203']
+permissions:
+  contents: read
+jobs:
+  http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v79" 7006988a0ba0b1ff3528152752407d2a54093ca4
+          test "$(git -C "$RUNNER_TEMP/v79" rev-parse HEAD^{tree})" = "63a65528a35e1e8c1e0714bf1bcab74a489e6e81"
+          git -C "$RUNNER_TEMP/v79" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v79-gift-kpoint-http.mjs "$RUNNER_TEMP/v79/web/scripts/"
+          node --test "$RUNNER_TEMP/v79/web/scripts/v79-gift-kpoint-http.mjs"

@@ -1,0 +1,51 @@
+/* U5d room presentation: only the real residential interior; no rule or ACL changes. */
+#game #room-panel { min-width:0; overflow-wrap:anywhere; }
+#game #room-panel #room-owner {
+  margin:.6rem 0; padding:.7rem .8rem; border-left:3px solid var(--town-panel-border);
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  color:var(--town-panel-ink); line-height:1.55;
+}
+#game #room-panel #room-nav {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));
+  gap:.55rem; margin:.8rem 0;
+}
+#game #room-panel #room-nav button { width:100%; min-width:0; white-space:normal; }
+#game #room-panel :is(button,select,input) { min-height:44px; min-width:0; border-radius:7px; }
+#game #room-panel :is(input,select,textarea) {
+  color:var(--town-panel-ink); background:var(--town-panel-bg);
+  border:1px solid var(--town-panel-border); font:inherit;
+}
+#game #room-panel #room-body {
+  min-width:0; padding:.75rem; border:1px solid var(--town-panel-border); border-radius:7px;
+  background:var(--town-panel-bg);
+}
+#game #room-panel .room-post {
+  min-width:0; border-color:var(--town-panel-border); background:var(--town-panel-bg);
+  border-radius:7px; color:var(--town-panel-ink);
+}
+#game #room-panel .room-post-text { overflow-wrap:anywhere; white-space:pre-wrap; line-height:1.55; }
+#game #room-panel .room-post-form { border-color:var(--town-panel-border); }
+#game #room-panel .room-post-form textarea {
+  display:block; width:100%; min-height:100px; padding:.65rem; border-radius:7px; resize:vertical;
+}
+#game #room-panel #room-settings {
+  margin-top:1rem; padding:.85rem; border:1px solid var(--town-panel-border); border-radius:7px;
+  background:color-mix(in srgb,var(--town-panel-bg) 96%,var(--town-panel-border));
+}
+#game #room-panel #room-slot-inputs {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:.65rem;
+}
+#game #room-panel .room-slot-editor {
+  min-width:0; border-color:var(--town-panel-border); border-radius:7px;
+  background:var(--town-panel-bg); color:var(--town-panel-ink);
+}
+#game #room-panel .room-slot-editor label { color:var(--town-panel-ink); }
+#game #room-panel :is(button,select,input,textarea,a):focus-visible {
+  outline:3px solid var(--town-action-bg); outline-offset:2px;
+}
+@media(max-width:480px) {
+  #game #room-panel #room-nav { grid-template-columns:1fr 1fr; }
+  #game #room-panel #room-slot-inputs { grid-template-columns:1fr; }
+  #game #room-panel :is(#room-close,.room-post button,.room-post-form button) { width:100%; }
+  #game #room-panel :is(#room-body,#room-settings) { padding:.6rem; }
+}

@@ -1,0 +1,73 @@
+/* U5b: bank presentation only; original native forms, ACL, receipts and data remain.
+   Scope to the bank, not the separate stock market or resident balance authority. */
+#game #bank-panel { min-width: 0; overflow-wrap: anywhere; }
+#game #bank-panel > h3 { margin-bottom: .65rem; }
+#game #bank-panel .bank-current-balances { gap: .65rem; margin: .65rem 0; }
+#game #bank-panel .bank-current-balances > div {
+  min-width: 0; border: 1px solid var(--town-panel-border); border-radius: 7px;
+  background: color-mix(in srgb,var(--town-panel-bg) 92%,var(--town-panel-border));
+  padding: .7rem .8rem;
+}
+#game #bank-panel .bank-current-balances dt { color: var(--town-panel-ink); }
+#game #bank-panel .bank-current-balances dd {
+  color: var(--town-panel-ink); font-size: clamp(1rem,2.5vw,1.25rem);
+  line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+#game #bank-panel :is(#bank-form,.bank-transfer,.bank-term,.bank-loan,.bank-passbook) {
+  min-width: 0; border: 1px solid var(--town-panel-border);
+  border-radius: 8px; padding: .8rem;
+  background: var(--town-panel-bg); margin: .65rem 0;
+}
+#game #bank-panel :is(.bank-transfer,.bank-term,.bank-loan,.bank-passbook) h3 {
+  margin: 0 0 .45rem;
+}
+#game #bank-panel :is(input,select) {
+  min-height: 44px; min-width: 0; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink); background: var(--town-panel-bg);
+}
+#game #bank-panel button { min-height: 44px; border-radius: 7px; white-space: normal; }
+#game #bank-panel .bank-actions { gap: .65rem; }
+#game #bank-panel :is(.bank-transfer,.bank-term,.bank-loan) button { width: 100%; }
+#game #bank-panel :is(.bank-advanced,.explain) {
+  border: 1px solid var(--town-panel-border); border-radius: 8px; padding: 0 .7rem;
+  background: color-mix(in srgb,var(--town-panel-bg) 96%,var(--town-panel-border));
+}
+#game #bank-panel :is(.bank-advanced,.explain) > summary {
+  display: list-item; min-height: 44px; padding: .7rem 0; line-height: 1.5;
+  color: var(--town-panel-ink); overflow-wrap: anywhere;
+}
+#game #bank-panel :is(#bank-interest-day,#bank-tax-status,#loan-status,#loan-quote,#term-balance) {
+  line-height: 1.55; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+#game #bank-panel #bank-tax-status:not(:empty) {
+  padding: .65rem; border-left: 3px solid var(--town-panel-border);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #bank-panel .bank-ledger-list {
+  max-height: min(50dvh,360px); overflow-y: auto; padding-inline: 1.5rem .4rem;
+  margin: .55rem 0; min-width: 0;
+}
+#game #bank-panel .bank-ledger-list li {
+  line-height: 1.55; border-color: var(--town-panel-border); overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#game #bank-panel #bank-ledger-list > p {
+  padding: .7rem; border: 1px dashed var(--town-panel-border); border-radius: 7px;
+}
+#game #bank-panel :is(button,input,select,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+@media(min-width: 800px) {
+  #game #bank-panel #bank-form {
+    display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: end;
+  }
+  #game #bank-panel #bank-transfer-form {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  }
+  #game #bank-panel #bank-transfer-form button { grid-column: 1/-1; }
+}
+@media(max-width: 450px) {
+  #game #bank-panel :is(#bank-form,.bank-transfer,.bank-term,.bank-loan,.bank-passbook) { padding: .65rem; }
+  #game #bank-panel .bank-advanced { padding-inline: .5rem; }
+  #game #bank-panel .bank-current-balances > div { padding: .6rem; }
+}

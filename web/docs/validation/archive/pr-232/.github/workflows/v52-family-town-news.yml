@@ -1,0 +1,24 @@
+name: V52 independent family town news (validation only)
+on:
+  push:
+    branches: ['validation/v52-family-town-news-20261202']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v52-a" 5aeb16d592fddd6d833780b906d9bfab8a88ba50
+          test "$(git -C "$RUNNER_TEMP/v52-a" rev-parse HEAD^{tree})" = "11f2106f560143fab10fd1c3bc40ce7c826f3dd0"
+          git -C "$RUNNER_TEMP/v52-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v52-family-town-news.mjs "$RUNNER_TEMP/v52-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v52-a/web/scripts/v52-family-town-news.mjs"

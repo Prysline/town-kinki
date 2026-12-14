@@ -1,0 +1,38 @@
+name: V75 corrected clock theme actual Chrome (validation only)
+on:
+  push:
+    branches: ['validation/v75-clock-theme-fixed-cumulative-20261203']
+permissions:
+  contents: read
+jobs:
+  strict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: A13.30
+            sha: 2f7f04b935d9e02058519da2bd45d2aad0c1da3d
+            tree: 9bd618433da99c74e9720b1a8f4de92017e43339
+          - label: A13.34b
+            sha: 2eb8359edd7ab32b471fa2333571da04c443e536
+            tree: cb012a704f5e5f6412b9e975a3a1e2306034353c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v75" ${{ matrix.sha }}
+          test "$(git -C "$RUNNER_TEMP/v75" rev-parse HEAD^{tree})" = "${{ matrix.tree }}"
+          git -C "$RUNNER_TEMP/v75" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          node --version
+          perl -v
+          git show c5965b88665f89ed1c90fb4b92c06fdd9ebb64e4:web/scripts/v69-clock-theme-chrome.mjs > "$RUNNER_TEMP/v75/web/tests/v75-clock-theme-chrome.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v75/web/tests/v75-clock-theme-chrome.mjs")" = "3055d664f357fd73334e779ad0466b9f3406176e"
+          cd "$RUNNER_TEMP/v75/web"
+          node --test tests/v75-clock-theme-chrome.mjs

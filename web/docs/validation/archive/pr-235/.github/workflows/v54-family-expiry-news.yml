@@ -1,0 +1,24 @@
+name: V54 family expiry news independent (validation only)
+on:
+  push:
+    branches: ['validation/v54-family-expiry-news-20261202']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v54-a" e9f61c5ccb39091a2edb7f4f97e245a3b1ec9c8d
+          test "$(git -C "$RUNNER_TEMP/v54-a" rev-parse HEAD^{tree})" = "dd0430a4dcea0ece23b0bf9fc0bbc4f4e3e2cf18"
+          git -C "$RUNNER_TEMP/v54-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v54-family-expiry-news.mjs "$RUNNER_TEMP/v54-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v54-a/web/scripts/v54-family-expiry-news.mjs"

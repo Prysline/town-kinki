@@ -1,0 +1,20 @@
+name: V25 manufactured goods resale browser receipt (validation only)
+on:
+  push:
+    branches: [validation/v25-manufacture-resale-browser-receipt-20261130]
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git merge-base --is-ancestor 86970fc37698c44f66ca9db4931a9fa22ef7cb8b HEAD
+          test "$(git rev-parse 86970fc37698c44f66ca9db4931a9fa22ef7cb8b^{tree})" = "fbaab8dd2fe8d3e6ecb5bba4844e364abe27b223"
+          node web/scripts/v25-product-browser.mjs

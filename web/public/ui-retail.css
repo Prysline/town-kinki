@@ -1,0 +1,91 @@
+/* U5e: department store presentation; keep original table, mobile rows and checkout.
+   Scope to this facility, not vending, fishing, gift or wholesale. */
+#game #retail-panel { min-width:0; overflow-wrap:anywhere; }
+#game #retail-panel .heading { flex-wrap:wrap; align-items:baseline; }
+#game #retail-panel .explain {
+  border:1px solid var(--town-panel-border); border-radius:8px; padding:0 .65rem;
+}
+#game #retail-panel .explain>summary {
+  display:list-item; min-height:44px; padding:.7rem 0; line-height:1.5;
+  color:var(--town-panel-ink);
+}
+#game #retail-panel .retail-filters {
+  border:1px solid var(--town-panel-border); border-radius:8px;
+  padding:.7rem; background:var(--town-panel-bg); min-width:0;
+}
+#game #retail-panel #retail-status {
+  border-left:3px solid var(--town-panel-border); padding:.65rem;
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  line-height:1.5; color:var(--town-panel-ink);
+}
+#game #retail-panel :is(select,input[type=search]) {
+  min-height:44px; min-width:0; max-width:100%; width:100%;
+  border-radius:7px; color:var(--town-panel-ink);
+  border-color:var(--town-panel-border); background:var(--town-panel-bg);
+}
+#game #retail-panel .shop-table-scroll {
+  min-width:0; border-color:var(--town-panel-border); border-radius:8px;
+  background:var(--town-panel-bg);
+}
+#game #retail-panel .shop-catalog { color:var(--town-panel-ink); font-size:.85rem; }
+#game #retail-panel .shop-catalog :is(th,td) { border-color:var(--town-panel-border); }
+#game #retail-panel .shop-catalog thead {
+  color:var(--town-panel-ink);
+  background:color-mix(in srgb,var(--town-panel-bg) 76%,var(--town-panel-border));
+}
+#game #retail-panel .shop-category-row th {
+  color:var(--town-panel-ink);
+  background:color-mix(in srgb,var(--town-panel-bg) 84%,var(--town-panel-border));
+}
+#game #retail-panel .shop-product-row { background:var(--town-panel-bg); }
+#game #retail-panel .shop-product-row:nth-of-type(even) {
+  background:color-mix(in srgb,var(--town-panel-bg) 97%,var(--town-panel-border));
+}
+#game #retail-panel .shop-product-row:has(input:checked) {
+  background:color-mix(in srgb,var(--town-panel-bg) 88%,var(--town-action-bg));
+}
+#game #retail-panel .shop-product-name {
+  min-height:44px; align-items:center; color:var(--town-panel-ink);
+  line-height:1.45; padding:.15rem 0;
+}
+#game #retail-panel .shop-product-name input { accent-color:var(--town-action-bg); }
+#game #retail-panel .shop-price { color:var(--town-panel-ink); font-weight:750; }
+#game #retail-panel .shop-stock { color:var(--town-panel-ink); line-height:1.45; }
+#game #retail-panel .shop-effect-cell .retail-effect-preview p.small {
+  color:var(--town-panel-ink); line-height:1.55;
+}
+#game #retail-panel .shop-detail-toggle {
+  min-height:44px; border-radius:7px; min-width:0; white-space:normal;
+}
+#game #retail-panel .shop-detail-row td {
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #retail-panel .shop-detail-row .retail-item-effects p.small {
+  color:var(--town-panel-ink); line-height:1.55;
+}
+#game #retail-panel .shop-checkout {
+  min-width:0; border-color:var(--town-panel-border); border-radius:8px;
+  padding:.7rem; color:var(--town-panel-ink); background:var(--town-panel-bg);
+}
+#game #retail-panel .shop-checkout .small {
+  line-height:1.55; color:var(--town-panel-ink); overflow-wrap:anywhere;
+}
+#game #retail-panel .shop-checkout>button { min-height:44px; border-radius:7px; }
+#game #retail-panel #retail-items>p,#game #retail-panel #retail-purchases>p {
+  padding:.65rem; border:1px dashed var(--town-panel-border); border-radius:7px;
+}
+#game #retail-panel #retail-purchases li { line-height:1.6; overflow-wrap:anywhere; }
+#game #retail-panel :is(button,input,select,summary,.shop-table-scroll):focus-visible {
+  outline:3px solid var(--town-action-bg); outline-offset:2px;
+}
+@media(max-width:650px) {
+  #game #retail-panel .retail-filters { grid-template-columns:minmax(0,1fr); }
+  #game #retail-panel .shop-table-scroll { border:0; background:transparent; }
+  #game #retail-panel .shop-product-row { border-color:var(--town-panel-border); }
+  #game #retail-panel .shop-product-row:has(input:checked) {
+    box-shadow:inset 3px 0 var(--town-action-bg);
+  }
+  #game #retail-panel .shop-category-row th { border-radius:7px 7px 0 0; }
+  #game #retail-panel .shop-detail-toggle { min-width:94px; }
+  #game #retail-panel .shop-checkout>button { width:100%; }
+}

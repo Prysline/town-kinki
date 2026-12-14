@@ -1,0 +1,60 @@
+/* U5c: dining presentation only. Live prices, portions, effects and cooldown
+   remain owned by dining-view and the existing server transaction. */
+#game #dining-panel { min-width: 0; overflow-wrap: anywhere; }
+#game #dining-panel .heading { align-items: baseline; flex-wrap: wrap; }
+#game #dining-panel .heading h2 { margin-bottom: .35rem; }
+#game #dining-panel #meal-status {
+  padding: .45rem .65rem; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; color: var(--town-panel-ink);
+  background: color-mix(in srgb,var(--town-panel-bg) 93%,var(--town-panel-border));
+  font-variant-numeric: tabular-nums;
+}
+#game #dining-panel .explain {
+  border: 1px solid var(--town-panel-border); border-radius: 8px;
+  padding: 0 .65rem;
+}
+#game #dining-panel .explain > summary {
+  display: list-item; min-height: 44px; padding: .7rem 0;
+  line-height: 1.5; color: var(--town-panel-ink);
+}
+#game #dining-panel #meal-menu-day {
+  margin: .75rem 0 .35rem; line-height: 1.5;
+  color: var(--town-panel-ink); font-variant-numeric: tabular-nums;
+}
+#game #dining-panel #meal-menu {
+  min-height: 44px; border: 1px solid var(--town-panel-border);
+  border-radius: 7px; background: var(--town-panel-bg);
+  color: var(--town-panel-ink); margin: .35rem 0 .75rem;
+}
+#game #dining-panel #meal-list {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(230px,100%),1fr));
+  gap: .65rem; min-width: 0;
+}
+#game #dining-panel .training-tile {
+  min-width: 0; padding: .8rem; gap: .45rem; border-radius: 8px;
+  border: 1px solid var(--town-panel-border);
+  color: var(--town-panel-ink); background: var(--town-panel-bg);
+}
+#game #dining-panel .training-tile > strong {
+  font-size: 1.05rem; line-height: 1.4; color: var(--town-panel-ink);
+}
+#game #dining-panel .training-tile > p.small {
+  line-height: 1.55; color: var(--town-panel-ink); font-variant-numeric: tabular-nums;
+}
+#game #dining-panel .training-tile:has(button:disabled) {
+  background: color-mix(in srgb,var(--town-panel-bg) 91%,var(--town-panel-border));
+}
+#game #dining-panel .training-blocked {
+  line-height: 1.5; border-left: 2px solid var(--town-panel-border);
+  padding-left: .5rem; color: var(--town-panel-ink);
+}
+#game #dining-panel .training-tile > button {
+  min-height: 44px; border-radius: 7px; white-space: normal;
+}
+#game #dining-panel :is(button,select,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+@media(max-width:520px) {
+  #game #dining-panel #meal-list { grid-template-columns: minmax(0,1fr); }
+  #game #dining-panel #meal-status { width: 100%; }
+}

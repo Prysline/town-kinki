@@ -1,0 +1,19 @@
+name: V23 officer daily order HTTP (validation only)
+on:
+  push:
+    branches: [validation/v23-officer-day-order-20261130]
+jobs:
+  http:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git merge-base --is-ancestor 954c5cf6d9d4e207d90a393de5654f9d575e1ead HEAD
+          test "$(git rev-parse 954c5cf6d9d4e207d90a393de5654f9d575e1ead^{tree})" = "87ccb5d6108ead2c2528a7945665df1dd911b0f7"
+          node --test web/tests/v23-officer-daily-order.test.mjs

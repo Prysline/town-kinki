@@ -1,0 +1,20 @@
+name: V37 fishing HTTP differential (validation only)
+on:
+  push:
+    branches: [validation/v37-fishing-http-diff-20261201]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          test "$(git rev-parse d4e879d6a4e5ad81f5c7dfb1a17cfce6476dccc2^{tree})" = "259e744697d2e6ee79c04445fea4ca87f529227d"
+          git worktree add --detach "$RUNNER_TEMP/v37-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v37-fishing-diff.mjs "$RUNNER_TEMP/v37-base" "$GITHUB_WORKSPACE"

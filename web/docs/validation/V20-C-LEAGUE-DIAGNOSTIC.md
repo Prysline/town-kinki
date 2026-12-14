@@ -1,0 +1,5 @@
+# V20 C league navigation diagnostic
+
+Historical V16 exact 3dae974924d04fbaa8d1cdaf77c3c18c36b60d18 / 7cf727f339744972c5e41bf7629d86c10126c461; A candidate 414f7b0a914a0e2e05e0deffb394599a06f7522a / f67b3d9d190c2f599ab28fefa2308467e0ebaf92. Baseline c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e. V16 original PR job 141362585231 TAP127 failed before create-form fill, preserved.
+
+Static finding: !document.querySelector('#create')?.hidden returns true for a missing element, including before navigation finishes. This is a confirmed false-positive readiness predicate, not proof that the original failure was caused by it. Diagnostic runs the original C league scenario once in isolation with equivalent wait predicate, captures existence/readiness/URL and failure context. No reload, no gameplay retry, no runtime modification, no old assertion removal. The original test file is unchanged; generated script is temporary. Scope excludes other tests only in dedicated diagnostic job, not the normal full suite. No claim of historical resolution until evidence. Never merge.

@@ -1,0 +1,18 @@
+name: V16 enterprise actor daily HTTP (validation only)
+on:
+  push:
+    branches: [validation/v16-enterprise-actor-daily-http-20261129]
+jobs:
+  enterprise-actor-daily:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 414f7b0a914a0e2e05e0deffb394599a06f7522a^{tree})" = "f67b3d9d190c2f599ab28fefa2308467e0ebaf92"
+          node --test web/tests/v16-enterprise-actor-daily-http.test.mjs

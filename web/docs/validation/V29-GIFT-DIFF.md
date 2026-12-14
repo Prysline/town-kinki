@@ -1,0 +1,2 @@
+# V29 禮品店獨立差分
+固定正式 c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e；M #190 2d53721a2b2c6333f2678904243516016d625313 / a5f041f0aff357f74a27945556befd19bc3f05f6。原 push 46401534198/job141788957564、PR46401568063/job141789072023 990/993，TAP133 於L1347因全量轉換保留 sourceLine 而失敗；共用 gift-shop.mjs 與正式逐字相同，convertToGift 全量原地更新、既有 gift-shop.test.mjs 明確驗證保留同一行號。V 更正為同號、唯一、分類ギフト、不可再轉換、收據來源及費用；其餘原 Chrome 斷言保留。TAP313、416 只修三個搬移字串與 maxLength 斷言讀取位置。另固定隔離時鐘/RNG，六節點 DOM/SQLite/收件人信箱差分，僅排除隨機 request_id。原紅燈保留，未改 runtime，待 CI，不是原版差分或真人驗收。禁止合併。

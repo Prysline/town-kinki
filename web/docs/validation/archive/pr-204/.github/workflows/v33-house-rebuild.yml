@@ -1,0 +1,20 @@
+name: V33 original house rebuild independent (validation only)
+on:
+  push:
+    branches: [validation/v33-house-rebuild-20261130]
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 8918f850b63093928c9952398fe2e0da5e70f62f^{tree})" = "51d4ddcef43287f93392cd204784a4d8dc4bf3cf"
+          git merge-base --is-ancestor 8918f850b63093928c9952398fe2e0da5e70f62f HEAD
+          cd web
+          node --test tests/v33-house-rebuild.test.mjs

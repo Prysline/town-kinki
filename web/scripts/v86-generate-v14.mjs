@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync} from "node:fs";
+const [source,target]=process.argv.slice(2);
+const original=readFileSync(source,"utf8");
+const old="assert.deepEqual(git(\"diff\",\"--name-only\",\"e12e3314a32967b513b9b4494246f04b96c05693\",\"HEAD\").split(\"\\n\").filter(Boolean).sort(),[\".github/workflows/v18-enterprise-fixed-regression.yml\",\"web/docs/validation/V18-ENTERPRISE-FIXED-REGRESSION.md\",\"web/scripts/v14-enterprise-chrome.mjs\",\"web/tests/v15-enterprise-http-tax.test.mjs\",\"web/tests/v16-enterprise-actor-daily-http.test.mjs\",\"web/tests/v17-enterprise-board-http.test.mjs\"]);";
+const replacement="assert.equal(git(\"rev-parse\",\"HEAD\"),\"5edce69bd3bb790394063b088a09bbb2388d52ac\");\nassert.equal(git(\"rev-parse\",\"HEAD^{tree}\"),\"57b882020fbf8e907b0cd43fa28922cb5ef7fa0b\");\nassert.deepEqual(git(\"diff\",\"--name-only\",\"HEAD\").split(\"\\n\").filter(Boolean).sort(),[\"web/scripts/v14-enterprise-chrome.mjs\"]);";
+assert.equal(original.split(old).length,2);
+const generated=original.replace(old,replacement);
+assert.equal(generated.replace(replacement,old),original);
+writeFileSync(target,generated);
+console.log("V86_GUARD_ONLY: original historical candidate guard preserved; one diff guard replaced by exact new HEAD/tree and single generated-file change");

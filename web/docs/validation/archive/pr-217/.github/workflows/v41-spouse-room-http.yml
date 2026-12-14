@@ -1,0 +1,22 @@
+name: V41 spouse room independent HTTP ACL (validation only)
+on:
+  push:
+    branches: [validation/v41-spouse-room-http-acl-20261201]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse be27c152c8962f7ca1cee1114810723d85020d1d^{tree})" = "0eed2c9931d81bb0731236b7a21110a26a30f49e"
+          git worktree add --detach "$RUNNER_TEMP/v41-a" be27c152c8962f7ca1cee1114810723d85020d1d
+          git -C "$RUNNER_TEMP/v41-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v41-spouse-room-http.mjs "$RUNNER_TEMP/v41-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v41-a/web/scripts/v41-spouse-room-http.mjs"

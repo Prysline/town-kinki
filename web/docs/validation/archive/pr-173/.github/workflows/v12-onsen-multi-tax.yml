@@ -1,0 +1,18 @@
+name: V12 independent onsen multi tax (validation only)
+on:
+  push:
+    branches: [validation/v12-onsen-multi-tax-20261129]
+jobs:
+  onsen-multi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse c8fa1bba5a14b4ffff4d9203b27cb5f890f01866^{tree})" = "fdc1fa124729aa6a945caf91bffa109561808a96"
+          node --test web/tests/v12-onsen-multi-tax.test.mjs

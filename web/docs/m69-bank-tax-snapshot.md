@@ -1,0 +1,3 @@
+# M69 稅基資產保存邊界（M4/M5）
+
+正式基線 809633ebc4f96fc73082c5f6d3c10597e94867b9；凍結 town_maker.cgi blob e2e01d76005de936b31ce35cd7230fa9793b08a8，login_view 原前次 k_sousisan 徵稅 L218–232，event_happen 後 L332 = money+bank+super_teiki-loan_nitigaku*loan_kaisuu。現行 Web 原非負／安全整數保護保留。逐字搬移 currentAssetBase/ensureTaxState/refreshBankTaxSnapshot 至單一 factory，原銀行公開 export、同一 assertDay/MAX_BALANCE、SQL、例外、本人權威、同日/逆日與呼叫者 transaction 不變；逆向 banking 全文相等。不改 snapshot 的稅基更新位置、每日利息／還貸／納稅／actor hook 次序，沒有新資料庫或並行保存。三項真 SQLite 受控資產/隔離/錯誤/回滾及週一保存契約；既有必要 HTTP/Chrome 及原版差分保留，非真人驗收。A #165/#279/#153 實際差分無 banking.mjs；與 #333 server 切片檔案不重疊。回滾限本切片。

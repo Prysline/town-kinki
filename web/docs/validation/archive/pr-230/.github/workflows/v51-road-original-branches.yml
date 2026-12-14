@@ -1,0 +1,49 @@
+name: V51 original road branches independent (validation only)
+on:
+  push:
+    branches: ['validation/v51-road-original-branches-20261201']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v51-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git -C "$RUNNER_TEMP/v51-base" rev-parse HEAD^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git -C "$RUNNER_TEMP/v51-base" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v51-road-original-branches.mjs "$RUNNER_TEMP/v51-base/web/scripts/"
+          node --test "$RUNNER_TEMP/v51-base/web/scripts/v51-road-original-branches.mjs"
+  historical-browser-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sha: d4c8f11a944b488c669431143befba035a85e273
+            tree: c7f68e46d55ec34a322ab3b4ad600c26e5cd941b
+          - sha: 7a92429b859ab7b3d0bfa6a98322916cd7dfc410
+            tree: 9d78e6f6ac6284a0e364438c561e48302e1e50a7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/m2-station" ${{ matrix.sha }}
+          test "$(git -C "$RUNNER_TEMP/m2-station" rev-parse HEAD^{tree})" = "${{ matrix.tree }}"
+          git -C "$RUNNER_TEMP/m2-station" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cd "$RUNNER_TEMP/m2-station/web"
+          node --test --test-name-pattern='Chrome：單機百貨ギフト類ベスパ→背包辨識公路用途→選車出發' tests/browser-viewport-smoke.test.mjs

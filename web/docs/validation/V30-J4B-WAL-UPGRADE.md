@@ -1,0 +1,2 @@
+# V30 J-4b SQLite WAL 升級獨立核證
+A #165 b64f8217acacfa2900e7dfda0c6a0ff448afc3cc / 4235397979607ca9da04663d76edd38a3f462759；原始 PR46401174917/job141787741169 1025/1026，TAP961 失敗，diff 僅兩個歷史 legacy_inventory_items 新增 resale_source_price:null（來源 legacy-inventory.mjs ALTER TABLE ... ADD COLUMN ... INTEGER，既有 nullable 欄位沒有 default）。保留原備份/restore 前完整 deepEqual；升級後以獨立預期每個歷史列新增明確 null 欄，完整比較全部表/欄位，新增 PRAGMA 欄位型別/nullable/default 斷言，原回滾、重送、重啟、來源 WAL/備份 hash 斷言均保留。不改 runtime；CI 待證，不能先宣稱 runtime 無缺陷。不得合併。

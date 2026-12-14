@@ -1,0 +1,26 @@
+name: V69 A13.29 clock theme actual Chrome (validation only)
+on:
+  push:
+    branches: ['validation/v69-clock-theme-chrome-20261203']
+permissions:
+  contents: read
+jobs:
+  chrome-clock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v69-a" 1869fc4b99af0290d083c1d79afc43680d5aead6
+          test "$(git -C "$RUNNER_TEMP/v69-a" rev-parse HEAD^{tree})" = "819d1bf9ceea7d4daacaaae6ebdc4a680e246d14"
+          test "$(git -C "$RUNNER_TEMP/v69-a" hash-object web/tests/browser-viewport-smoke.test.mjs)" = "dbfa4272a11a7b5943e6232193a2c238629ab040"
+          git -C "$RUNNER_TEMP/v69-a" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cp web/scripts/v69-clock-theme-chrome.mjs "$RUNNER_TEMP/v69-a/web/tests/v69-clock-theme-chrome.mjs"
+          cd "$RUNNER_TEMP/v69-a/web"
+          node --test tests/v69-clock-theme-chrome.mjs

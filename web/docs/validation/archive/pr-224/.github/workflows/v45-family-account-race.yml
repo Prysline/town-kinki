@@ -1,0 +1,24 @@
+name: V45 family account race independent (validation only)
+on:
+  push:
+    branches: ['validation/v45-family-account-race-20261201']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/a-v45" ac8e0eb3aabf64f42d5c1fa3ef7282136e45239b
+          test "$(git -C "$RUNNER_TEMP/a-v45" rev-parse HEAD^{tree})" = "c4120430bde5834dd87fda647e62fb8c555128e9"
+          git -C "$RUNNER_TEMP/a-v45" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cp web/scripts/v45-family-account-race.mjs "$RUNNER_TEMP/a-v45/web/scripts/"
+          node --test "$RUNNER_TEMP/a-v45/web/scripts/v45-family-account-race.mjs"

@@ -1,0 +1,2 @@
+# V17 — A #165 74dfc93a fixed UI and added board
+Candidate tree fb727c01b128e716b3852bab808b7c8f48179986. Validation only. V14 identical assertions, pins/file list only changed. V15, V16 copied verbatim, test against newer daily hook. V17 controlled authenticated actual HTTP: membership, privacy, request replay/conflict, receipt fault rollback, leave, restart, stored literal text. Browser XSS execution not tested by HTTP. Not human.

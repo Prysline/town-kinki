@@ -1,0 +1,41 @@
+/* U5g: original dice facility presentation, no rule or action ownership changes. */
+#game #arcade-dice-panel { min-width:0; overflow-wrap:anywhere; }
+#game #arcade-dice-panel .heading { flex-wrap:wrap; align-items:baseline; }
+#game #arcade-dice-panel .explain {
+  border:1px solid var(--town-panel-border); border-radius:8px; padding:0 .65rem;
+}
+#game #arcade-dice-panel .explain>summary {
+  display:list-item; min-height:44px; padding:.7rem 0; line-height:1.5;
+  color:var(--town-panel-ink);
+}
+#game #arcade-dice-panel .retail-filters {
+  grid-template-columns:repeat(2,minmax(0,1fr)); min-width:0;
+  border:1px solid var(--town-panel-border); border-radius:8px;
+  padding:.7rem; background:var(--town-panel-bg);
+}
+#game #arcade-dice-panel select {
+  min-width:0; width:100%; max-width:100%; min-height:44px;
+  border-radius:7px; color:var(--town-panel-ink);
+  border-color:var(--town-panel-border); background:var(--town-panel-bg);
+}
+#game #arcade-dice-panel :is(#arcade-dice-status,#arcade-dice-quote,#arcade-dice-result) {
+  padding:.65rem; border-left:3px solid var(--town-panel-border);
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  color:var(--town-panel-ink); line-height:1.55; font-variant-numeric:tabular-nums;
+}
+#game #arcade-dice-panel #arcade-dice-submit {
+  min-height:44px; max-width:100%; border-radius:7px; white-space:normal;
+}
+#game #arcade-dice-panel #arcade-dice-history>p {
+  padding:.7rem; border:1px dashed var(--town-panel-border); border-radius:7px;
+}
+#game #arcade-dice-panel #arcade-dice-history li {
+  line-height:1.55; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+#game #arcade-dice-panel :is(button,select,summary):focus-visible {
+  outline:3px solid var(--town-action-bg); outline-offset:2px;
+}
+@media(max-width:450px) {
+  #game #arcade-dice-panel .retail-filters { grid-template-columns:minmax(0,1fr); }
+  #game #arcade-dice-panel #arcade-dice-submit { width:100%; }
+}

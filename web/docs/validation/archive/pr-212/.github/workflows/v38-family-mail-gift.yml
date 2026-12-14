@@ -1,0 +1,16 @@
+name: V38 family mailbox gift (validation only)
+on:
+  push:
+    branches: [validation/v38-family-mail-gift-http-20261201]
+jobs:
+  family:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          cd web
+          node --test tests/v38-family-mail-gift.test.mjs tests/social-family-store.test.mjs

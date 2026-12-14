@@ -1,0 +1,73 @@
+name: V82 healthcare exact cumulative differential
+on:
+  push:
+    branches: [validation/v82-healthcare-http-cumulative-20261203]
+permissions:
+  contents: read
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Original source and exact historical pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=011bbc77af63cd41170f0033d04cc76502fa73e4
+          after=3655628806070f1a16efe27ff20c883690920425
+          frozen=f74e077780ed96f9b271f66e5afe63037c7c7403
+          test "$(git rev-parse "$before^{tree}")" = f1878e056cc93171ac1db3a86aea4a7e3a8b9262
+          test "$(git rev-parse "$after^{tree}")" = 604b7d882165f3f25773d39abe1d7635baaac75d
+          test "$(git rev-parse "$frozen^{tree}")" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          git rev-parse "$before" "$before^{tree}" "$after" "$after^{tree}" "$frozen" "$frozen^{tree}"
+          node --version
+          perl -v
+          google-chrome --version
+          git diff --exit-code "$before" "$after" -- web/tests/server.test.mjs web/tests/health.test.mjs web/src/health.mjs web/src/inventory.mjs
+          git diff --numstat "$before" "$after"
+          export V82_BEFORE="$before" V82_AFTER="$after" V82_FROZEN="$frozen"
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const map=ref=>new Map(execFileSync('git',['ls-tree','-r','-z',ref],{encoding:'utf8',maxBuffer:32*1024*1024}).split('\0').filter(Boolean).map(line=>{const i=line.indexOf('\t');return [line.slice(i+1),line.slice(0,i)];}));
+          const original=map(process.env.V82_FROZEN), before=map(process.env.V82_BEFORE), after=map(process.env.V82_AFTER);
+          let count=0;for(const [path,blob] of original){if(!/\.(cgi|pl|pm)$/.test(path))continue;assert.equal(before.get(path),blob,path);assert.equal(after.get(path),blob,path);count++;}
+          assert.equal(count,146);console.log('V82_SOURCE '+count+' original CGI/PL/PM entries unchanged');
+          NODE
+      - name: Real HTTP SQLite differential with unchanged common tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=011bbc77af63cd41170f0033d04cc76502fa73e4
+          after=3655628806070f1a16efe27ff20c883690920425
+          script="$GITHUB_WORKSPACE/web/scripts/v82-healthcare-http.mjs"
+          git hash-object "$script"
+          for label in before after; do
+            ref="${!label}"
+            work="$RUNNER_TEMP/v82-$label"
+            git worktree add --detach "$work" "$ref"
+            git -C "$work" rev-parse HEAD HEAD^{tree}
+            test -z "$(git -C "$work" status --porcelain)"
+            cp "$script" "$work/web/tests/v82-healthcare-http.mjs"
+            (cd "$work/web"; node --test --test-concurrency=1 tests/health.test.mjs tests/inventory.test.mjs tests/server.test.mjs) | tee "$RUNNER_TEMP/v82-$label-original.tap"
+            (cd "$work/web"; node --test tests/v82-healthcare-http.mjs) | tee "$RUNNER_TEMP/v82-$label.tap"
+          done
+          diff -u <(grep "^# V82_HEALTHCARE " "$RUNNER_TEMP/v82-before.tap") <(grep "^# V82_HEALTHCARE " "$RUNNER_TEMP/v82-after.tap")
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read=label=>readFileSync(process.env.RUNNER_TEMP+'/v82-'+label+'-original.tap','utf8');
+          const names=s=>[...s.matchAll(/^ok \d+ - (.+)$/gm)].map(m=>m[1]);
+          const a=names(read('before')),b=names(read('after'));
+          const added='醫療 HTTP adapter 依本人保險權威與共用角色交易，保留原扣款及回應順序';
+          assert.equal(b.filter(x=>x===added).length,1);assert.ok(!a.includes(added));
+          assert.deepEqual(b.filter(x=>x!==added),a);
+          for(const label of ['before','after'])for(const k of ['fail','cancelled','skipped','todo'])assert.match(read(label),new RegExp('^# '+k+' 0$','m'));
+          console.log('V82_TAP_DISCOVERY '+JSON.stringify({before:a.length,after:b.length,retained:a.length,added,human:false}));
+          NODE

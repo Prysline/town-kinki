@@ -1,0 +1,18 @@
+name: V72 frozen original gold source inventory (validation only)
+on:
+  push:
+    branches: ['validation/v72-gold-frozen-source-scan-20261203']
+permissions:
+  contents: read
+jobs:
+  source-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node web/scripts/v72-gold-frozen-source-scan.mjs

@@ -1,0 +1,20 @@
+name: V36 coupon HTTP differential (validation only)
+on:
+  push:
+    branches: [validation/v36-coupon-http-diff-20261201]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          test "$(git rev-parse 3ad2506b17f048e362c5327de57b921c3c895ae7^{tree})" = "83afda1968a14b56aee155383fa118deb02d4cad"
+          git worktree add --detach "$RUNNER_TEMP/v36-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          node web/scripts/v36-coupon-diff.mjs "$RUNNER_TEMP/v36-base" "$GITHUB_WORKSPACE"

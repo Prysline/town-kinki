@@ -1,0 +1,2 @@
+# V32 食堂三方獨立驗證
+正式 c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e；M1 #197 90bf53dc84d07ea46470b115cfa768684600d74b / fd9abf4d51c51fc8f5ce9bda926c4cae379330da；M2 #200 a5eb073e21c58ed90e37449af6d527a44d8f0440 / 99a2e048375329dca2afff70d9fdaad98aba7402。各自獨立 runtime 非整合；原真 Chrome 雙菜單、原價、庫存、體重、冷卻、視埠、重載全部保留，增加真 HTTP 故障注入及 SQLite 回滾、實際 server restart 後冷卻拒絕與九節點 DOM/SQLite 全量比對，固定隔離時鐘/RNG；非真人。CI 待證，禁止合併。

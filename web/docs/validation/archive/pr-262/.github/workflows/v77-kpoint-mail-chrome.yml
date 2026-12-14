@@ -1,0 +1,25 @@
+name: V77 actual ordinary K point mail (validation only)
+on:
+  push:
+    branches: ['validation/v77-kpoint-mail-chrome-20261203']
+permissions:
+  contents: read
+jobs:
+  chrome-mail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v77" 2eb8359edd7ab32b471fa2333571da04c443e536
+          test "$(git -C "$RUNNER_TEMP/v77" rev-parse HEAD^{tree})" = "cb012a704f5e5f6412b9e975a3a1e2306034353c"
+          git -C "$RUNNER_TEMP/v77" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cp web/scripts/v77-kpoint-mail-chrome.mjs "$RUNNER_TEMP/v77/web/tests/"
+          cd "$RUNNER_TEMP/v77/web"
+          node --test tests/v77-kpoint-mail-chrome.mjs

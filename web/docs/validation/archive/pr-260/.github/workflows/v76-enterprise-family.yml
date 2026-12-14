@@ -1,0 +1,64 @@
+name: V76 enterprise family cumulative contracts (validation only)
+on:
+  push:
+    branches: ['validation/v76-enterprise-family-cumulative-20261203']
+permissions:
+  contents: read
+jobs:
+  strict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: V11
+            ref: 537e07d282ace9c69ebdb86b9d1a86073b1005cf
+            path: tests/v11-enterprise-tax.test.mjs
+            blob: ae5b998e8e8be60b795ae789f4f81d7c13a3b96d
+          - label: V15
+            ref: fe2663627520d91756b9876aaf1b3f973dfa6d85
+            path: tests/v15-enterprise-http-tax.test.mjs
+            blob: 5ad6f40e8fd4b5a0c682f8be2469f8d50bbd0fbe
+          - label: V16
+            ref: 3dae974924d04fbaa8d1cdaf77c3c18c36b60d18
+            path: tests/v16-enterprise-actor-daily-http.test.mjs
+            blob: 261d588bbf34f88084da47e0e9dd1475114506b3
+          - label: V21
+            ref: b4a3aef3bf8f313c814ff67d1b5a8ff785a463d8
+            path: scripts/v21-board-chrome.mjs
+            blob: 6a7ff9ac5052274262de7be6f1853bc24d2a0255
+          - label: V41
+            ref: 856e1e531183f5a098c0281cb531ab6bc44618ac
+            path: scripts/v41-spouse-room-http.mjs
+            blob: e7462a7491ddb7c8486b4b1231b13e0c8c370eaa
+          - label: V44
+            ref: b1db39f253739f577bfb2af94c919112a450a56c
+            path: scripts/v44-family-daily-ranking.mjs
+            blob: c6d0561239b3ed909503ac5043de51b428f13bef
+          - label: V45
+            ref: a5cfa71ec1ed82ecc87750a1b3818acf0f911411
+            path: scripts/v45-family-account-race.mjs
+            blob: 2b244127818d7333c5033710f9a635bd5775ea5b
+          - label: V46
+            ref: 15da3499ceb05ea6de8f4ba34eb518939c1ee500
+            path: scripts/v46-spouse-shop-browser.mjs
+            blob: 74acd5701a58ddd4a05eda4a374b9e7c1f7997a5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v76" 2eb8359edd7ab32b471fa2333571da04c443e536
+          test "$(git -C "$RUNNER_TEMP/v76" rev-parse HEAD^{tree})" = "cb012a704f5e5f6412b9e975a3a1e2306034353c"
+          git -C "$RUNNER_TEMP/v76" rev-parse HEAD HEAD^{tree}
+          node --version
+          google-chrome --version
+          p="web/${{ matrix.path }}"
+          git show ${{ matrix.ref }}:"$p" > "$RUNNER_TEMP/v76-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v76-original.mjs")" = "${{ matrix.blob }}"
+          cp "$RUNNER_TEMP/v76-original.mjs" "$RUNNER_TEMP/v76/$p"
+          node --test "$RUNNER_TEMP/v76/$p"

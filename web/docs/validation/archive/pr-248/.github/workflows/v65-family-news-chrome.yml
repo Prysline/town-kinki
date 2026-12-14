@@ -1,0 +1,25 @@
+name: V65 family news Chrome independent (validation only)
+on:
+  push:
+    branches: ['validation/v65-family-news-chrome-20261203']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          google-chrome --version
+          git worktree add --detach "$RUNNER_TEMP/v65-a" 135b0ae13354df19d14a1b436ee450aea62e1c43
+          test "$(git -C "$RUNNER_TEMP/v65-a" rev-parse HEAD^{tree})" = "65f919c668e143be11961f7c4af32ccd44142f86"
+          git -C "$RUNNER_TEMP/v65-a" rev-parse HEAD HEAD^{tree}
+          cp web/scripts/v65-family-news-chrome.mjs "$RUNNER_TEMP/v65-a/web/scripts/"
+          node --test "$RUNNER_TEMP/v65-a/web/scripts/v65-family-news-chrome.mjs"

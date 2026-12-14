@@ -1,0 +1,16 @@
+name: V35 family persistence (validation only)
+on:
+  push:
+    branches: [validation/v35-family-persistence-20261201]
+jobs:
+  family:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          cd web
+          node --test tests/social-family-source.test.mjs tests/social-family-store.test.mjs tests/v35-family-persistence.test.mjs

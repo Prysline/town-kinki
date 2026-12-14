@@ -1,0 +1,64 @@
+name: V55 B league historical browser isolation (validation only)
+on:
+  push:
+    branches: ['validation/v55-b-league-browser-isolation-20261202']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sha: c18f56e8df68f3c8998c1ba7733500026e34424b
+            tree: d462bbd51f94066499ff3c1e084d6fa4532ed47e
+            label: baseline
+          - sha: e9f61c5ccb39091a2edb7f4f97e245a3b1ec9c8d
+            tree: dd0430a4dcea0ece23b0bf9fc0bbc4f4e3e2cf18
+            label: a1323
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v55-original" ${{ matrix.sha }}
+          test "$(git -C "$RUNNER_TEMP/v55-original" rev-parse HEAD^{tree})" = "${{ matrix.tree }}"
+          git -C "$RUNNER_TEMP/v55-original" rev-parse HEAD HEAD^{tree}
+          google-chrome --version
+          cd "$RUNNER_TEMP/v55-original/web"
+          failures=0
+          for attempt in 1 2 3; do
+            echo "V55_ORIGINAL ${{ matrix.label }} attempt=$attempt"
+            if node --test --test-name-pattern='階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應遺失重試、獎品耐久及重啟' tests/browser-viewport-smoke.test.mjs; then
+              echo "V55_ATTEMPT_PASS $attempt"
+            else
+              echo "V55_ATTEMPT_FAIL $attempt"
+              failures=$((failures+1))
+            fi
+          done
+          echo "V55_ORIGINAL_FAILURES $failures"
+          test "$failures" = 0
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          git worktree add --detach "$RUNNER_TEMP/v55-diagnostic" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git -C "$RUNNER_TEMP/v55-diagnostic" rev-parse HEAD^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git -C "$RUNNER_TEMP/v55-diagnostic" rev-parse HEAD HEAD^{tree}
+          node web/scripts/v55-browser-create-diagnostic.mjs "$RUNNER_TEMP/v55-diagnostic/web/tests/browser-viewport-smoke.test.mjs"
+          git -C "$RUNNER_TEMP/v55-diagnostic" diff --stat
+          cd "$RUNNER_TEMP/v55-diagnostic/web"
+          node --test --test-name-pattern='階段H Chrome B聯賽與大阪：1440/768/375真實地圖點擊、回應遺失重試、獎品耐久及重啟' tests/browser-viewport-smoke.test.mjs

@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync} from "node:fs";
+const path=process.argv[2], before=readFileSync(path,"utf8");
+const from='[[5,0],[15,0],[15,4],[15,5],[15,14],[15,2]]';
+const to='[[5,0],[15,0],[15,4],[15,5],[15,14],[15,2],[10,0],[4,3]]';
+assert.equal(before.split(from).length,2);
+const after=before.replace(from,to);
+assert.equal(after.replace(to,from),before);
+console.log("V89_FIXTURE_ONLY "+from+" -> "+to);
+writeFileSync(path,after);

@@ -1,0 +1,21 @@
+name: V21 company board Chrome (validation only)
+on:
+  push:
+    branches: [validation/v21-company-board-chrome-20261130]
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          git merge-base --is-ancestor b2f467cc04577e6d94344d7b9766c967303f1abf HEAD
+          test "$(git rev-parse b2f467cc04577e6d94344d7b9766c967303f1abf^{tree})" = "5591045f3f1d0ef1bfaf7853a3dab02813041141"
+          git diff --name-only b2f467cc04577e6d94344d7b9766c967303f1abf HEAD
+          node web/scripts/v21-board-chrome.mjs

@@ -1,0 +1,2 @@
+# M63 共用操作回饋控制器（M1/M5）
+基線 cd1a64d40edaab6526c7b9dcf017da99c90f482a。原 app 的 feedbackOrigin/inlineFeedback/resultReturnFocus、capture click/submit/change、兩個顯示函式與 modal close/focus listener 逐字移入單一 createOperationFeedback（除外層與縮排）；逆向還原 app 全文相等。notify 原本體（displayGameError、state?.jobs、inline fallback）原位保留，沒有新狀態、HTTP 或遊戲權威。登入 native change 與銀行 native change 防止手機下一次手勢位移的原 guard 皆保留；表單/訓練/快轉位置、文字安全、ARIA、最近捲動、對話框焦點原契約不變。原 home-ui 十條靜態斷言轉至真模組，增加 import/真接線；其餘保留。新增三受控 DOM 替身測試，非真人或 Chrome。現行真 Chrome、HTTP、SQLite 回歸原樣。A實體券倒數/時鐘/導航/住宅/資產未動；U已正式住宅及百貨樣式未動。回滾限本切片。

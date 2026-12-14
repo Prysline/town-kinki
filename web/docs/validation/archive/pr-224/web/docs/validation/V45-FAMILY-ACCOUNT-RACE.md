@@ -1,0 +1,2 @@
+# V45
+Fixed A ac8e0eb3aabf64f42d5c1fa3ef7282136e45239b / c4120430bde5834dd87fda647e62fb8c555128e9. Actual Chrome, two registered accounts and real logout/login through UI. Delay only the delivery of a real HTTP response, not its server transaction: read, committed write and rejected write. Verify account-specific pending receipt, same request replay, late read/write/error not contaminating next account, SQLite and responsive controls. Controlled scheduling/LOVE, not human acceptance. No runtime changes. CI pending.

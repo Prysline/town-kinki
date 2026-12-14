@@ -1,0 +1,2 @@
+# M64 醫療／保險／背包主狀態投影（M4/M5）
+基線 b2aa549a8af552d9369ab85f41b8e438d7daf2bc。原 snapshot 五欄 hospital/insurance/insurancePurchases/legacyInventory/inventoryCapacity 原表達式逐字移至 projectSnapshotInventory，原位 spread，server 反向全文一致。保留原使用者及已結算角色、同一 now、實際 coverage→quote→insurance→purchases→items(50,retailItemDetails)→capacity 順序及例外；可見清單與格數仍使用原真實作，原物品身份、原欄位、冷卻與日制到期、查詢上限、醫療折扣不變。未改資料表、交易、稅基、A券及導航/企業。兩項真SQLite受控fixture（超容量歷史資料非合法玩家取得），一項依賴觀測測試；既有全套HTTP/Chrome/SQLite不動，非真人驗收。回滾限本切片。

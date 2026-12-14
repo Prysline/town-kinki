@@ -1,0 +1,97 @@
+name: V87 exact A13.38 training tax fix and mail regression
+on:
+  push:
+    branches: [validation/v87-training-tax-a138-20261203]
+permissions:
+  contents: read
+jobs:
+  original-v03:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5cbb3c9d52048bac29d300daa39b7b6d853bc675^{tree})" = df0b7e6ff94d888fde3ddd21ddd58a0599f2c924
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in dat_dir/school.cgi dat_dir/gym.cgi dat_dir/kyushitu.cgi town_maker.cgi command.pl event.pl dat_dir/syouhin.cgi dat_dir/job.cgi town_ini.cgi kekkon.cgi dat_dir/love.cgi; do
+            test "$(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V87_SOURCE $p $(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v87" 5cbb3c9d52048bac29d300daa39b7b6d853bc675
+          git -C "$RUNNER_TEMP/v87" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v87" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v87"
+          git show 3f8db52c0b29c44573337e684c21ab05a788e1e0:web/tests/v03-monday-training-tax.test.mjs > "$RUNNER_TEMP/v87-original.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v87-original.mjs")" = e2b88b808db23362a654a9867037e73f26bbb6c7
+          cp "$RUNNER_TEMP/v87-original.mjs" web/tests/v03-monday-training-tax.test.mjs
+          node --test web/tests/v03-monday-training-tax.test.mjs
+  training-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5cbb3c9d52048bac29d300daa39b7b6d853bc675^{tree})" = df0b7e6ff94d888fde3ddd21ddd58a0599f2c924
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in dat_dir/school.cgi dat_dir/gym.cgi dat_dir/kyushitu.cgi town_maker.cgi command.pl event.pl dat_dir/syouhin.cgi dat_dir/job.cgi town_ini.cgi kekkon.cgi dat_dir/love.cgi; do
+            test "$(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V87_SOURCE $p $(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v87" 5cbb3c9d52048bac29d300daa39b7b6d853bc675
+          git -C "$RUNNER_TEMP/v87" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v87" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v87"
+          node --test web/tests/training.test.mjs web/tests/training-monday-tax.test.mjs web/tests/server.test.mjs
+  composite-chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5cbb3c9d52048bac29d300daa39b7b6d853bc675^{tree})" = df0b7e6ff94d888fde3ddd21ddd58a0599f2c924
+          test "$(git rev-parse f74e077780ed96f9b271f66e5afe63037c7c7403^{tree})" = 6d2c623bdddaa347c2db0ad53063eb737717f0a5
+          for p in dat_dir/school.cgi dat_dir/gym.cgi dat_dir/kyushitu.cgi town_maker.cgi command.pl event.pl dat_dir/syouhin.cgi dat_dir/job.cgi town_ini.cgi kekkon.cgi dat_dir/love.cgi; do
+            test "$(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")" = "$(git rev-parse "f74e077780ed96f9b271f66e5afe63037c7c7403:$p")"
+            echo "V87_SOURCE $p $(git rev-parse "5cbb3c9d52048bac29d300daa39b7b6d853bc675:$p")"
+          done
+          git worktree add --detach "$RUNNER_TEMP/v87" 5cbb3c9d52048bac29d300daa39b7b6d853bc675
+          git -C "$RUNNER_TEMP/v87" rev-parse HEAD HEAD^{tree}
+          test -z "$(git -C "$RUNNER_TEMP/v87" status --porcelain)"
+          node --version
+          perl -v
+          google-chrome --version
+          cd "$RUNNER_TEMP/v87"
+          git show 7fe351665b3612710ba3d238b1702f96c15a9a97:web/scripts/v83-composite-mail-chrome.mjs > "$RUNNER_TEMP/v87-mail.mjs"
+          test "$(git hash-object "$RUNNER_TEMP/v87-mail.mjs")" = df05d2b4c4d6214ded182e9b53046d4cb74dcad0
+          cp "$RUNNER_TEMP/v87-mail.mjs" web/tests/v83-composite-mail-chrome.mjs
+          node --test web/tests/v83-composite-mail-chrome.mjs

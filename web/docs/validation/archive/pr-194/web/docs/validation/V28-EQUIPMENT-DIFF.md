@@ -1,0 +1,2 @@
+# V28 裝備屋獨立差分
+固定正式 c18f56e8df68f3c8998c1ba7733500026e34424b / d462bbd51f94066499ff3c1e084d6fa4532ed47e；M #189 dba0d5f48297147cc59dd5f2221201bf5cd5c56b / af0f00256e40b7262c3b09d6fc9d4358c6e7644f。沿用候選實際 Chrome 操作及原有斷言，額外九節點 DOM／SQLite schema、角色金額與裝備交易逐值比較；僅排除隨機 request_id，固定隔離時鐘及 crypto.randomInt。建角等待正向 DOM ready，無玩法改動。測試資料非真人，CI 待證。禁止合併。

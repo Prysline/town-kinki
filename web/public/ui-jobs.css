@@ -1,0 +1,55 @@
+/* U5a: job office cards, original live eligibility and payroll controls.
+   No change to selection, salary, requirement data or disabled/hidden semantics. */
+#game #jobs-panel { min-width: 0; }
+#game #jobs-panel .heading { flex-wrap: wrap; align-items: baseline; }
+#game #jobs-panel .heading h2 { margin-bottom: .35rem; }
+#game #jobs-panel #job-count { font-variant-numeric: tabular-nums; }
+#game #jobs-panel .filters {
+  display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: .5rem;
+}
+#game #jobs-panel :is(#job-search,#job-filter,#salary-payment) {
+  min-height: 44px; border: 1px solid var(--town-panel-border); border-radius: 7px;
+  background: var(--town-panel-bg); color: var(--town-panel-ink);
+}
+#game #jobs-panel .salary-payment-label {
+  display: block; padding: .65rem; border: 1px solid var(--town-panel-border);
+  border-radius: 8px; color: var(--town-panel-ink);
+  background: color-mix(in srgb,var(--town-panel-bg) 92%,var(--town-panel-border));
+}
+#game #jobs-panel #jobs {
+  gap: .6rem; max-height: min(62dvh,560px); padding: 2px 4px 4px 2px;
+  overflow-y: auto; min-width: 0;
+}
+#game #jobs-panel .job {
+  padding: .75rem; border-radius: 8px; border: 1px solid var(--town-panel-border);
+  background: var(--town-panel-bg); color: var(--town-panel-ink); min-width: 0;
+  align-items: start; gap: .65rem;
+}
+#game #jobs-panel .job.active {
+  border-color: var(--town-action-bg);
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-action-bg));
+}
+#game #jobs-panel .job-main { min-width: 0; overflow-wrap: anywhere; }
+#game #jobs-panel .job-main > span { font-weight: 700; font-size: 1rem; }
+#game #jobs-panel .job-main > small { line-height: 1.5; }
+#game #jobs-panel .job > button { min-height: 44px; min-width: 76px; border-radius: 7px; }
+#game #jobs-panel .job-requirements {
+  border-color: var(--town-panel-border); padding: 0 .55rem .15rem;
+  background: color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+}
+#game #jobs-panel .job-requirements summary {
+  display: list-item; min-height: 44px; padding: .7rem 0; line-height: 1.5;
+  color: var(--town-panel-ink); overflow-wrap: anywhere;
+}
+#game #jobs-panel :is(button,input,select,summary):focus-visible {
+  outline: 3px solid var(--town-action-bg); outline-offset: 2px;
+}
+#game #jobs-panel #jobs > p.muted {
+  padding: 1rem; margin: 0; border: 1px solid var(--town-panel-border);
+  border-radius: 8px; text-align: center; color: var(--town-panel-ink);
+}
+@media(max-width:520px) {
+  #game #jobs-panel .filters { grid-template-columns: minmax(0,1fr); }
+  #game #jobs-panel .job { display: grid; grid-template-columns: minmax(0,1fr); }
+  #game #jobs-panel .job > button { width: 100%; margin: 0; }
+}

@@ -1,0 +1,5 @@
+# V50 original family display and wire
+
+A13.17 ac8e0eb3aabf64f42d5c1fa3ef7282136e45239b / c4120430bde5834dd87fda647e62fb8c555128e9. Original pin f74e077780ed96f9b271f66e5afe63037c7c7403; three source blobs identical on both pins: town_ini.cgi 253dc9314449da27161f4f8e99db8e5e698b8ffd, kekkon.cgi 56af3b41ce94df9088fb186f5d447677dc4db0a4, dat_dir/love.cgi a68c04cbfc2128c50fb285b28645aad5a6d39f29.
+
+Controlled Chrome/HTTP/SQLite: 8 fields (registration and filter options), raw source date rows parsed directly (55), localized labels and unchanged values, actual profile write/search, invalid localized values rejected, each of 55 dates actual UI action, actual raw response and DB messages/cash/memories, displayed current and previous messages. Source profile parser shared, expected translation table captured from A13.17 (not independent translation semantics audit). Date eligibility reset in isolated DB before subsequent dates; fixed RNG and funded characters. Not natural cooldown or human player evidence. Pending CI; no runtime changes, no merge.

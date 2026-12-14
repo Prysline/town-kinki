@@ -1,0 +1,45 @@
+/* U5g.2: High/Low presentation only; the existing server owns the shared table and settlement. */
+#game #arcade-highlow-panel { min-width:0; overflow-wrap:anywhere; }
+#game #arcade-highlow-panel .heading { flex-wrap:wrap; align-items:baseline; }
+#game #arcade-highlow-panel .explain {
+  border:1px solid var(--town-panel-border); border-radius:8px; padding:0 .65rem;
+}
+#game #arcade-highlow-panel .explain>summary {
+  display:list-item; min-height:44px; padding:.7rem 0; line-height:1.5;
+  color:var(--town-panel-ink);
+}
+#game #arcade-highlow-panel #arcade-highlow-table {
+  border:1px solid var(--town-panel-border); border-radius:8px;
+  padding:.8rem; background:var(--town-panel-bg); color:var(--town-panel-ink);
+  line-height:1.6; font-variant-numeric:tabular-nums; font-weight:600;
+}
+#game #arcade-highlow-panel .retail-filters {
+  display:grid; grid-template-columns:minmax(0,1fr); min-width:0;
+  max-width:30rem; border:1px solid var(--town-panel-border); border-radius:8px;
+  padding:.7rem; background:var(--town-panel-bg);
+}
+#game #arcade-highlow-panel select {
+  min-width:0; width:100%; max-width:100%; min-height:44px;
+  border-radius:7px; color:var(--town-panel-ink);
+  border-color:var(--town-panel-border); background:var(--town-panel-bg);
+}
+#game #arcade-highlow-panel :is(#arcade-highlow-status,#arcade-highlow-quote,#arcade-highlow-result) {
+  padding:.65rem; border-left:3px solid var(--town-panel-border);
+  background:color-mix(in srgb,var(--town-panel-bg) 94%,var(--town-panel-border));
+  color:var(--town-panel-ink); line-height:1.55; font-variant-numeric:tabular-nums;
+}
+#game #arcade-highlow-panel #arcade-highlow-submit {
+  min-height:44px; max-width:100%; border-radius:7px; white-space:normal;
+}
+#game #arcade-highlow-panel #arcade-highlow-history>p {
+  padding:.7rem; border:1px dashed var(--town-panel-border); border-radius:7px;
+}
+#game #arcade-highlow-panel #arcade-highlow-history li {
+  line-height:1.55; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+#game #arcade-highlow-panel :is(button,select,summary):focus-visible {
+  outline:3px solid var(--town-action-bg); outline-offset:2px;
+}
+@media(max-width:450px) {
+  #game #arcade-highlow-panel #arcade-highlow-submit { width:100%; }
+}

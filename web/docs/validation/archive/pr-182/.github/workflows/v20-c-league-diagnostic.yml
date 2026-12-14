@@ -1,0 +1,20 @@
+name: V20 C league navigation diagnostic (validation only)
+on:
+  push:
+    branches: [validation/v20-c-league-navigation-diagnostic-20261130]
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse HEAD^)" = "3dae974924d04fbaa8d1cdaf77c3c18c36b60d18"
+          test "$(git rev-parse 3dae974924d04fbaa8d1cdaf77c3c18c36b60d18^{tree})" = "7cf727f339744972c5e41bf7629d86c10126c461"
+          test "$(git hash-object web/tests/browser-viewport-smoke.test.mjs)" = "fcaec81ea78c32b559d710b8bdc886b77e6da5ca"
+          node web/scripts/v20-c-league-diagnostic.mjs

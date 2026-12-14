@@ -1,0 +1,16 @@
+name: V34 clock event boundary (validation only)
+on:
+  push:
+    branches: [validation/v34-clock-event-boundary-20261201]
+jobs:
+  clock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          cd web
+          node --test --test-name-pattern='單機快轉：5 分鐘|V34 真 HTTP|正在進行的 20 秒蟑螂|單機跨日快轉' tests/server.test.mjs

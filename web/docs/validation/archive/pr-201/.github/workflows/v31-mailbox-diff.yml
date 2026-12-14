@@ -1,0 +1,23 @@
+name: V31 mailbox independent differential (validation only)
+on:
+  push:
+    branches: [validation/v31-mailbox-three-way-20261130]
+jobs:
+  diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          git rev-parse HEAD HEAD^{tree}
+          test "$(git rev-parse 5af050271689c395975ccf994b2cba6e3b68585b^{tree})" = "9694ff0f8e6311bf795c58887c2a4b195185e53e"
+          test "$(git rev-parse c18f56e8df68f3c8998c1ba7733500026e34424b^{tree})" = "d462bbd51f94066499ff3c1e084d6fa4532ed47e"
+          git merge-base --is-ancestor 5af050271689c395975ccf994b2cba6e3b68585b HEAD
+          git worktree add --detach "$RUNNER_TEMP/v31-base" c18f56e8df68f3c8998c1ba7733500026e34424b
+          test "$(git rev-parse bc1fc3e16a0a62440d314f7bd1540f367e3527c4^{tree})" = "b7a935c6944a89301c373dd8126ac402526d097f"
+          git worktree add --detach "$RUNNER_TEMP/v31-route" bc1fc3e16a0a62440d314f7bd1540f367e3527c4
+          node web/scripts/v31-mailbox-diff.mjs "$RUNNER_TEMP/v31-base" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/v31-route"
