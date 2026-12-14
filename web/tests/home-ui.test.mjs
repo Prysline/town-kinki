@@ -470,8 +470,13 @@ test("高密度主畫面：地圖摘要與十二組可存取設施分頁，保�
 test("分頁導覽保留原版地圖與角色內容，鍵盤操作及 20 秒蟑螂可見性已接入",()=>{
   assert.match(script,/const FACILITY_TAB_NAMES = Object\.freeze/);
   assert.match(script,/function selectFacilityTab\(/);
-  assert.match(script,/pane\.hidden=!selected/);
-  assert.match(script,/aria-selected/);
+  const navigationTabs=readFileSync(new URL("../public/modules/navigation-tabs.js",import.meta.url),"utf8");
+  assert.match(navigationTabs,/pane\.hidden=!selected/);
+  assert.match(navigationTabs,/aria-selected/);
+  assert.match(script,/applyFacilitySelection\(\{el,FACILITY_TAB_NAMES,setActive:/);
+  assert.match(script,/applyProfileSelection\(\{el,PROFILE_VIEWS,setActive:/);
+  assert.match(script,/nextNavigationTabIndex\(FACILITY_TAB_NAMES,activeFacilityTab,event\.key\)/);
+  assert.match(script,/nextNavigationTabIndex\(PROFILE_VIEWS,activeProfileView,event\.key\)/);
   assert.match(script,/ArrowRight/);
   assert.match(script,/ArrowLeft/);
   assert.match(script,/Home/);
@@ -654,7 +659,8 @@ test("往下捲過地圖後顯示固定角色能量，返回上方、登出或�
   assert.match(script,/el\("profile-view-tabs"\)\.getBoundingClientRect\(\)\.bottom/);
   assert.match(script,/import \{ shouldShowCompactEnergy \} from "\.\/energy-visibility\.js"/);
   assert.doesNotMatch(script,/facility\.getBoundingClientRect\(\)\.top<85/);
-  assert.match(script,/updateCompactVisibility\(\);\s*return true;/);
+  const navigationTabs=readFileSync(new URL("../public/modules/navigation-tabs.js",import.meta.url),"utf8");
+  assert.match(navigationTabs,/updateCompactVisibility\(\);\s*return true;/);
   assert.match(script,/Boolean\(state\?\.character\)&&!el\("game"\)\.hidden/);
   assert.match(script,/window\.addEventListener\("scroll",updateCompactVisibility,\{passive:true\}\)/);
   assert.match(script,/window\.addEventListener\("resize",updateCompactVisibility\)/);
@@ -678,7 +684,8 @@ test("原版右側物品頁籤保留保險、消耗品與使用紀錄，地圖�
   assert.match(right,/data-profile-view="inventory"/);
   assert.match(right,/data-profile-view="attributes"/);
   assert.match(script,/const PROFILE_VIEWS = Object\.freeze\(\["status","inventory","attributes"\]\)/);
-  assert.match(script,/inventory:"inventory-panel"/);
+  const navigationTabs=readFileSync(new URL("../public/modules/navigation-tabs.js",import.meta.url),"utf8");
+  assert.match(navigationTabs,/inventory:"inventory-panel"/);
   assert.match(script,/if\(target\.closest\("#inventory-panel"\)\)selectProfileView\("inventory"\)/);
   assert.match(html,/data-facility="inventory-panel"/);
   assert.match(script,/el\("facility-shortcuts"\)\.addEventListener\("click"/);
