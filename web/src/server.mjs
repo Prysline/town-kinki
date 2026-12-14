@@ -4,6 +4,7 @@ import {assertPostRequest,sendDispatchError} from "./http-dispatch-boundary.mjs"
 import {createPlayerCommerceRoutes} from "./routes/player-commerce.mjs";
 import {createHousingLifecycleRoutes} from "./routes/housing-lifecycle.mjs";
 import {createRoomMutationRoutes} from "./routes/room-mutation.mjs";
+import {createCLeagueRoutes} from "./routes/c-league.mjs";
 import {projectSnapshotResidentHealth} from "./snapshot-resident-health.mjs";
 import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
@@ -513,20 +514,8 @@ async function handle(req, res) {
       return sendJson(res,200,{...snapshot(user),streetFightResult});
     }
 
-    if(path==="/api/c-league/open"){
-      if(!getCharacter(user.id))throw new HttpError(409,"請先建立居民");
-      if(!data||Object.keys(data).some(k=>k!=="requestId")||typeof data.requestId!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(data.requestId))
-        throw new HttpError(400,"C 聯賽請求格式錯誤");
-      const opened=cLeagueOverview(db,user.id,gameNow());
-      return sendJson(res,200,{...snapshot(user),cLeagueResult:{season:opened.season}});
-    }
-    if(path==="/api/c-league/train"||path==="/api/c-league/play"){
-      const now=gameNow(),today=calendarDay(now,GAME_TIMEZONE);
-      let cLeagueResult;
-      try{cLeagueResult=path.endsWith("/train")?trainCLeague(db,user.id,data,now,today):playCLeague(db,user.id,data,now,today);}
-      catch(error){throw new HttpError(400,error.message);}
-      return sendJson(res,200,{...snapshot(user),cLeagueResult});
-    }
+    if(path==="/api/c-league/open")return handleCLeagueOpen(res,user,data);
+    if(path==="/api/c-league/train"||path==="/api/c-league/play")return handleCLeagueMutation(path,res,user,data);
 
     if(path==="/api/arcade/dice/play"){
       return handleArcadeDice(res,user,data);
@@ -707,6 +696,7 @@ const {handleMapStarter,handleMapTile}=createMapMutationRoutes({db,MODE,getChara
 const {handlePlayerStore,handleWholesale}=createPlayerCommerceRoutes({db,setPlayerStorePrice,buyPlayerStore,configurePlayerShop,buyWholesale,returnWholesale,wholesaleCatalog,publicTownMap,GAME_TIMEZONE,calendarDay,gameNow,snapshot,sendJson,HttpError});
 const {handleHouseBuild,handleHouseSell,handleHouseRename,handleHouseRemodel}=createHousingLifecycleRoutes({db,houseCatalog,buildHouse,sellHouse,renameHouse,remodelHouse,gameNow,snapshot,sendJson,HttpError});
 const {handleRoomConfig,handleRoomPost,handleRoomDelete}=createRoomMutationRoutes({db,setRoomSlots,addRoomPost,deleteRoomPost,gameNow,snapshot,sendJson,HttpError});
+const {handleCLeagueOpen,handleCLeagueMutation}=createCLeagueRoutes({db,getCharacter,cLeagueOverview,trainCLeague,playCLeague,gameNow,calendarDay,GAME_TIMEZONE,snapshot,sendJson,HttpError});
 const httpServer = createServer(handle);
 httpServer.listen(PORT, HOST, () => {
   console.log("TOWN Web [" + MODE + "] http://" + HOST + ":" + httpServer.address().port);
