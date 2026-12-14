@@ -974,6 +974,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diceOffice(chrome,"solo",manifest);
     await highLowOffice(chrome,"solo",manifest);
     await donutsOffice(chrome,"solo",manifest);
+    await mailPresentation(chrome,"solo",manifest);
     await chrome.stop();chrome=null;await web.stop();web=null;
 
     web=await startWeb(join(root,"multi"),"multi");
@@ -1009,6 +1010,7 @@ test("U1 真 Chrome：單機／多人三視埠、原版五時段、實際快轉�
     await diceOffice(chrome,"multi",manifest);
     await highLowOffice(chrome,"multi",manifest);
     await donutsOffice(chrome,"multi",manifest);
+    await mailPresentation(chrome,"multi",manifest);
     await top(chrome);await click(chrome,"#logout");
     await until(chrome,"document.querySelector('#auth')?.hidden===false","multi logout");
     await closeResult(chrome);
@@ -1812,4 +1814,43 @@ async function donutsOffice(cdp,mode,manifest){
     console.log("U5G3_DONUTS "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
   }
   await viewport(cdp,1440,900);await top(cdp);
+}
+
+// Presentation evidence only; existing A13.90 owns true attachment transaction/replay.
+// No mail is sent, no fixture data or product state is injected.
+async function mailPresentation(cdp,mode,manifest){
+  await click(cdp,"#facility-tab-mail");
+  await until(cdp,"document.querySelector('#facility-pane-mail')?.hidden===false&&document.querySelector('#mail-status')?.textContent.includes('50')","mail pane ready");
+  const read=()=>evaluate(cdp,`(()=>{
+    const p=document.querySelector('#mail-panel'),f=document.querySelector('#mail-compose');
+    const box=f.getBoundingClientRect();
+    return {rules:p.querySelector('.explain p').textContent,open:p.querySelector('.explain').open,
+      status:p.querySelector('#mail-status').textContent,empty:p.querySelector('#mail-messages').textContent,
+      columns:getComputedStyle(f).gridTemplateColumns.split(' ').length,
+      controls:[...f.querySelectorAll('input,textarea,select,button')].map(e=>{
+        const r=e.getBoundingClientRect();return {id:e.id,height:r.height,inside:r.left>=box.left-1&&r.right<=box.right+1};
+      })};
+  })()`);
+  for(const [width,height] of SIZES){
+    await viewport(cdp,width,height);
+    await click(cdp,"#mail-panel .explain>summary");
+    const x=await read();assert.equal(x.open,true);assert.match(x.status,/50/);
+    assert.match(x.empty,/沒有收件或寄件紀錄/);
+    if(VARIANT==="after"){
+      assert.match(x.rules,/同封附上 K 點/);
+      assert.doesNotMatch(x.rules,/K 點數附件及完整原版讀信狀態尚未移植/);
+      assert.equal(x.columns,width<=450?1:2);
+      assert.ok(x.controls.every(c=>c.height>=44&&c.inside),JSON.stringify(x.controls));
+    }
+    await capture(cdp,mode+"-mail-rules-"+width,manifest);
+    await click(cdp,"#mail-panel .explain>summary");
+    await click(cdp,"#mail-message");
+    assert.equal(await evaluate(cdp,"document.activeElement.id"),"mail-message");
+    await capture(cdp,mode+"-mail-compose-"+width,manifest);
+    await evaluate(cdp,"document.querySelector('#mail-kpoint').scrollIntoView({behavior:'instant',block:'center'});true");
+    await pause(250);
+    await capture(cdp,mode+"-mail-attachment-"+width,manifest);
+  }
+  await viewport(cdp,1440,900);await top(cdp);
+  console.log("U5_MAIL_PRESENTATION "+JSON.stringify({mode,widths:[1440,768,375],empty:true,realFocus:true,send:false,human:false}));
 }
