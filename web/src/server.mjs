@@ -10,6 +10,7 @@ import {projectSnapshotDining} from "./snapshot-dining-projection.mjs";
 import {projectSnapshotInventory} from "./snapshot-inventory-projection.mjs";
 import {projectSnapshotTrainingJobs} from "./snapshot-training-jobs.mjs";
 import {projectSnapshotBank} from "./snapshot-bank-projection.mjs";
+import {projectSnapshotHousingMap} from "./snapshot-housing-map.mjs";
 import {settleSnapshotMarkets} from "./snapshot-market-rotation.mjs";
 import {createSessionIdentity} from "./session-identity.mjs";
 import {settleSnapshotResident} from "./snapshot-resident-settlement.mjs";
@@ -292,20 +293,7 @@ function snapshot(user) {
   const myShops=updated?listMyShops(db,user.id):[];
   const currentJob = updated?.jobId ? jobsByKey.get(updated.jobId) : null;
   const classroomCreditCards=updated?listValidClassroomCreditCards(db,user.id,now):[];
-  const ownedHouses = updated ? listHouses(db, user.id).map(h => ({
-    ...h, saleRefund: getHouseSaleQuote(houseCatalog, h.townId).refund
-  })) : [];
-  const townHouses = updated ? listHouses(db).filter(h => h.townId === updated.townId) : [];
-  const map = updated ? publicTownMap(db, updated.townId, MODE === "solo") : null;
-  if (map) for (const house of townHouses) {
-    const cell = map.cells[house.row * 16 + house.column];
-    if (cell && cell.raw === "webhouse_" + house.id + "=" + house.originalPlot) {
-      cell.label = house.name + "（屋主：" + house.ownerName + "）";
-      cell.image = house.image;
-      cell.category = "house";
-      cell.houseId = house.id;
-    }
-  }
+  const {ownedHouses,townHouses,map}=projectSnapshotHousingMap({db,listHouses,getHouseSaleQuote,houseCatalog,publicTownMap,MODE},user,updated);
   // 最後才保存本次主畫面結束後的資產基準，讓下個徵稅日使用前次存檔值。
   if(updated) refreshBankTaxSnapshot(db,user.id,today);
   const residents = updated ? listOtherTownResidents(db,updated.townId,user.id) : [];

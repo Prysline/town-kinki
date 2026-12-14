@@ -1,0 +1,2 @@
+# M100 住宅與城鎮地圖快照組裝（M1/M4/M5）
+基線 329fe0643ffe10bd78ca9794291a957a19e2de13。接續 M82 住宅讀模型、M94房間、M98改裝正式。原 snapshot 內 ownedHouses/townHouses/publicTownMap/原識別相符才覆蓋顯示區段全文移入單一讀投影；原本人跨城持有、所在城鎮公開住宅、原退款報價、solo editable、原map raw、原時序保持。呼叫仍在 markets/myShops/job/classroom 後、稅基保存及居民讀取前；DTO後段事件/roomTypes/catalog/enterpriseReceiptScope不搬移、不提前讀取；保留 A 企業/家庭及背包接線責任。無新SQL/新地圖權威，不改原CGI、住宅規則或公用 publicTownMap。新增三真SQLite受控：跨城持有/所在城、改名改裝出售與唯讀、識別不符及匿名無角色不讀。原真HTTP/Chrome/單元保留。無本機產品測試，最新雙必要CI待核；不宣稱state全完成。
