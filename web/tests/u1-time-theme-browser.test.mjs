@@ -1842,14 +1842,18 @@ async function instantLotoOffice(cdp,mode,manifest){
   assert.equal(initial.loto.cooldownMs,180000);assert.equal(initial.loto.readyAt,null);assert.deepEqual(initial.loto.history,[]);
   assert.deepEqual(initial.options,Array.from({length:6},()=>Array.from({length:10},(_,i)=>i)));
   await viewport(cdp,375,812);
+  const visibility=[];
   for(let i=0;i<6;i++){
     const selector="#arcade-loto-digit-"+(i+1);
+    visibility.push(await instantLotoVisibleControl(cdp,selector,mode,manifest));
     await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").focus({preventScroll:true});true");
     assert.equal(await evaluate(cdp,"document.activeElement.id"),selector.slice(1));
     for(const [key,code] of [["Home",36],...Array.from({length:digits[i]},()=>["ArrowDown",40])])
       for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key,code:key,windowsVirtualKeyCode:code});
     await until(cdp,"document.querySelector("+JSON.stringify(selector)+").value==="+JSON.stringify(String(digits[i])),"native lottery digit "+(i+1));
   }
+  visibility.push(await instantLotoVisibleControl(cdp,"#arcade-loto-stake",mode,manifest));
+  console.log("U5G4_LOTO_375_VISIBILITY "+JSON.stringify({mode,variant:VARIANT,visibility}));
   await evaluate(cdp,"document.querySelector('#arcade-loto-stake').focus({preventScroll:true});true");
   for(const type of ["keyDown","keyUp"])await cdp.send("Input.dispatchKeyEvent",{type,key:"Home",code:"Home",windowsVirtualKeyCode:36});
   await until(cdp,"document.querySelector('#arcade-loto-stake').value==='500'","native lottery stake");
@@ -1900,4 +1904,32 @@ async function instantLotoOffice(cdp,mode,manifest){
     console.log("U5G4_INSTANT_LOTO "+JSON.stringify({mode,widths:[1440,768,375],unconfigured:true,disabled:true,human:false}));
   }
   await viewport(cdp,1440,900);await top(cdp);
+}
+
+// Real scroll geometry and hit-testing; do not use focus as evidence of pointer reachability.
+// The old runtime remains an observational baseline, not a forced failure.
+async function instantLotoVisibleControl(cdp,selector,mode,manifest){
+  await evaluate(cdp,"document.querySelector("+JSON.stringify(selector)+").closest('label').scrollIntoView({behavior:'instant',block:'start',inline:'nearest'});true");
+  await pause(300);
+  const witness=await evaluate(cdp,`(()=>{
+    const e=document.querySelector(${JSON.stringify(selector)}),label=e.closest('label'),r=e.getBoundingClientRect(),l=label.getBoundingClientRect();
+    const x=r.left+r.width/2,y=r.top+r.height/2;
+    const hit=document.elementFromPoint(x,y);
+    const topHit=document.elementFromPoint(l.left+l.width/2,l.top+Math.min(8,l.height/2));
+    const overlays=['#compact-status','#facility-tabs'].map(id=>{
+      const node=document.querySelector(id),b=node.getBoundingClientRect();
+      return {id,top:b.top,bottom:b.bottom,visible:node.checkVisibility()};
+    });
+    return {id:e.id,labelTop:l.top,controlTop:r.top,controlBottom:r.bottom,
+      hit:hit?.id||hit?.tagName,labelHit:topHit?.id||topHit?.tagName,
+      controlReachable:hit===e||e.contains(hit),labelReachable:topHit===label||label.contains(topHit),
+      width:innerWidth,height:innerHeight,overlays};
+  })()`);
+  if(VARIANT==="after"){
+    assert.equal(witness.width,375);
+    assert.ok(witness.labelTop>=0&&witness.controlBottom<=witness.height,JSON.stringify(witness));
+    assert.ok(witness.controlReachable&&witness.labelReachable,JSON.stringify(witness));
+  }
+  if(/digit-[14]$|stake$/.test(selector))await capture(cdp,mode+"-instant-loto-visible-"+selector.slice(1)+"-375",manifest);
+  return witness;
 }

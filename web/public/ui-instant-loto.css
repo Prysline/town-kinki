@@ -44,3 +44,12 @@
 @media(max-width:450px) {
   #game #arcade-loto-panel #arcade-loto-submit { width:100%; }
 }
+
+/* Keep a complete label and its native control below the fixed compact
+   resident summary and sticky facility tab row when brought into view. */
+@media(max-width:700px) {
+  #game #arcade-loto-panel :is(.retail-filters>label,select,#arcade-loto-quote,#arcade-loto-result,#arcade-loto-submit) {
+    scroll-margin-top:calc(var(--compact-status-height,120px) + 3.5rem);
+    scroll-margin-bottom:1rem;
+  }
+}
