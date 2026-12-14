@@ -2501,7 +2501,7 @@ test("A13.105 Chrome ordinary sale: real buttons, lost receipt, reload and other
       return db.prepare("SELECT * FROM legacy_inventory_items WHERE user_id=? AND source_line=?").get(actor.user_id,bought.sourceLine);
     });
     const amount=Number(JSON.parse(held.raw_fields_json)[31])*held.durability;assert.ok(amount>0);
-    const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all(),items:db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),sales:db.prepare("SELECT * FROM inventory_direct_sales ORDER BY id").all()}));
+    const saved=()=>withDb(db=>({money:db.prepare("SELECT user_id,money,bank FROM characters ORDER BY user_id").all().map(row=>({...row})),items:db.prepare("SELECT * FROM legacy_inventory_items ORDER BY id").all(),sales:db.prepare("SELECT * FROM inventory_direct_sales ORDER BY id").all()}));
     const openInventory=async()=>{
       await chrome.send("Page.reload");await until(chrome,"!document.querySelector('#game')?.hidden&&Boolean(document.querySelector('#ordinary-sale-refresh'))","已載入遊戲");
       await click(chrome,"#profile-tab-inventory");await until(chrome,"!document.querySelector('#inventory-panel').hidden","實際背包分頁");
@@ -2530,6 +2530,8 @@ test("A13.105 Chrome ordinary sale: real buttons, lost receipt, reload and other
     assert.deepEqual(saved(),after);
     assert.equal((await post("login",{username:"sale_chrome_a",password})).status,200);await openInventory();
     await viewport(chrome,375,812);
+    await click(chrome,"#ordinary-sale-panel > summary");
+    await until(chrome,"document.querySelector('#ordinary-sale-panel').open","重載後普通出售展開");
     await until(chrome,"document.querySelector('#ordinary-sale-options button')?.textContent==='重新確認上次出售'","重載恢復本人待確認回執");
     assert.deepEqual(saved(),after,"reload must not resubmit");
     await evaluate(chrome,`(()=>{window.confirm=()=>true;const real=window.fetch.bind(window);window.saleReplay=[];window.fetch=async(input,init)=>{if(String(input)==="/api/inventory/direct-sale"&&init?.method==="POST")window.saleReplay.push(JSON.parse(init.body));return real(input,init);};return true;})()`);
