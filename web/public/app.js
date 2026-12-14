@@ -1,3 +1,4 @@
+import {applyProfileSelection,applyFacilitySelection,nextNavigationTabIndex} from "./modules/navigation-tabs.js";
 import {createOperationFeedback} from "./modules/operation-feedback.js";
 import {createBrowserGameClock} from "./modules/browser-game-clock.js";
 import {createApiClient} from "./modules/api-client.js";
@@ -199,19 +200,7 @@ function openInventoryCouponLedger(){
   });
 }
 function selectProfileView(name,{focus=false}={}) {
-  if(!PROFILE_VIEWS.includes(name))return false;
-  activeProfileView=name;
-  for(const key of PROFILE_VIEWS){
-    const selected=key===name;
-    const tab=el("profile-tab-"+key);
-    tab.setAttribute("aria-selected",String(selected));
-    tab.tabIndex=selected?0:-1;
-    const panelId={status:"player-summary",inventory:"inventory-panel",attributes:"attributes-panel"}[key];
-    el(panelId).hidden=!selected;
-  }
-  if(focus)el("profile-tab-"+name).focus({preventScroll:true});
-  updateCompactVisibility();
-  return true;
+  return applyProfileSelection({el,PROFILE_VIEWS,setActive:value=>{activeProfileView=value;},updateCompactVisibility},name,{focus});
 }
 
 function renderAbilities(stats){
@@ -252,20 +241,7 @@ function dismissEventPopup(){
   popup.hidden=true;
 }
 function selectFacilityTab(name,{focusTab=false,scroll=false}={}) {
-  if(!FACILITY_TAB_NAMES.includes(name))return false;
-  activeFacilityTab=name;
-  for(const key of FACILITY_TAB_NAMES){
-    const tab=el("facility-tab-"+key);
-    const pane=el("facility-pane-"+key);
-    const selected=key===name;
-    tab.setAttribute("aria-selected",String(selected));
-    tab.tabIndex=selected?0:-1;
-    pane.hidden=!selected;
-  }
-  const active=el("facility-tab-"+name);
-  if(focusTab)active.focus({preventScroll:true});
-  if(scroll)el("facility-tabs").scrollIntoView({behavior:"smooth",block:"start"});
-  return true;
+  return applyFacilitySelection({el,FACILITY_TAB_NAMES,setActive:value=>{activeFacilityTab=value;}},name,{focusTab,scroll});
 }
 function goToFacility(panelId) {
   const target=el(panelId);
@@ -4073,9 +4049,7 @@ el("facility-tabs").addEventListener("click",event=>{
 });
 el("facility-tabs").addEventListener("keydown",event=>{
   if(!["ArrowRight","ArrowLeft","Home","End"].includes(event.key))return;
-  const index=FACILITY_TAB_NAMES.indexOf(activeFacilityTab);
-  const next=event.key==="Home"?0:event.key==="End"?FACILITY_TAB_NAMES.length-1:
-    (index+(event.key==="ArrowRight"?1:-1)+FACILITY_TAB_NAMES.length)%FACILITY_TAB_NAMES.length;
+  const next=nextNavigationTabIndex(FACILITY_TAB_NAMES,activeFacilityTab,event.key);
   event.preventDefault();
   selectFacilityTab(FACILITY_TAB_NAMES[next],{focusTab:true});
 });
@@ -4091,9 +4065,7 @@ el("profile-view-tabs").addEventListener("click",event=>{
 });
 el("profile-view-tabs").addEventListener("keydown",event=>{
   if(!["ArrowRight","ArrowLeft","Home","End"].includes(event.key))return;
-  const index=PROFILE_VIEWS.indexOf(activeProfileView);
-  const next=event.key==="Home"?0:event.key==="End"?PROFILE_VIEWS.length-1:
-    (index+(event.key==="ArrowRight"?1:-1)+PROFILE_VIEWS.length)%PROFILE_VIEWS.length;
+  const next=nextNavigationTabIndex(PROFILE_VIEWS,activeProfileView,event.key);
   event.preventDefault();
   selectProfileView(PROFILE_VIEWS[next],{focus:true});
   if(PROFILE_VIEWS[next]==="inventory")openInventoryCouponLedger();
